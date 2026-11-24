@@ -471,6 +471,58 @@ describe("fail-closed invariants", () => {
     ]);
   });
 
+  describe("judges a plain-data snapshot, never live objects", () => {
+    const policies = { "permit-all": POLICIES.permitAll };
+
+    it("ignores inherited properties (a missing field is not satisfied by a prototype)", () => {
+      const context = { hour: 10, dataClass: "internal", arguments: {} };
+      Object.setPrototypeOf(context, { branch: "almaty" });
+      const request = { ...transferRequest() };
+      Reflect.set(request, "context", context);
+      const decision = engine.authorize(request, bundle(policies));
+      expect(decision.decision).toBe("deny");
+      expect(decision.errors.map((e) => [e.code, e.path])).toEqual([
+        ["invalid_request", "context"],
+      ]);
+    });
+
+    it("never runs getters", () => {
+      let reads = 0;
+      const request = { ...transferRequest() };
+      Object.defineProperty(request, "action", {
+        enumerable: true,
+        get: () => {
+          reads += 1;
+          return "invokeTool";
+        },
+      });
+      const decision = engine.authorize(request, bundle(policies));
+      expect(decision.decision).toBe("deny");
+      expect(decision.errors.map((e) => [e.code, e.path])).toEqual([["invalid_request", "action"]]);
+      expect(reads).toBe(0);
+    });
+
+    it("rejects ill-formed UTF-16 strings at the boundary", () => {
+      const decision = engine.authorize(
+        { ...transferRequest(), principal: { type: "Agent", id: "bot-\uD800" } },
+        bundle(policies),
+      );
+      expect(decision.errors.map((e) => [e.code, e.path])).toEqual([
+        ["invalid_request", "principal.id"],
+      ]);
+    });
+  });
+
+  it("never echoes argument names (caller data) in diagnostics", () => {
+    const decision = engine.authorize(
+      transferRequest({ arguments: { "acct-4012888888881881": 1 } }),
+      bundle({ "permit-all": POLICIES.permitAll }),
+    );
+    expect(decision.decision).toBe("deny");
+    expect(decision.errors.map((e) => e.path)).toEqual(["context.arguments"]);
+    expect(JSON.stringify(decision)).not.toContain("4012888888881881");
+  });
+
   it("never echoes request values in diagnostics", () => {
     const cardNumber = 4_012_888_888_881_881;
     const decision = engine.authorize(
@@ -546,6 +598,27 @@ describe("engine", () => {
       ],
     });
     expect(faulty.validate({ schema, policies: {} }).valid).toBe(false);
+  });
+
+  it.each([
+    ["an allow without any reason", [] as string[]],
+    ["an allow citing a policy that is not in the bundle", ["ghost-policy"]],
+  ])("denies when the backend returns %s", async (_label, reason) => {
+    const cedar = await loadCedar();
+    const port: CedarPort = {
+      ...cedar,
+      isAuthorized: () => ({
+        type: "success",
+        response: { decision: "allow", diagnostics: { reason, errors: [] } },
+        warnings: [],
+      }),
+    };
+    const decision = createEngine(port).authorize(
+      transferRequest(),
+      bundle({ "forbid-everything": "forbid (principal, action, resource);" }),
+    );
+    expect(decision.decision).toBe("deny");
+    expect(decision.errors.map((e) => e.code)).toEqual(["engine_error"]);
   });
 
   it("denies when the backend returns an unexpected answer shape", async () => {

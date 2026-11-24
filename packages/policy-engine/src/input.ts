@@ -18,6 +18,16 @@ export const LIMITS = {
   maxStringLength: 4_096,
   maxSetSize: 1_000,
   maxArguments: 256,
+  /** Object/array nesting accepted in request and bundle input (v1 needs at most 6). */
+  maxInputDepth: 8,
+  /**
+   * Cedar's WASM build recurses over expression depth and traps (WebAssembly stack overflow)
+   * from ~109 nested brackets or ~307 chained `+`/`.`/`if` links, which breaks the
+   * process-wide instance. These caps keep a >= 1.5x margin (measured: depth 32 with 128
+   * links and depth 16 with 200 links still evaluate). See policy-limits.test.ts.
+   */
+  maxNestingDepth: 16,
+  maxChainOperators: 128,
 } as const;
 
 /** Policy ids are stable identifiers reported in decisions and evidence. */
@@ -150,12 +160,170 @@ export const authorizationBundleSchema = z.strictObject({
 }) satisfies z.ZodType<AuthorizationBundle>;
 
 /**
+ * Renders an input path for diagnostics. Argument names are caller data (a caller may use an
+ * account number as a key), so nothing below `context.arguments` is echoed.
+ */
+export function safePath(segments: readonly PropertyKey[]): string {
+  const parts = segments.map(String);
+  if (parts[0] === "context" && parts[1] === "arguments") {
+    return "context.arguments";
+  }
+  return parts.join(".") || "(root)";
+}
+
+/**
  * Converts zod issues into diagnostics carrying the path and issue code only.
  * Input values are never echoed (they may hold banking-secrecy data).
  */
 export function issuesToDiagnostics(code: DiagnosticCode, error: z.ZodError): Diagnostic[] {
   return error.issues.map((issue) => {
-    const path = issue.path.map(String).join(".") || "(root)";
+    const path = safePath(issue.path);
     return { code, severity: "error", message: `${path}: ${issue.code}`, path };
   });
+}
+
+// --- Plain-data snapshot ------------------------------------------------------------------
+
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+
+export type Snapshot =
+  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly path: string };
+
+/**
+ * Copies input into null-prototype objects holding only own enumerable data properties, so
+ * the PDP judges exactly the caller's data: no inherited (or polluted Object.prototype)
+ * properties, no getters run, no Proxy traps beyond descriptor reads, no symbol keys, no
+ * array holes, no own `__proto__` key, no ill-formed UTF-16 strings. Fails closed with the
+ * offending path; never echoes values.
+ */
+export function snapshotPlainData(input: unknown): Snapshot {
+  return snapshotAt(input, [], 0);
+}
+
+function snapshotAt(input: unknown, path: readonly PropertyKey[], depth: number): Snapshot {
+  const fail: Snapshot = { ok: false, path: safePath(path) };
+  if (typeof input === "string") {
+    return LONE_SURROGATE.test(input) ? fail : { ok: true, value: input };
+  }
+  if (typeof input === "number" || typeof input === "boolean" || input === null) {
+    return { ok: true, value: input };
+  }
+  if (typeof input !== "object" || depth >= LIMITS.maxInputDepth) {
+    return fail;
+  }
+  if (Object.getOwnPropertySymbols(input).length > 0) {
+    return fail;
+  }
+
+  if (Array.isArray(input)) {
+    const copy: unknown[] = [];
+    const length = Object.getOwnPropertyDescriptor(input, "length");
+    if (length === undefined || typeof length.value !== "number") {
+      return fail;
+    }
+    for (let index = 0; index < length.value; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(input, String(index));
+      if (descriptor === undefined || !("value" in descriptor)) {
+        return { ok: false, path: safePath([...path, index]) };
+      }
+      const child = snapshotAt(descriptor.value, [...path, index], depth + 1);
+      if (!child.ok) {
+        return child;
+      }
+      copy.push(child.value);
+    }
+    return { ok: true, value: copy };
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(input);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return fail;
+  }
+  const copy: Record<string, unknown> = {};
+  Object.setPrototypeOf(copy, null);
+  for (const key of Object.getOwnPropertyNames(input)) {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    if (
+      key === "__proto__" ||
+      LONE_SURROGATE.test(key) ||
+      descriptor === undefined ||
+      descriptor.enumerable !== true ||
+      !("value" in descriptor)
+    ) {
+      return { ok: false, path: safePath([...path, key]) };
+    }
+    const child = snapshotAt(descriptor.value, [...path, key], depth + 1);
+    if (!child.ok) {
+      return child;
+    }
+    copy[key] = child.value;
+  }
+  return { ok: true, value: copy };
+}
+
+// --- Policy and schema complexity -----------------------------------------------------------
+
+export type SourceComplexity = {
+  readonly nestingDepth: number;
+  readonly chainOperators: number;
+};
+
+/**
+ * Lexical upper bound of the recursion Cedar needs for a source text. Skips string literals
+ * and `//` comments. Counts bracket nesting and every link that can deepen an expression tree
+ * (`.`, `+`, `-`, `*`, `if`). `&&`/`||` are not counted: Cedar handles long chains of them
+ * without recursion (verified up to 40 000). Counting all links of a policy over-approximates
+ * depth, which errs on the safe side.
+ */
+export function measureSource(source: string, brackets: "policy" | "schema"): SourceComplexity {
+  const opening = brackets === "policy" ? "([{" : "([{<";
+  const closing = brackets === "policy" ? ")]}" : ")]}>";
+  let depth = 0;
+  let nestingDepth = 0;
+  let chainOperators = 0;
+  let index = 0;
+  while (index < source.length) {
+    const char = source.charAt(index);
+    if (char === '"') {
+      index += 1;
+      while (index < source.length && source.charAt(index) !== '"') {
+        index += source.charAt(index) === "\\" ? 2 : 1;
+      }
+      index += 1;
+      continue;
+    }
+    if (char === "/" && source.charAt(index + 1) === "/") {
+      const lineEnd = source.indexOf("\n", index);
+      index = lineEnd === -1 ? source.length : lineEnd + 1;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(char)) {
+      let end = index + 1;
+      while (end < source.length && /[A-Za-z0-9_]/.test(source.charAt(end))) {
+        end += 1;
+      }
+      if (brackets === "policy" && source.slice(index, end) === "if") {
+        chainOperators += 1;
+      }
+      index = end;
+      continue;
+    }
+    if (opening.includes(char)) {
+      depth += 1;
+      nestingDepth = Math.max(nestingDepth, depth);
+    } else if (closing.includes(char)) {
+      depth = Math.max(0, depth - 1);
+    } else if (brackets === "policy" && ".+-*".includes(char)) {
+      chainOperators += 1;
+    }
+    index += 1;
+  }
+  return { nestingDepth, chainOperators };
+}
+
+export function exceedsPolicyLimits(complexity: SourceComplexity): boolean {
+  return (
+    complexity.nestingDepth > LIMITS.maxNestingDepth ||
+    complexity.chainOperators > LIMITS.maxChainOperators
+  );
 }

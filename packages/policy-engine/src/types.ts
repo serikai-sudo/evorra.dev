@@ -101,6 +101,7 @@ export type DiagnosticCode =
   | "unknown_entity"
   | "schema_error"
   | "policy_parse_error"
+  | "policy_too_complex"
   | "policy_validation_error"
   | "policy_warning"
   | "request_error"
