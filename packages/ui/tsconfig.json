@@ -1,0 +1,11 @@
+{
+  "extends": "@mcpshield/config/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "paths": {
+      "@mcpshield/ui/*": ["./src/*"]
+    }
+  },
+  "include": ["src"]
+}

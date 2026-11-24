@@ -1,0 +1,20 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": true,
+  "tsx": true,
+  "tailwind": {
+    "config": "",
+    "css": "src/styles/tokens.css",
+    "baseColor": "neutral",
+    "cssVariables": true
+  },
+  "iconLibrary": "lucide",
+  "aliases": {
+    "components": "@mcpshield/ui/components",
+    "ui": "@mcpshield/ui/components",
+    "utils": "@mcpshield/ui/lib/utils",
+    "lib": "@mcpshield/ui/lib",
+    "hooks": "@mcpshield/ui/hooks"
+  }
+}

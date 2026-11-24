@@ -1,0 +1,40 @@
+{
+  "name": "mcpshield",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "mcpshield.dev — self-hosted policy-to-MCP security platform (monorepo root)",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=24.11.0 <25",
+    "pnpm": "9.15.9"
+  },
+  "prettier": "@mcpshield/config/prettier",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:up": "docker compose --env-file .env -f packages/db/docker-compose.yml up -d --wait",
+    "db:down": "docker compose --env-file .env -f packages/db/docker-compose.yml down",
+    "db:generate": "pnpm --filter @mcpshield/db db:generate",
+    "db:migrate": "pnpm --filter @mcpshield/db db:migrate",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "2.31.1",
+    "@mcpshield/config": "workspace:*",
+    "eslint": "catalog:",
+    "prettier": "3.10.1",
+    "turbo": "2.11.13"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

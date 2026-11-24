@@ -1,0 +1,139 @@
+# CLAUDE.md — mcpshield.dev
+
+**mcpshield.dev** — self-hosted платформа (air-gapped, в контуре банка): компилирует политику доступа ИБ из естественного языка в Cedar (deny-by-default), генерирует под неё безопасный MCP-сервер, прогоняет атакующие тесты и выдаёт доказательную базу для регулятора.
+Архитектура: [`docs/architecture.md`](docs/architecture.md) — документ добавляется отдельным шагом; до его появления источник истины — этот файл.
+
+Приоритеты при любом решении: **безопасность → детерминизм → проверяемость → фичи**.
+
+---
+
+## 1. Окружение
+
+| Что              | Версия                 | Откуда берётся                                                                 |
+| ---------------- | ---------------------- | ------------------------------------------------------------------------------ |
+| Node.js          | 24 LTS (`>=24.11 <25`) | `.nvmrc`, `engines` в корневом `package.json`, `engine-strict=true` в `.npmrc` |
+| pnpm             | 9.15.9                 | `packageManager` → `corepack enable`                                           |
+| Docker + Compose | любой актуальный       | только для локального Postgres                                                 |
+
+Node 20 не используется: EOL с 30.04.2026.
+
+Первый запуск:
+
+```bash
+corepack enable
+pnpm install
+cp .env.example .env        # заменить плейсхолдеры; .env никогда не коммитится
+pnpm db:up && pnpm db:migrate
+pnpm dev
+```
+
+## 2. Команды (из корня)
+
+| Команда                             | Что делает                                                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                          | `turbo run dev`: control-plane на `127.0.0.1:3000`, api на `127.0.0.1:4000` (tsc --watch + node --watch) |
+| `pnpm build`                        | `turbo run build` (`dependsOn: ^build`, кэш `.next/**`, `dist/**`)                                       |
+| `pnpm typecheck`                    | `tsc --noEmit` во всех воркспейсах (control-plane: `next typegen && tsc --noEmit`)                       |
+| `pnpm lint`                         | ESLint (flat config из `@mcpshield/config`) во всех воркспейсах                                          |
+| `pnpm test`                         | unit-тесты (Vitest). Независимы от build                                                                 |
+| `pnpm test:e2e`                     | Playwright smoke; turbo сам собирает api и control-plane перед запуском                                  |
+| `pnpm format` / `pnpm format:check` | Prettier write / check                                                                                   |
+| `pnpm db:up` / `pnpm db:down`       | Postgres 16 из `packages/db/docker-compose.yml` (креды из `.env`)                                        |
+| `pnpm db:generate`                  | `drizzle-kit generate` — SQL-миграция из схемы (`-- --name <name>`)                                      |
+| `pnpm db:migrate`                   | `drizzle-kit migrate` — применить миграции к `DATABASE_URL`                                              |
+| `pnpm changeset`                    | описать изменение для версии/CHANGELOG                                                                   |
+
+Фильтр по пакету: `pnpm --filter @mcpshield/<name> <script>` или `pnpm turbo run <task> --filter=<name>`.
+
+**Гейт (= CI, `.github/workflows/ci.yml`)**: `pnpm install --frozen-lockfile` → `typecheck` → `lint` → `format:check` → `test` → `build` → `test:e2e`. Работа считается сделанной, только когда весь гейт зелёный локально.
+
+## 3. Карта воркспейсов
+
+| Пакет                        | Путь                           | Ответственность                                                           | Статус                         |
+| ---------------------------- | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------ |
+| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn        | скелет: `/` + health-индикатор |
+| `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                         | `GET /health`                  |
+| `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)      | готов                          |
+| `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | таблица `organizations`        |
+| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                         |
+| `@mcpshield/policy-engine`   | `packages/policy-engine`       | Вычисление Cedar-политик, deny-by-default                                 | stub                           |
+| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar                                                 | stub                           |
+| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | stub                           |
+| `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                           |
+| `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | stub                           |
+| `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов                      | stub                           |
+| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                             | stub                           |
+| `@mcpshield/evidence`        | `packages/evidence`            | Пакет доказательств для регулятора                                        | stub                           |
+| `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                              | stub                           |
+| `@mcpshield/identity`        | `packages/identity`            | IdP, принципалы                                                           | stub                           |
+| —                            | `deploy/docker`, `deploy/helm` | Образы и Helm-чарт для air-gapped развёртывания                           | README-плейсхолдер             |
+
+Новые пакеты не создаются без явного решения. Сначала — расширить существующий.
+
+### Как пакеты потребляют друг друга (ограничение шага 0)
+
+- Библиотеки в `packages/*` — **source-only internal packages**: `exports` указывают на `./src/*.ts`, build-шага нет. Их компилирует потребитель: Next (`transpilePackages`), Vitest, drizzle-kit.
+- `apps/api` — CommonJS-рантайм (`node dist/main.js`) и **не может** импортировать source-only пакеты в рантайме. Поэтому env api валидируется локально (`apps/api/src/env.ts`) с той же семантикой, что `parseEnv`.
+- Когда api начнёт использовать `@mcpshield/db` (или другой пакет), этому пакету добавляется build (`tsc` → `dist`, `exports` с `types` → src) — отдельным шагом, не обходными путями.
+
+## 4. Код-стайл
+
+- **TypeScript strict** везде: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature` (`process.env["X"]`, не `process.env.X`). Источник — `packages/config/tsconfig.base.json`; воркспейсы только `extends` и переопределяют то, что требует фреймворк.
+- **`any` запрещён**: `no-explicit-any` + все `no-unsafe-*` = error (`typescript-eslint` `strictTypeChecked`). Неизвестные данные — `unknown` + zod.
+- **Только named exports.** Default export разрешён исключительно там, где его требует фреймворк/инструмент (список в `packages/config/eslint/base.js` → `frameworkDefaultExportFiles`):
+  - Next.js special files: `src/app/**/{page,layout,loading,error,not-found,template,default,global-error}.tsx`;
+  - конфиги инструментов: `*.config.{ts,js,mjs}`, `eslint.config.js`, `packages/config/prettier/index.js`.
+    Расширять список можно только с обоснованием здесь.
+- **kebab-case** для файлов и папок (`eslint-plugin-check-file`). Средние расширения допустимы: `health.controller.ts`, `slug.test.ts`.
+- **zod на всех границах ввода**: env (`parseEnv` / локальная схема в api), HTTP-тела, ответы внешних сервисов, файлы конфигурации. Парсинг — fail closed: невалидно → ошибка/`down`, никогда не «подставить что-нибудь».
+- Ошибки env содержат **только имена переменных**, никогда значения.
+- Логирование: Nest `Logger` в api; `console.*` запрещён линтером.
+- Тесты: Vitest рядом с кодом (`*.test.ts`), Playwright в `apps/control-plane/e2e`. Тесты детерминированы: без сети, без реального времени/рандома без фиксации, без retries.
+- Версии зависимостей пинятся точно (`save-exact`); общие — через `catalog:` в `pnpm-workspace.yaml`.
+- Импорты внутри control-plane — через алиас `@/` (`src/`).
+
+## 5. Правила безопасности
+
+1. **Deny-by-default во всём, что касается доступа**: политики, роуты, сеть, CORS, порты. Нет явного разрешения → запрещено. Сервисы по умолчанию слушают `127.0.0.1`, порт Postgres привязан к loopback.
+2. **Никаких секретов в коде, тестах, фикстурах и коммитах.** Конфигурация — только env; шаблон — `.env.example` с плейсхолдерами. `.env*` (кроме `.env.example`) в `.gitignore`. Секреты не имеют дефолтов (`DATABASE_URL` обязателен).
+3. **Любое действие, меняющее доступ или данные, логируемо** (кто, что, когда, результат). На шаге 0 таких действий нет; с появлением — через `@mcpshield/audit`, не через ad-hoc логи. Миграции применяются только `pnpm db:migrate` (drizzle пишет журнал в `drizzle.__drizzle_migrations`); ручной SQL в БД запрещён.
+4. **Детерминизм важнее «умности»**: одинаковый вход → одинаковый выход. Никаких эвристик там, где можно правило; LLM-шаги (будущий `policy-compiler`) — только с формальной верификацией результата.
+5. **Air-gapped по умолчанию**: никакой сети на этапе build/runtime. Не использовать `next/font/google`, CDN, удалённые схемы/конфиги в рантайме. Телеметрия инструментов отключена (`NEXT_TELEMETRY_DISABLED`, `TURBO_TELEMETRY_DISABLED`, `DO_NOT_TRACK`).
+6. **Supply chain**: install-скрипты зависимостей запрещены, кроме whitelist `pnpm.onlyBuiltDependencies` (сейчас только `esbuild`). Lockfile обязателен, CI — `--frozen-lockfile`. GitHub Actions пинятся по commit SHA. Docker-образы — по digest.
+7. Fail closed: таймаут, ошибка парсинга, недоступность зависимости → отказ/`down`, а не молчаливый успех.
+
+## 6. Anti-patterns (не делать)
+
+- Не использовать `any`, `as any`, `@ts-ignore`, `eslint-disable` без конкретного правила и причины.
+- Не плодить новые компоненты/файлы/пакеты, если можно отредактировать существующий.
+- Не добавлять зависимости без необходимости; предпочитать стандартную библиотеку Node и то, что работает offline/air-gapped. Пример: api собирается чистым `tsc`, без `@nestjs/cli` (webpack и сотни транзитивных пакетов).
+- Не ставить `console.log` в прод-код.
+- Не класть бизнес-логику (политики, генерацию серверов, аудит) в скелетные шаги и в UI/контроллеры.
+- Не хардкодить креды, URL окружений, токены — только env + `.env.example`.
+- Не отключать проверки ради зелёного гейта (skip тестов, `ignoreBuildErrors`, ослабление tsconfig).
+- Не коммитить сгенерированное (`dist`, `.next`, `next-env.d.ts`), кроме миграций `packages/db/migrations`.
+- Не править применённые миграции — только новая миграция.
+
+## 7. Архитектурные решения
+
+| Решение                                      | Почему                                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Монорепо pnpm 9 + Turborepo 2                | Один lockfile, общий конфиг, кэш задач; `catalog:` для единых версий                             |
+| Весь код на TypeScript на этапе MVP          | Один язык, общие типы между UI, API и генерацией серверов                                        |
+| Cedar — движок политик                       | Формальная семантика, анализируемость, deny-by-default, проверяемость для регулятора             |
+| Drizzle ORM + PostgreSQL 16                  | SQL-first, явные SQL-миграции в git (ревьюятся как код), без runtime-магии                       |
+| PEP изолирован (`packages/pep`)              | Горячий путь enforcement; узкий контракт, чтобы переписать на Go без изменения остальных пакетов |
+| NestJS 11 (CJS) для api                      | Зрелая DI/модульность; CJS — без ESM-сюрпризов на шаге 0                                         |
+| Next.js 15 App Router + Tailwind v4 + shadcn | Server Components по умолчанию; shadcn-компоненты живут в `packages/ui`                          |
+| Node 24 LTS                                  | Поддержка до 04.2028; Node 20 в EOL                                                              |
+| ESLint 10                                    | ESLint 9 снят с поддержки                                                                        |
+
+## 8. Рабочие процедуры
+
+**Изменение схемы БД**: правка `packages/db/src/schema/*.ts` → `pnpm db:generate -- --name <что-меняем>` → ревью SQL в `packages/db/migrations/` → `pnpm db:migrate` → коммит схемы и миграции вместе.
+
+**Новый env-параметр**: добавить в zod-схему соответствующего пакета → в `.env.example` с плейсхолдером → при необходимости в `env` задачи в `turbo.json` (turbo в strict env mode пропускает в задачи только объявленные переменные).
+
+**shadcn-компонент**: `pnpm dlx shadcn@<pinned> add <component>` из `apps/control-plane` (monorepo-режим кладёт его в `packages/ui/src/components`). Компоненты добавляются только под конкретный экран.
+
+**Перед коммитом**: весь гейт из раздела 2 + `pnpm changeset` для изменений контрактов.

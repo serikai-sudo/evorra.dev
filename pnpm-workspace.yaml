@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Single source of truth for shared dependency versions (exact pins).
+# Workspaces reference them as "catalog:".
+catalog:
+  "@eslint/js": 10.0.1
+  "@types/node": 24.19.2
+  eslint: 10.15.0
+  typescript: 5.9.3
+  zod: 4.6.7

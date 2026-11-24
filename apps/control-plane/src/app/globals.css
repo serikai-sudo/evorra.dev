@@ -1,0 +1,5 @@
+@import "tailwindcss";
+@import "@mcpshield/ui/styles/tokens.css";
+
+/* Scan shared UI sources for class names (Tailwind v4 scans only this app by default). */
+@source "../../../../packages/ui/src";

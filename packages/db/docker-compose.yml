@@ -1,0 +1,27 @@
+# Local development Postgres. Not a production deployment (see deploy/).
+# Credentials come only from the repo-root .env (see .env.example):
+#   pnpm db:up   ->  docker compose --env-file .env -f packages/db/docker-compose.yml up -d --wait
+name: mcpshield-db
+
+services:
+  postgres:
+    # Pinned by tag and content digest for reproducible, verifiable pulls.
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required (see .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required (see .env.example)}
+    ports:
+      # Bound to loopback only: never expose the dev database on all interfaces.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

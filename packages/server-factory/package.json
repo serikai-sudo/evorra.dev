@@ -1,0 +1,19 @@
+{
+  "name": "@mcpshield/server-factory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Generation of policy-bound MCP servers (stub, step 0)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@mcpshield/config": "workspace:*",
+    "eslint": "catalog:",
+    "typescript": "catalog:"
+  }
+}
