@@ -3,17 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Natural-language policy to Cedar compilation (stub, step 0)",
+  "description": "Verifiable, deterministic compilation of policy intents into Cedar (model port is untrusted)",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/policy-engine": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

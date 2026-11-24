@@ -1,5 +1,21 @@
-/** Natural-language policy to Cedar compilation. Placeholder until its implementation step; no runtime code yet. */
-export type PolicyCompilerModule = {
-  readonly name: "policy-compiler";
-  readonly status: "stub";
-};
+/**
+ * @mcpshield/policy-compiler — verifiable, deterministic compilation of policy intents into
+ * Cedar. The language model only proposes; every proposal is checked against the vocabulary,
+ * rendered deterministically and validated by @mcpshield/policy-engine before it leaves.
+ * Deny-by-default: only explicitly requested permits are emitted; ambiguity yields questions.
+ */
+export { createPolicyCompiler } from "./compiler";
+export type {
+  ArgumentConstraint,
+  CompileDiagnostic,
+  CompileDiagnosticCode,
+  CompileProposal,
+  CompileResult,
+  CompilerContext,
+  IntentConditions,
+  IntentResource,
+  LanguageModel,
+  PolicyCompiler,
+  PolicyIntent,
+  ToolDescriptor,
+} from "./types";

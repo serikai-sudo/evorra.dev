@@ -57,7 +57,7 @@ pnpm dev
 | `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | таблица `organizations`        |
 | `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                         |
 | `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)         |
-| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar                                                 | stub                           |
+| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация    | ядро v1 (см. раздел 7)         |
 | `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | stub                           |
 | `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                           |
 | `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | stub                           |
@@ -141,6 +141,19 @@ pnpm dev
 - Вход сначала копируется в plain-data снимок: только собственные enumerable data-свойства, прототипов нет, getter-ы не вызываются, строки — корректный UTF-16. Ключи `context.arguments` (данные вызывающего) в diagnostics не выводятся.
 - Ответ Cedar тоже не принимается на веру: каждый reason обязан быть ID политики из bundle, а allow без reasons → deny.
 - Любой вызов `authorize` проходит: снимок → zod → проверка сущностей → лимиты сложности → разбор схемы → разбор каждой политики → strict-валидация → `isAuthorized` с `validateRequest: true` → сверка reasons. Allow — только явный и без ошибок.
+
+### policy-compiler: модель только предлагает
+
+Конвейер `compile(requirement, context)` никогда не бросает. Наружу выходят только политики, прошедшие `engine.validate`:
+
+1. Снимок plain-data (`snapshotPlainData` из policy-engine) + zod для requirement и словаря `CompilerContext`. Дубликаты в словаре и конфликт типов одноимённых аргументов → `invalid_input`, модель не вызывается.
+2. `buildAuthzSchemaV1` от объединённых аргументов инструментов. Аргумент `required`, только если он объявлен и обязателен во всех инструментах (закрытый record v1 общий для всех).
+3. Вызов `LanguageModel.propose` (недоверенный порт) с замороженной копией словаря. Исключение → `model_failure`.
+4. Снимок + zod ответа (`invalid_proposal`). Ссылки вне словаря → `unknown_reference`. Несогласованность (`inconsistent_intent`): неприменимая пара action/resource (Cedar дал бы только warning, и `forbid` молча не срабатывал бы), несовместимый тип ограничения, противоречивые границы, `hourRange` from ≥ to.
+5. Детерминированный рендер (`render.ts`): множества сортируются и дедуплицируются, порядок условий фиксирован, ID `forbid-NNNN`/`permit-NNNN` назначаются по отсортированному тексту. Строки экранируют `\` и `"`; управляющие, bidi- и невидимые символы отвергаются на входе.
+6. Один проход `engine.validate`, без скрытых повторов. `clarification` → `needs_clarification` без политик.
+
+Модель в этом шаге — только детерминированный fake в тестах. Сеть/LLM — шаг 2.2. Рендер Cedar в policy-engine не кладём.
 
 ## 8. Рабочие процедуры
 

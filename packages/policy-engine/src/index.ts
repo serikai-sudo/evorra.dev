@@ -4,6 +4,7 @@
  * the evaluation backend (Cedar) is an implementation detail.
  */
 export { createPolicyEngine } from "./engine";
+export { snapshotPlainData, type Snapshot } from "./input";
 export { buildAuthzSchemaV1, SchemaSpecError } from "./schema-v1";
 export type {
   AgentEntity,
