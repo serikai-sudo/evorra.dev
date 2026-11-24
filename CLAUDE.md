@@ -56,7 +56,7 @@ pnpm dev
 | `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)      | готов                          |
 | `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | таблица `organizations`        |
 | `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                         |
-| `@mcpshield/policy-engine`   | `packages/policy-engine`       | Вычисление Cedar-политик, deny-by-default                                 | stub                           |
+| `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)         |
 | `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar                                                 | stub                           |
 | `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | stub                           |
 | `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                           |
@@ -127,6 +127,17 @@ pnpm dev
 | Next.js 15 App Router + Tailwind v4 + shadcn | Server Components по умолчанию; shadcn-компоненты живут в `packages/ui`                          |
 | Node 24 LTS                                  | Поддержка до 04.2028; Node 20 в EOL                                                              |
 | ESLint 10                                    | ESLint 9 снят с поддержки                                                                        |
+
+### policy-engine (PDP): где он строже Cedar
+
+`@cedar-policy/cedar-wasm` 4.15.0 подключается через вход `/nodejs` (WASM читается с локального диска). Публичный контракт нейтрален: Cedar-типы наружу не выходят. Факты ниже проверены на закреплённой сборке и закрыты тестами в `packages/policy-engine/src/engine.test.ts`:
+
+- Cedar не требует, чтобы сущности существовали (несуществующий принципал проходит `permit(principal, action, resource)`), и принимает дубликаты. PDP отказывает: `unknown_entity`, `duplicate_entity`.
+- Cedar пропускает политику, упавшую в рантайме (`forbid` с переполнением → allow). PDP отказывает при любой ошибке вычисления: `evaluation_error`.
+- Cedar дословно выводит в ошибках контекст и значения атрибутов. Поэтому в diagnostics идут сообщения Cedar только о схеме и политиках, для ошибок запроса и вычисления текст фиксированный.
+- Открытые record (`additionalAttributes`) в Cedar 4.15 не поддерживаются. Аргументы инструментов объявляются через `buildAuthzSchemaV1(spec)` как закрытый record: необъявленный аргумент → deny.
+- zod 4 `z.record()` молча отбрасывает собственный ключ `__proto__`. Такой ввод отвергается до разбора (`hasNoOwnProtoKey`), чтобы PDP оценивал тот же объект, что держит вызывающий.
+- Любой вызов `authorize` проходит: zod → проверка сущностей → разбор схемы → разбор каждой политики → strict-валидация → `isAuthorized` с `validateRequest: true`. Allow — только явный и без ошибок.
 
 ## 8. Рабочие процедуры
 

@@ -3,17 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Cedar policy evaluation, deny-by-default (stub, step 0)",
+  "description": "Policy Decision Point on Cedar: deny-by-default, fail-closed, deterministic",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.15.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

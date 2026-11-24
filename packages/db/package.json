@@ -26,6 +26,6 @@
     "drizzle-kit": "0.31.11",
     "eslint": "catalog:",
     "typescript": "catalog:",
-    "vitest": "4.1.12"
+    "vitest": "catalog:"
   }
 }
