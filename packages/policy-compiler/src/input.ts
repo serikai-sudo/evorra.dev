@@ -150,7 +150,7 @@ const intent = z.strictObject({
   ]),
   conditions: z
     .strictObject({
-      branchMatchesOnBehalfOf: z.boolean().exactOptional(),
+      branchMatchesOnBehalfOf: z.literal(true).exactOptional(),
       onBehalfOfRoles: smallSet(name).exactOptional(),
       branchIn: smallSet(name).exactOptional(),
       hourRange: z
@@ -198,8 +198,54 @@ export function diagnostic(
     : { code, severity: "error", message, path };
 }
 
+/** Field names of the compiler's own schemas: the only non-index path segments ever echoed. */
+const PATH_FIELDS: ReadonlySet<string> = new Set([
+  "actions",
+  "agentLabels",
+  "anyData",
+  "anyTool",
+  "argumentConstraints",
+  "arguments",
+  "branchIn",
+  "branchMatchesOnBehalfOf",
+  "branches",
+  "conditions",
+  "context",
+  "dataClass",
+  "dataClassIn",
+  "effect",
+  "from",
+  "hourRange",
+  "id",
+  "kind",
+  "name",
+  "onBehalfOfRoles",
+  "op",
+  "principalLabels",
+  "proposal",
+  "questions",
+  "required",
+  "requirement",
+  "resource",
+  "rules",
+  "to",
+  "tool",
+  "tools",
+  "type",
+  "userRoles",
+  "value",
+]);
+
+/**
+ * Keys outside the schema (record keys such as argument names, or keys the model invented)
+ * are caller- or model-controlled text, so they are replaced by `[key]`.
+ */
+function safeSegment(segment: string): string {
+  return /^\d+$/.test(segment) || PATH_FIELDS.has(segment) ? segment : "[key]";
+}
+
 function joinPath(root: string, segments: readonly PropertyKey[]): string {
-  return [root, ...segments.map(String)].join(".");
+  return [root, ...segments.map((segment) => safeSegment(String(segment)))].join(".");
 }
 
 function compareText(left: string | undefined, right: string | undefined): number {
@@ -238,7 +284,7 @@ export function parseUntrusted<Output>(
 ): Parsed<Output> {
   const snapshot = snapshotPlainData(input);
   if (!snapshot.ok) {
-    const path = snapshot.path === "(root)" ? root : `${root}.${snapshot.path}`;
+    const path = snapshot.path === "(root)" ? root : joinPath(root, snapshot.path.split("."));
     return {
       ok: false,
       errors: [diagnostic(code, `${path}: not_plain_data`, path)],

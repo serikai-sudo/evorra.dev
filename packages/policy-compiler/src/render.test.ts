@@ -10,13 +10,18 @@ import { createPolicyCompiler } from "./compiler";
 import { cedarString, renderRule } from "./render";
 import type { CompilerContext, LanguageModel, PolicyIntent } from "./types";
 
+/** Merged schema spec (as mergeToolArguments would produce) and per-tool specs. */
 const spec: ToolArgumentsSpec = {
   amount: { type: "long" },
   clientId: { type: "string", required: true },
   currency: { type: "string" },
   flag: { type: "boolean" },
-  recipients: { type: "set<string>" },
 };
+
+const tools: ReadonlyMap<string, ToolArgumentsSpec> = new Map([
+  ["transfer-funds", { amount: { type: "long", required: true }, currency: { type: "string" } }],
+  ["credit-dossier-read", { clientId: { type: "string", required: true } }],
+]);
 
 describe("renderRule", () => {
   it("renders every condition kind in the canonical order", () => {
@@ -27,7 +32,6 @@ describe("renderRule", () => {
       resource: { tool: "transfer-funds" },
       conditions: {
         argumentConstraints: [
-          { name: "recipients", op: "in", value: ["KZ02", "KZ01"] },
           { name: "flag", op: "eq", value: true },
           { name: "currency", op: "in", value: ["USD", "KZT"] },
           { name: "amount", op: "lte", value: 1_000_000 },
@@ -41,7 +45,7 @@ describe("renderRule", () => {
         onBehalfOfRoles: ["teller", "credit_officer"],
       },
     };
-    expect(renderRule(rule, spec)).toBe(`permit (
+    expect(renderRule(rule, spec, tools)).toBe(`permit (
   principal is Agent,
   action == Action::"invokeTool",
   resource == Tool::"transfer-funds"
@@ -63,9 +67,7 @@ when {
   context.arguments has currency &&
   ["KZT", "USD"].contains(context.arguments.currency) &&
   context.arguments has flag &&
-  context.arguments.flag == true &&
-  context.arguments has recipients &&
-  ["KZ01", "KZ02"].containsAll(context.arguments.recipients)
+  context.arguments.flag == true
 };`);
   });
 
@@ -74,6 +76,7 @@ when {
       renderRule(
         { effect: "forbid", actions: ["writeData", "readData"], resource: { anyData: true } },
         spec,
+        tools,
       ),
     ).toBe(`forbid (
   principal is Agent,
@@ -82,7 +85,7 @@ when {
 );`);
   });
 
-  it("guards only optional arguments with `has` (required ones are always present)", () => {
+  it("guards only arguments that are optional in the merged schema", () => {
     const text = renderRule(
       {
         effect: "permit",
@@ -91,9 +94,33 @@ when {
         conditions: { argumentConstraints: [{ name: "clientId", op: "eq", value: "c-1" }] },
       },
       spec,
+      tools,
     );
     expect(text).not.toContain("has clientId");
     expect(text).toContain('context.arguments.clientId == "c-1"');
+  });
+
+  it("makes a forbid fire when an argument the tool requires is missing", () => {
+    const text = renderRule(
+      {
+        effect: "forbid",
+        actions: ["invokeTool"],
+        resource: { tool: "transfer-funds" },
+        conditions: {
+          argumentConstraints: [
+            { name: "amount", op: "gte", value: 1_000_000 },
+            { name: "currency", op: "eq", value: "USD" },
+          ],
+        },
+      },
+      spec,
+      tools,
+    );
+    expect(text).toContain(
+      "(if context.arguments has amount then context.arguments.amount >= 1000000 else true) &&\n" +
+        "  context.arguments has currency &&\n" +
+        '  context.arguments.currency == "USD"',
+    );
   });
 
   it("escapes only backslash and double quote", () => {

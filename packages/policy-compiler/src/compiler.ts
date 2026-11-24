@@ -1,6 +1,7 @@
 import {
   buildAuthzSchemaV1,
   createPolicyEngine,
+  type Diagnostic,
   type PolicyEngine,
   SchemaSpecError,
 } from "@mcpshield/policy-engine";
@@ -111,12 +112,38 @@ async function compile(
   }
 
   // 6-7. Deterministic rendering, then one formal validation pass. Nothing unvalidated leaves.
-  const policies = renderPolicySet(proposal.value.rules, argumentSpec.value);
+  const policies = renderPolicySet(
+    proposal.value.rules,
+    argumentSpec.value,
+    vocabulary.value.tools,
+  );
   const validation = engine.validate({ policies, schema });
   if (!validation.valid) {
-    return rejected(validation.errors);
+    return rejected(validation.errors.map(redactEngineDiagnostic));
+  }
+  // A forbid the engine flags (impossible policy, mixed scripts, ...) may never fire as intended.
+  const forbidWarnings = validation.warnings.filter(
+    (warning) => warning.policyId?.startsWith("forbid-") === true,
+  );
+  if (forbidWarnings.length > 0) {
+    return rejected(forbidWarnings.map(redactEngineDiagnostic));
   }
   return { status: "compiled", policies, schema, warnings: validation.warnings };
+}
+
+/**
+ * Engine messages quote the rendered policy text, which holds model-supplied literals. A
+ * rejected result ships no policy, so it must not carry those literals either.
+ */
+function redactEngineDiagnostic(engineDiagnostic: Diagnostic): CompileDiagnostic {
+  const { code, severity, policyId, path } = engineDiagnostic;
+  return {
+    code,
+    severity,
+    message: `rendered policy rejected by the policy engine (${code})`,
+    ...(policyId === undefined ? {} : { policyId }),
+    ...(path === undefined ? {} : { path }),
+  };
 }
 
 /** Internal: lets tests inject an engine provider. */

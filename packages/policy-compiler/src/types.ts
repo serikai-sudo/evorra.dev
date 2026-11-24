@@ -47,8 +47,11 @@ export type IntentResource =
   | { readonly anyData: true };
 
 export type IntentConditions = {
-  /** The on-behalf-of user must belong to the request's branch. */
-  readonly branchMatchesOnBehalfOf?: boolean;
+  /**
+   * The on-behalf-of user must belong to the request's branch. Only `true` is accepted: a
+   * `false` would be ambiguous ("no requirement" vs "branches must differ").
+   */
+  readonly branchMatchesOnBehalfOf?: true;
   /** The on-behalf-of user must hold ALL of these roles. */
   readonly onBehalfOfRoles?: readonly string[];
   /** The request's branch must be one of these (vocabulary: CompilerContext.branches). */

@@ -110,13 +110,53 @@ function constraintFits(type: ArgumentType, constraint: ArgumentConstraint): boo
         (type === "string" && typeof constraint.value === "string") ||
         (type === "boolean" && typeof constraint.value === "boolean")
       );
+    // Scalars only. On a set argument "in" is ambiguous (every element vs. any element) and
+    // each reading has a bypass: a subset check lets [] through and misses ["secret", "public"]
+    // in a forbid. v1 rejects it instead of guessing.
     case "in": {
       const numeric = typeof constraint.value[0] === "number";
-      return numeric
-        ? type === "long" || type === "set<long>"
-        : type === "string" || type === "set<string>";
+      return numeric ? type === "long" : type === "string";
     }
   }
+}
+
+/** True if no value can satisfy every constraint of one argument (eq, in and bounds intersected). */
+function unsatisfiable(group: readonly ArgumentConstraint[]): boolean {
+  let lower = Number.MIN_SAFE_INTEGER;
+  let upper = Number.MAX_SAFE_INTEGER;
+  let candidates: Set<string | number | boolean> | undefined;
+  const restrict = (values: readonly (string | number | boolean)[]): void => {
+    const allowed = new Set(values);
+    candidates =
+      candidates === undefined
+        ? allowed
+        : new Set([...candidates].filter((value) => allowed.has(value)));
+  };
+  for (const constraint of group) {
+    switch (constraint.op) {
+      case "gte":
+        lower = Math.max(lower, constraint.value);
+        break;
+      case "lte":
+        upper = Math.min(upper, constraint.value);
+        break;
+      case "eq":
+        restrict([constraint.value]);
+        break;
+      case "in":
+        restrict(constraint.value);
+        break;
+    }
+  }
+  if (lower > upper) {
+    return true;
+  }
+  if (candidates === undefined) {
+    return false;
+  }
+  return ![...candidates].some(
+    (value) => typeof value !== "number" || (value >= lower && value <= upper),
+  );
 }
 
 /** Constraints that can never hold together would make a forbid silently dead. */
@@ -125,26 +165,7 @@ function contradictory(constraints: readonly ArgumentConstraint[]): boolean {
   for (const constraint of constraints) {
     byName.set(constraint.name, [...(byName.get(constraint.name) ?? []), constraint]);
   }
-  for (const group of byName.values()) {
-    const lower = Math.max(
-      ...group.flatMap((c) => (c.op === "gte" ? [c.value] : [])),
-      Number.MIN_SAFE_INTEGER,
-    );
-    const upper = Math.min(
-      ...group.flatMap((c) => (c.op === "lte" ? [c.value] : [])),
-      Number.MAX_SAFE_INTEGER,
-    );
-    const equals = new Set(group.flatMap((c) => (c.op === "eq" ? [c.value] : [])));
-    if (lower > upper || equals.size > 1) {
-      return true;
-    }
-    for (const value of equals) {
-      if (typeof value === "number" && (value < lower || value > upper)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return [...byName.values()].some(unsatisfiable);
 }
 
 function checkIntent(
