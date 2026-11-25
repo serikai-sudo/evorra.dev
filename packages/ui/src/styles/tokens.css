@@ -3,7 +3,7 @@
  * Import via `@mcpshield/ui/styles/index.css` after `@import "tailwindcss";`.
  *
  * The palette is deny-by-default: `--color-*: initial` removes Tailwind's default colors, so only
- * the design's colors exist as utilities (`bg-beige-bg`, `text-ink-600`, `bg-swamp-200`, ...).
+ * the design's colors exist as utilities (`bg-beige-page`, `text-ink-600`, `bg-swamp-200`, ...).
  * There is no dark theme in the design, so there is no `dark:` variant.
  */
 
@@ -11,7 +11,8 @@
   --color-*: initial;
 
   /* Surfaces */
-  --color-beige-bg: #f5eee0; /* page background */
+  --color-beige-page: #f9f4ea; /* page background (less yellow than the artboards, per review) */
+  --color-beige-bg: #f5eee0; /* wells inside cards, table header, light text on dark */
   --color-beige-surface: #fbf6eb; /* cards */
   --color-beige-line: #ddd1ba; /* borders */
   --color-beige-divider: #ede3d1; /* table row dividers */
@@ -52,7 +53,7 @@
 
 /* Semantic aliases (shadcn conventions) onto the palette. */
 @theme inline {
-  --color-background: var(--color-beige-bg);
+  --color-background: var(--color-beige-page);
   --color-foreground: var(--color-ink-900);
   --color-muted-foreground: var(--color-ink-600);
   --color-border: var(--color-beige-line);
