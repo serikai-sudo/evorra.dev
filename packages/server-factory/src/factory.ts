@@ -760,7 +760,7 @@ function createHandlers(config: ValidatedConfig) {
         return { tools: [] };
       }
       const listed: Tool[] = [];
-      for (const name of visibleTo(principal.agent.id)) {
+      for (const name of visibleTo(principal.agent)) {
         const tool = tools.get(name);
         if (tool !== undefined) {
           listed.push(tool.definition());

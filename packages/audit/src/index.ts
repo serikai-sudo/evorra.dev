@@ -4,9 +4,16 @@
  * verifier that does not trust the database.
  */
 export { AuditError } from "./errors";
-export { canonicalize, computeEventHash, GENESIS_HASH } from "./hash";
+export { MAX_PAYLOAD_BYTES, prepareEvent, storedPayload, type PreparedEvent } from "./event";
+export { canonicalize, computeEventHash, GENESIS_HASH, genesisHash } from "./hash";
 export { createPostgresAuditSink } from "./postgres-sink";
-export { verifyAuditChain } from "./verify";
+export {
+  checkChainSegment,
+  verifyAuditChain,
+  type ChainAnchor,
+  type ChainRow,
+  type SegmentResult,
+} from "./verify";
 export type {
   AuditErrorCode,
   AuditEvent,

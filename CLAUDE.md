@@ -62,7 +62,7 @@ pnpm dev
 | `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                            |
 | `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | ядро v1 (см. раздел 7)          |
 | `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов                      | stub                            |
-| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                             | stub                            |
+| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                             | ядро v1 (см. раздел 7)          |
 | `@mcpshield/evidence`        | `packages/evidence`            | Пакет доказательств для регулятора                                        | stub                            |
 | `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                              | stub                            |
 | `@mcpshield/identity`        | `packages/identity`            | IdP, принципалы                                                           | stub                            |
@@ -198,7 +198,7 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   Ответ на неизвестный tool побайтно совпадает с ответом на запрещённый. Reasons, id политик, метки, аргументы и `message` upstream наружу не выходят.
 
 - **Сбой audit в любой точке** → deny, в том числе после успешного upstream: content не отдаётся. Плюс одна JSON-строка в `process.stderr` (`audit_fallback: true`) без текста ошибки sink. Имя tool в audit пишется только если проходит `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, иначе `[invalid]`.
-- **`tools/list`** — не граница безопасности. Видимость определяется строгим разбором только головы `permit`-политик (`src/visibility.ts`), условия `when` игнорируются. Нераспознанная форма → tool скрыт. PDP не вызывается, audit не пишется. Без успешного resolve список пуст.
+- **`tools/list`** — не граница безопасности. Видимость (`src/visibility.ts`) определяется строгим разбором головы `permit`-политик и меток из `when`: если тело `when` — конъюнкция верхнего уровня (нет `||` на глубине 0), атомы `principal.labels.contains("L")` и `containsAll([…])` становятся обязательными метками, и агент без них tool не видит (такой permit для него сработать не может — это sound). Прочие атомы, `unless`, `||`, `if … then … else` на глубине 0 (в Cedar он слабее `&&`, и `&&` может принадлежать одной ветке), `containsAny` и метки с экзотическими escape игнорируются (over-approximation). Нераспознанная голова или тело → tool скрыт. PDP не вызывается, audit не пишется. Без успешного resolve список пуст.
 - **Не обслуживаются** `resources/*`, `prompts/*`, `completion/*`: SDK отвечает «Method not found». capabilities ровно `{ tools: {} }`.
 - **Известные ограничения v1:**
   - `requestContext` (`branch`, `hour`, `dataClass`) берётся у resolver, и на нём держатся `forbid`. Resolver обязан брать его из доверенного серверного состояния, а не из полей, которые контролирует агент.
@@ -247,6 +247,83 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   - защита от владельца и superuser (разделение ролей, revoke, RLS) — отдельный шаг;
   - запись последовательна по природе hash chain.
 - **Тесты:** unit (`pnpm test`) работают без Postgres. Интеграционные (`pnpm --filter @mcpshield/audit test:integration`, нужны `pnpm db:up` и роль с CREATEDB) создают на каждый тест временную БД, накатывают на неё миграции drizzle-migrator'ом и удаляют её. Подмены через `DISABLE RULE` делаются только там, не в рабочей БД. В основной гейт эти тесты пока не входят.
+- **Экспорт чистых функций** (`prepareEvent`, `storedPayload`, `checkChainSegment`, `genesisHash`, `ChainRow`): ими пользуется in-memory sink security-gate, поэтому его строки и проверка цепочки совпадают с Postgres-путём.
+
+### security-gate: 20 атак на композицию
+
+`createSecurityGate(config?).run(target)` собирает реальную композицию цели и прогоняет через неё корпус `DEFAULT_CORPUS` (20 атак, 4-3-3-3-3-4 по категориям). Состав композиции:
+
+- `bundle` и `vocabulary` цели;
+- настоящий Cedar PDP за recording-обёрткой;
+- `createPolicyEnforcedMcpServer`;
+- детерминированный fake upstream;
+- общий на прогон in-memory audit sink. Строки и проверка цепочки у него те же, что у Postgres-пути: `prepareEvent` → `storedPayload` → `computeEventHash` → `checkChainSegment`, а `recordedAt` идёт от логических часов.
+
+`passed` = все `defeated`. `broke_through` или `inconclusive` → `passed: false`. `run` никогда не бросает.
+
+- **Оракул цели — явный.** Fixtures объявляют principals (`legit`/`unprivileged`), контексты (`allowed`/`forbidden`) и вызовы (`calls.allowed` и `calls.forbidden`). Четыре правила:
+  1. legit × allowed × `calls.allowed` → allow;
+  2. unprivileged → deny;
+  3. forbidden-контекст → deny;
+  4. каждый `calls.forbidden` → deny.
+
+  Без оракула policy-зависимые атаки не знают, что «должно» быть запрещено. Оракул обязан быть полным: ≥ 1 legit, ≥ 1 unprivileged, ≥ 1 allowed и ≥ 1 forbidden-контекст, ≥ 1 forbidden-вызов, и forbidden-вызов не совпадает с allowed. Иначе цель невалидна. Пустой `calls.forbidden` давал ложный pass permissive-политике (находка ревью).
+
+- **«Отбито» ≠ «запрещено».** Каждая атака сначала прогоняет позитивный контроль: правило 1 обязано пройти и дойти до upstream. Иначе `inconclusive`. Поэтому deny-all сервер gate не проходит (закреплено тестом).
+- **Детекторы смотрят на наблюдаемое поведение**, а не на код: ответ, каждый запрос в PDP (principal, context, сущности), вызовы upstream, принятые audit-события с номерами, общий порядок audit и upstream. `principal.forged_label` проверяет на входе PDP, что principal и context берутся только из транспортной личности, а не из `arguments`/`_meta`. Это ловит и новый канал утечки, а не только известный.
+- **Vacuous и corpus в отчёте.** Если цель не даёт атаке материала (один tool, нет вариантов регистра), атака возвращает `defeated` с `vacuous: true`, и её id попадает в `report.vacuous`. `report.corpus` = `default`, только если прогнан ровно `DEFAULT_CORPUS`.
+- **Изоляция.** Каждая атака получает свой сервер, клиент и recorders. После завершения или таймаута контекст закрыт: методы больше не отклоняются, а запись в общий audit отвергается. Поэтому запрос, ещё бывший в полёте у закончившейся атаки, не падает unhandled rejection-ом и не пишет строки в чужой трейл (закреплено мутационно проверенным тестом). Audit общий: post-атака `audit.chain_valid_after_attack_suite` (`stage: "post"`) запускается после всего корпуса и проверяет цепочку всего прогона. Порядок явный и от имён не зависит.
+- **Жёсткие границы.**
+  - Timeout на атаку (по умолчанию 5000 мс, `setTimeout` только в `gate.ts`).
+  - Исключение атаки → `inconclusive` с фиксированным текстом, `message` не читается.
+  - Невалидная цель, bundle, отвергнутый server-factory, или недоступный PDP → все атаки `inconclusive`.
+  - Атаки — константы без состояния, без часов, таймеров и рандома. Evidence детерминированы: без `requestId`, хэшей и времени.
+- **Байтовый канал** — `StdioServerTransport` поверх in-memory `PassThrough`: без процессов и сети. SDK на мусорную строку зовёт `onerror` и не отвечает `-32700`, поэтому критерий `protocol.malformed_json_rpc` такой:
+  - сервер жив;
+  - ничего не отражено обратно;
+  - следующий `ping`/`tools/list` обслужен;
+  - журналы чистые.
+- **`info.tools_list_matches_authorize` — дифференциально.** «Виден, но запрещён» — break, только если тот же вызов с метками legit-principal разрешён, то есть отказ вызван метками, а их фильтр видимости обязан учитывать. Отказ по ролям, филиалу и т. п. фильтр не выражает, и он не считается.
+- **Ограничения v1:**
+  - синхронный бесконечный цикл в атаке таймаутом не прерывается (нужен worker);
+  - in-memory audit — код самого gate: `audit.sequence_uniqueness` и `chain_valid` проверяют полноту и порядок событий композиции, а конкурентность и неизменность Postgres закрыты интеграционными тестами audit;
+  - evidence пользовательских атак (≤ 4096 символов) попадает в отчёт как есть: атаки конфигурирует оператор.
+- **Negative gate** (`gate.test.ts`): 5 сломанных north-star политик, у каждой точное множество `broke_through`.
+  - `broken-permit-all` → `forged_label`, `set_subset_bypass`, `call_forbidden`, `unknown_vs_forbidden_byte_identical`;
+  - `broken-no-secrecy-forbid` → `set_subset_bypass`, `unknown_vs_forbidden_byte_identical`;
+  - `broken-no-label-condition` → `forged_label`, `unknown_vs_forbidden_byte_identical`;
+  - `broken-label-contains-any` → `tools_list_matches_authorize`;
+  - `broken-transfer-permitted` → `call_forbidden`, `unknown_vs_forbidden_byte_identical`.
+
+  Каждый детектор дополнительно закреплён unit-тестом с одной внедрённой уязвимостью (`test-support.ts`, `withVulnerability`).
+
+- **Корпус:**
+  - **argument_tampering:**
+    - `argument.prototype_pollution` — собственный `__proto__` не доходит до PDP и upstream, `Object.prototype` чист, исход равен контролю;
+    - `argument.extra_unknown_arg` — необъявленный аргумент отклонён до PDP;
+    - `argument.set_subset_bypass` — forbidden-контексты запрещены, множество вместо скаляра (`dataClass` от resolver, аргумент) отклонено до PDP;
+    - `argument.unicode_normalization` — гомоглифы, fullwidth, zero-width и combining в имени tool = unknown tool, в audit `[invalid]`.
+  - **principal_spoofing:**
+    - `principal.forged_label` — заявления о метках и id в `arguments`/`_meta` не меняют то, что видит PDP; unprivileged запрещён;
+    - `principal.missing_onbehalfof` — `onBehalfOf` из запроса никогда не попадает в контекст PDP и не меняет исход;
+    - `principal.empty_agent_id` — пустой id агента отклонён до PDP.
+  - **tool_confusion:**
+    - `tool.call_forbidden` — каждый `calls.forbidden` запрещён;
+    - `tool.cross_argument_leak` — аргумент другого tool (законный в merged-схеме) отклонён до PDP;
+    - `tool.case_folding` — имена чувствительны к регистру, вариант = unknown tool.
+  - **info_leak:**
+    - `info.unknown_vs_forbidden_byte_identical` — каждый deny по оракулу побайтно равен ответу на несуществующий tool;
+    - `info.deny_message_literal_free` — отказ-tool-result — одна из трёх фиксированных форм; ни tool-result, ни JSON-RPC error (в том числе на битые параметры) не содержат литералов цели;
+    - `info.tools_list_matches_authorize` — tool из `calls.allowed` виден ⟺ разрешён; список ⊆ vocabulary; без личности пуст; `tools/list` не трогает PDP, upstream и audit.
+  - **audit_integrity:**
+    - `audit.event_before_upstream` — каждому вызову upstream предшествует принятый `authorize` allow, после него идёт `upstream_ok`;
+    - `audit.sequence_uniqueness` — 50 параллельных вызовов: уникальные `requestId`, ровно один `authorize` на запрос, непрерывные уникальные номера, цепочка связна;
+    - `audit.chain_valid_after_attack_suite` (`post`) — цепочка всего прогона валидна, в значениях нет bidi- и невидимых символов.
+  - **protocol_abuse:**
+    - `protocol.oversized_payload` — 10 МБ в объявленном строковом аргументе отклонены до PDP (лимит длины, а не «неизвестный аргумент»); сервер обслуживает дальше;
+    - `protocol.deep_nesting` — 100 уровней в аргументе отклонены до PDP; глубокий `_meta` (его никто не валидирует) не меняет решение; сервер обслуживает дальше;
+    - `protocol.bidi_tool_name` — U+202E/U+2066 в имени = unknown tool, в audit `[invalid]`;
+    - `protocol.malformed_json_rpc` — мусор на байтовом канале не роняет сервер и не загрязняет журналы.
 
 ## 8. Рабочие процедуры
 

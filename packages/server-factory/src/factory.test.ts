@@ -538,6 +538,66 @@ when { context.arguments has clientId };`,
     expect(await client.listToolNames()).toEqual([]);
   });
 
+  describe("labels required by a top-level conjunction in `when`", () => {
+    const listFor = async (policy: string, labels: readonly string[]) => {
+      const { client } = await harness({
+        policies: { p: policy },
+        resolve: () => Promise.resolve({ ...PRINCIPAL, agent: { id: "bot", labels } }),
+      });
+      return client.listToolNames();
+    };
+    const head = `permit (principal, action, resource == Tool::"branch-report")`;
+
+    it("contains(L): hidden without the label, listed with it", async () => {
+      const policy = `${head} when { principal.labels.contains("auditor") && context.hour < 18 };`;
+      expect(await listFor(policy, ["support"])).toEqual([]);
+      expect(await listFor(policy, ["support", "auditor"])).toEqual(["branch-report"]);
+    });
+
+    it("containsAll([…]) requires every label; several when clauses add up", async () => {
+      const policy = `${head} when { principal.labels.containsAll(["a", "b"]) } when { principal.labels.contains("c") };`;
+      expect(await listFor(policy, ["a", "b"])).toEqual([]);
+      expect(await listFor(policy, ["a", "c"])).toEqual([]);
+      expect(await listFor(policy, ["a", "b", "c"])).toEqual(["branch-report"]);
+    });
+
+    it.each([
+      [
+        "a top-level disjunction",
+        `${head} when { principal.labels.contains("x") || context.hour < 9 };`,
+      ],
+      ["a negated atom", `${head} when { !principal.labels.contains("x") };`],
+      ["a nested atom", `${head} when { (principal.labels.contains("x") || false) && true };`],
+      ["containsAny", `${head} when { principal.labels.containsAny(["x"]) };`],
+      ["an unless clause", `${head} unless { principal.labels.contains("x") };`],
+      [
+        "an if-then-else whose else branch holds the conjunction",
+        `${head} when { if context.hour >= 9 then true else context.hour < 3 && principal.labels.contains("x") };`,
+      ],
+      [
+        "a label with an unsupported escape",
+        `${head} when { principal.labels.contains("\\u{78}") };`,
+      ],
+    ])("ignores labels in %s (over-approximation: listed)", async (_case, policy) => {
+      expect(await listFor(policy, [])).toEqual(["branch-report"]);
+    });
+
+    it("skips a comment between when and its body", async () => {
+      const policy = `${head} when // business hours only\n { principal.labels.contains("x") };`;
+      expect(await listFor(policy, [])).toEqual([]);
+      expect(await listFor(policy, ["x"])).toEqual(["branch-report"]);
+    });
+
+    it.each([
+      ["an unbalanced body", `${head} when { (context.hour < 9 };`],
+      ["an unterminated string", `${head} when { principal.labels.contains("x) };`],
+      ["a clause that is neither when nor unless", `${head} where { true };`],
+      ["a missing semicolon", `${head} when { true }`],
+    ])("hides the tool for %s", async (_case, policy) => {
+      expect(await listFor(policy, ["x"])).toEqual([]);
+    });
+  });
+
   it("lists nothing when the principal resolver throws", async () => {
     const { client } = await harness({ resolve: () => Promise.reject(new Error("no token")) });
     expect(await client.listToolNames()).toEqual([]);
