@@ -22,6 +22,13 @@ export type TestClient = {
     params?: Record<string, unknown>,
     authInfo?: AuthInfo,
   ): Promise<RpcResponse>;
+  /** Sends a request without waiting: its JSON-RPC id and the pending answer. */
+  start(
+    method: string,
+    params?: Record<string, unknown>,
+    authInfo?: AuthInfo,
+  ): Promise<{ readonly id: number; readonly answer: Promise<RpcResponse> }>;
+  notify(method: string, params?: Record<string, unknown>): Promise<void>;
   /** `tools/call`; resolves to the JSON-RPC result (a CallToolResult). */
   callTool(name: string, args?: Record<string, unknown>, authInfo?: AuthInfo): Promise<unknown>;
   /** `tools/list`; resolves to the names of the listed tools. */
@@ -78,11 +85,11 @@ export async function connectTestClient(server: McpServer): Promise<TestClient> 
   await clientSide.start();
 
   let nextId = 1;
-  const request = async (
+  const start = async (
     method: string,
     params: Record<string, unknown> = {},
     authInfo?: AuthInfo,
-  ): Promise<RpcResponse> => {
+  ): Promise<{ readonly id: number; readonly answer: Promise<RpcResponse> }> => {
     const id = nextId;
     nextId += 1;
     const answer = new Promise<JSONRPCMessage>((resolve) => {
@@ -92,8 +99,15 @@ export async function connectTestClient(server: McpServer): Promise<TestClient> 
       { jsonrpc: "2.0", id, method, params },
       authInfo === undefined ? {} : { authInfo },
     );
-    return toResponse(await answer);
+    return { id, answer: answer.then(toResponse) };
   };
+  const request = async (
+    method: string,
+    params: Record<string, unknown> = {},
+    authInfo?: AuthInfo,
+  ): Promise<RpcResponse> => (await start(method, params, authInfo)).answer;
+  const notify = (method: string, params: Record<string, unknown> = {}): Promise<void> =>
+    clientSide.send({ jsonrpc: "2.0", method, params });
 
   const initialize = await request("initialize", {
     protocolVersion: "2025-11-25",
@@ -105,6 +119,8 @@ export async function connectTestClient(server: McpServer): Promise<TestClient> 
   return {
     initialize,
     request,
+    start,
+    notify,
     callTool: async (name, args, authInfo) =>
       resultOf(
         await request(

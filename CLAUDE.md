@@ -186,8 +186,10 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   4. аргументы по тому же `ToolArgumentsSpec`, что у компилятора. Дубликаты в set → отказ: PDP оценивает множество, а upstream получил бы массив;
   5. `pdp.authorize` с сущностями Agent, User? и Tool, ответ PDP тоже проверяется zod;
   6. audit `authorize` **до** upstream;
-  7. upstream с жёстким таймаутом (`AbortController`, `Promise.race`).
-- `upstream.execute` вызывается в одном месте (`runUpstream`), а до него доходит только `executeAllowed` после явного allow без `errors` и принятой записи `authorize`. Закреплено структурным и рантайм-тестом.
+  7. upstream с жёстким таймаутом и отменой клиентом (`notifications/cancelled` → `ctx.mcpReq.signal`): отмена до upstream — он не вызывается; во время — его signal прерывается (`request_cancelled`).
+- `upstream.execute` вызывается в одном месте (`runUpstream`), а до него доходит только `executeAllowed` после явного allow без `errors`, хотя бы с одним reason, и принятой записи `authorize`. Закреплено структурным и рантайм-тестом.
+- **Audit-запись `authorize`** содержит кто/что: `agentId`, `onBehalfOf` и `argumentsDigest` (SHA-256 канонического JSON того снимка аргументов, который оценил PDP). События передаются sink-у замороженными. Сбои resolver и PDP пишутся как `upstream_error` (`principal_resolve_failed`, `pdp_failed`) — так задано ТЗ шага 3.1.
+- **Лимиты ответов портов:** reasons ≤ 1000 по ≤ 128 символов; content upstream ≤ 256 элементов и ≤ 4 194 304 символов. Превышение → `pdp_failed` / `upstream_invalid_result`.
 - **Ответы на отказ** — `isError: true` и один из трёх фиксированных текстов:
   - «Access denied by security policy»;
   - «Access check failed» (resolver);
@@ -198,6 +200,11 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 - **Сбой audit в любой точке** → deny, в том числе после успешного upstream: content не отдаётся. Плюс одна JSON-строка в `process.stderr` (`audit_fallback: true`) без текста ошибки sink. Имя tool в audit пишется только если проходит `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, иначе `[invalid]`.
 - **`tools/list`** — не граница безопасности. Видимость определяется строгим разбором только головы `permit`-политик (`src/visibility.ts`), условия `when` игнорируются. Нераспознанная форма → tool скрыт. PDP не вызывается, audit не пишется. Без успешного resolve список пуст.
 - **Не обслуживаются** `resources/*`, `prompts/*`, `completion/*`: SDK отвечает «Method not found». capabilities ровно `{ tools: {} }`.
+- **Известные ограничения v1:**
+  - `requestContext` (`branch`, `hour`, `dataClass`) берётся у resolver, и на нём держатся `forbid`. Resolver обязан брать его из доверенного серверного состояния, а не из полей, которые контролирует агент.
+  - Повторная попытка клиента может выполнить upstream ещё раз: после таймаута или сбоя `upstream_ok` вызов мог уже произойти. Идемпотентность — задача upstream; маркер начала выполнения — запись `authorize` с allow.
+  - У resolver и sink нет дедлайна: зависание держит запрос, но до upstream он не доходит. Дедлайны портов и лимит параллелизма — шаг `pep`.
+  - SDK разбирает `arguments` через zod `record` и молча отбрасывает собственный ключ `__proto__`. PDP и upstream получают один и тот же объект после этого, расхождения нет.
 
 ## 8. Рабочие процедуры
 

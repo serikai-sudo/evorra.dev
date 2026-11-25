@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type {
@@ -87,6 +88,8 @@ const OK_RESULT: UpstreamToolResult = {
 };
 
 const DOSSIER_ARGS = { clientId: "c-001" };
+const DOSSIER_DIGEST = createHash("sha256").update('{"clientId":"c-001"}').digest("hex");
+const WHO = { agentId: "credit-bot", onBehalfOf: "aigerim" };
 
 const DENIED_RESULT = {
   content: [{ type: "text", text: RESPONSE_TEXT.denied }],
@@ -102,6 +105,20 @@ const EXECUTION_FAILED_RESULT = {
 };
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Resolves on the first audit event of `kind`; pass `notice` as the fakes' `onEvent`. */
+function auditEventOf(kind: AuditEvent["kind"]) {
+  let resolve: () => void = () => undefined;
+  const seen = new Promise<void>((done) => {
+    resolve = done;
+  });
+  const notice = (event: AuditEvent) => {
+    if (event.kind === kind) {
+      resolve();
+    }
+  };
+  return { seen, notice };
+}
 
 /** Simulates a port or caller that breaks its type contract (untyped JavaScript, a bug). */
 function broken(value: unknown): never {
@@ -126,6 +143,8 @@ type FakeOptions = {
   readonly respond?: (input: UpstreamInput) => Promise<UpstreamToolResult>;
   readonly resolve?: () => Promise<ResolvedPrincipal>;
   readonly auditFails?: (event: AuditEvent) => boolean;
+  /** Called after an event is accepted by the fake sink. */
+  readonly onEvent?: (event: AuditEvent) => void;
   readonly policies?: PolicySet;
   readonly vocabulary?: ToolVocabulary;
   readonly upstreamTimeoutMs?: number;
@@ -171,6 +190,7 @@ function fakes(options: FakeOptions = {}): Fakes {
       }
       events.push(event);
       log.push(describeEvent(event));
+      options.onEvent?.(event);
       return Promise.resolve();
     },
   };
@@ -353,6 +373,20 @@ describe("initialize and config", () => {
       });
     expect(attempt).toThrow("invalid_config: vocabulary");
     expect(attempt).not.toThrow(/secret/);
+  });
+
+  it("rejects a vocabulary with an own __proto__ key", () => {
+    const { config } = fakes();
+    const vocabulary = broken(
+      JSON.parse('{"__proto__": {"server": "s", "sensitivity": "l", "arguments": {}}}'),
+    );
+    expect(() => createPolicyEnforcedMcpServer({ ...config, vocabulary })).toThrow(
+      new ServerFactoryError("vocabulary"),
+    );
+  });
+
+  it("keeps the response texts immutable", () => {
+    expect(Object.isFrozen(RESPONSE_TEXT)).toBe(true);
   });
 
   it.each([
@@ -578,6 +612,8 @@ describe("tools/call", () => {
         toolName: "credit-dossier-read",
         decision: "allow",
         reasons: ["permit-0001"],
+        ...WHO,
+        argumentsDigest: DOSSIER_DIGEST,
       },
       { kind: "upstream_ok", requestId: call.requestId, toolName: "credit-dossier-read" },
     ]);
@@ -614,6 +650,8 @@ describe("tools/call", () => {
         toolName: "credit-dossier-read",
         decision: "deny",
         reasons: ["forbid-0001"],
+        ...WHO,
+        argumentsDigest: DOSSIER_DIGEST,
       },
       { kind: "deny_response", requestId, toolName: "credit-dossier-read" },
     ]);
@@ -799,6 +837,8 @@ describe("tools/call", () => {
           toolName: "credit-dossier-read",
           decision: "allow",
           reasons: ["permit-0001"],
+          ...WHO,
+          argumentsDigest: DOSSIER_DIGEST,
           timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown,
         },
       ]);
@@ -897,6 +937,144 @@ describe("tools/call", () => {
     expect(at(upstreamCalls, 0).arguments).toEqual(args);
   });
 
+  it("records who and what: agent, user and a canonical digest of the evaluated arguments", async () => {
+    const { client, events } = await harness();
+    await client.callTool("transfer-funds", { currency: "KZT", amount: 5 });
+    await client.callTool("transfer-funds", { amount: 5, currency: "KZT" });
+    await client.callTool("transfer-funds", { amount: 6, currency: "KZT" });
+    const digests = events.flatMap((event) =>
+      event.kind === "authorize" ? [event.argumentsDigest] : [],
+    );
+    const expected = createHash("sha256").update('{"amount":5,"currency":"KZT"}').digest("hex");
+    expect(digests.slice(0, 2)).toEqual([expected, expected]);
+    expect(digests[2]).not.toBe(expected);
+    expect(at(events, 0)).toMatchObject(WHO);
+  });
+
+  it("records the agent on pre-PDP denials, without a digest", async () => {
+    const { client, events } = await harness();
+    await client.callTool("credit-dossier-read", { clientId: 1 });
+    expect(withoutTimestamp(at(events, 0))).toEqual({
+      kind: "authorize",
+      requestId: at(events, 0).requestId,
+      toolName: "credit-dossier-read",
+      decision: "deny",
+      reasons: [],
+      code: "invalid_arguments",
+      ...WHO,
+    });
+  });
+
+  it("an allow without any policy id is a fail-closed deny", async () => {
+    const { client, upstreamCalls, events } = await harness({
+      decide: () => ({ decision: "allow", reasons: [], errors: [] }),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(at(events, 0)).toMatchObject({ decision: "deny", code: "fail_closed" });
+  });
+
+  it.each([
+    [
+      "too many reasons",
+      { decision: "deny", reasons: Array.from({ length: 1001 }, String), errors: [] },
+    ],
+    ["an over-long reason", { decision: "allow", reasons: ["p".repeat(129)], errors: [] }],
+  ])("PDP answer with %s: deny, pdp_failed", async (_case, decision) => {
+    const { client, upstreamCalls, events } = await harness({ decide: () => broken(decision) });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(at(events, 0)).toMatchObject({ kind: "upstream_error", code: "pdp_failed" });
+  });
+
+  it.each([
+    ["too many content items", Array.from({ length: 257 }, () => ({ type: "text", text: "x" }))],
+    ["too much text", [{ type: "text", text: "x".repeat(4_194_305) }]],
+  ])("upstream returns %s: upstream_invalid_result", async (_case, content) => {
+    const { client, events } = await harness({
+      respond: () => Promise.resolve(broken({ kind: "ok", content })),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(
+      EXECUTION_FAILED_RESULT,
+    );
+    expect(at(events, 1)).toMatchObject({ code: "upstream_invalid_result" });
+  });
+
+  it("hands frozen events to the audit sink", async () => {
+    const frozen: boolean[] = [];
+    const parts = fakes();
+    const client = await connect(
+      createPolicyEnforcedMcpServer({
+        ...parts.config,
+        audit: {
+          record: (event) => {
+            frozen.push(Object.isFrozen(event) && Object.isFrozen(event.toolName));
+            return Promise.resolve();
+          },
+        },
+      }),
+    );
+    await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await client.callTool("credit-dossier-read", {});
+    expect(frozen).toEqual([true, true, true, true]);
+  });
+
+  it("client cancellation before the upstream: never executed, request_cancelled", async () => {
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const denied = auditEventOf("deny_response");
+    const { client, upstreamCalls, events } = await harness({
+      resolve: async () => {
+        await released;
+        return PRINCIPAL;
+      },
+      onEvent: denied.notice,
+    });
+    const { id } = await client.start("tools/call", {
+      name: "credit-dossier-read",
+      arguments: DOSSIER_ARGS,
+    });
+    await client.notify("notifications/cancelled", { requestId: id });
+    release();
+    await denied.seen;
+    expect(upstreamCalls).toEqual([]);
+    expect(events.map((event) => event.kind)).toEqual([
+      "authorize",
+      "upstream_error",
+      "deny_response",
+    ]);
+    expect(at(events, 1)).toMatchObject({ code: "request_cancelled" });
+  });
+
+  it("client cancellation during the upstream: its signal is aborted, request_cancelled", async () => {
+    let signal: AbortSignal | undefined;
+    let started: () => void = () => undefined;
+    const isStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const failed = auditEventOf("upstream_error");
+    const { client, events } = await harness({
+      respond: (input) => {
+        signal = input.signal;
+        started();
+        return new Promise<never>(() => undefined);
+      },
+      onEvent: failed.notice,
+    });
+    const { id } = await client.start("tools/call", {
+      name: "credit-dossier-read",
+      arguments: DOSSIER_ARGS,
+    });
+    await isStarted;
+    expect(signal?.aborted).toBe(false);
+    await client.notify("notifications/cancelled", { requestId: id });
+    await failed.seen;
+    expect(signal?.aborted).toBe(true);
+    expect(at(events, 1)).toMatchObject({ kind: "upstream_error", code: "request_cancelled" });
+  });
+
   it("issues a unique UUID requestId per call", async () => {
     const { client, events } = await harness();
     for (let index = 0; index < 20; index += 1) {
@@ -920,7 +1098,7 @@ describe("invariants", () => {
     expect(count("runUpstream(")).toBe(2);
     expect(count("executeAllowed(")).toBe(2);
     expect(source).toMatch(
-      /if \(!allowed \|\| !recorded\) \{\s+return deny\(scope, RESPONSE_TEXT\.denied\);\s+\}\s+return executeAllowed\(scope, tool, args\);/,
+      /if \(!allowed \|\| !recorded\) \{\s+return deny\(scope, RESPONSE_TEXT\.denied\);\s+\}\s+if \(scope\.cancel\.aborted\) \{[^}]*\}\s+return executeAllowed\(scope, tool, args\);/,
     );
   });
 

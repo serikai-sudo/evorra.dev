@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   buildAuthzSchemaV1,
@@ -38,16 +38,16 @@ import { buildToolVisibility } from "./visibility";
 // --- Fixed texts and limits ---------------------------------------------------------------
 
 /** The only texts a caller ever sees on failure. They never depend on the policy or input. */
-export const RESPONSE_TEXT = {
+export const RESPONSE_TEXT = Object.freeze({
   denied: "Access denied by security policy",
   checkFailed: "Access check failed",
   executionFailed: "Tool execution failed",
-} as const;
+} as const);
 
 type ResponseText = (typeof RESPONSE_TEXT)[keyof typeof RESPONSE_TEXT];
 
-/** Mirrors policy-engine LIMITS; the PDP enforces them again. */
-const LIMITS = {
+/** Input limits mirror policy-engine LIMITS (the PDP enforces them again). */
+const LIMITS = Object.freeze({
   maxStringLength: 4_096,
   maxSetSize: 1_000,
   maxArguments: 256,
@@ -55,7 +55,14 @@ const LIMITS = {
   maxDescriptionLength: 1_024,
   maxServerNameLength: 128,
   maxServerVersionLength: 64,
-} as const;
+  /** PDP answers: as many reasons as the engine allows policies; ids as POLICY_ID_PATTERN. */
+  maxReasons: 1_000,
+  maxReasonLength: 128,
+  maxDiagnostics: 1_000,
+  /** Upstream results. */
+  maxContentItems: 256,
+  maxContentLength: 4_194_304,
+} as const);
 
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30_000;
 
@@ -166,14 +173,20 @@ const principalSchema = z.strictObject({
 
 const decisionSchema = z.object({
   decision: z.enum(["allow", "deny"]),
-  reasons: z.array(z.string()),
-  errors: z.array(z.unknown()),
+  reasons: z.array(z.string().min(1).max(LIMITS.maxReasonLength)).max(LIMITS.maxReasons),
+  errors: z.array(z.unknown()).max(LIMITS.maxDiagnostics),
 });
 
 const upstreamResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("ok"),
-    content: z.array(z.strictObject({ type: z.literal("text"), text: z.string() })),
+    content: z
+      .array(z.strictObject({ type: z.literal("text"), text: z.string() }))
+      .max(LIMITS.maxContentItems)
+      .refine(
+        (items) =>
+          items.reduce((total, item) => total + item.text.length, 0) <= LIMITS.maxContentLength,
+      ),
   }),
   z.strictObject({ kind: z.literal("error"), message: z.string() }),
 ]);
@@ -252,6 +265,16 @@ function parsePlain<T>(schema: z.ZodType<T>, input: unknown): T | undefined {
   }
   const parsed = schema.safeParse(snapshot.value);
   return parsed.success ? parsed.data : undefined;
+}
+
+/** SHA-256 of the canonical JSON of validated arguments (keys in code-unit order). */
+function argumentsDigest(args: Readonly<Record<string, ArgumentValue>>): string {
+  const canonical = Object.keys(args)
+    .sort(compareCodeUnits)
+    .map((key) => [key, args[key]]);
+  return createHash("sha256")
+    .update(JSON.stringify(Object.fromEntries(canonical)))
+    .digest("hex");
 }
 
 function failure(text: ResponseText): CallToolResult {
@@ -446,6 +469,8 @@ type RequestScope = {
   readonly requestId: string;
   /** Audit-safe: the requested name if it matches the tool-name rule, else "[invalid]". */
   readonly toolName: string;
+  /** Aborted when the client cancels the request (`notifications/cancelled`). */
+  readonly cancel: AbortSignal;
   auditFailed: boolean;
 };
 
@@ -458,6 +483,7 @@ function createHandlers(config: ValidatedConfig) {
   const visibleTo = buildToolVisibility(bundle.policies, [...tools.keys()]);
 
   async function record(scope: RequestScope, event: AuditEvent): Promise<boolean> {
+    deepFreeze(event);
     try {
       await audit.record(event);
       return true;
@@ -490,8 +516,17 @@ function createHandlers(config: ValidatedConfig) {
     return failure(scope.auditFailed ? RESPONSE_TEXT.denied : text);
   }
 
+  /** Who acted, for every `authorize` record. */
+  function principalFields(principal: ResolvedPrincipal) {
+    return {
+      agentId: principal.agent.id,
+      ...(principal.user === undefined ? {} : { onBehalfOf: principal.user.id }),
+    };
+  }
+
   async function denyBeforePdp(
     scope: RequestScope,
+    principal: ResolvedPrincipal,
     code: AuthorizeDenyCode,
   ): Promise<CallToolResult> {
     await record(scope, {
@@ -501,6 +536,7 @@ function createHandlers(config: ValidatedConfig) {
       decision: "deny",
       reasons: [],
       code,
+      ...principalFields(principal),
       timestamp: new Date(),
     });
     return deny(scope, RESPONSE_TEXT.denied);
@@ -558,7 +594,10 @@ function createHandlers(config: ValidatedConfig) {
     return parsePlain(decisionSchema, decision);
   }
 
-  /** Hard timeout: a late upstream answer is ignored, and the signal is always aborted. */
+  /**
+   * Hard timeout and client cancellation: a late upstream answer is ignored, and the signal is
+   * always aborted when this returns.
+   */
   async function runUpstream(
     scope: RequestScope,
     tool: PreparedTool,
@@ -566,11 +605,19 @@ function createHandlers(config: ValidatedConfig) {
   ): Promise<UpstreamOutcome> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onCancel: (() => void) | undefined;
     const timeout = new Promise<UpstreamOutcome>((resolve) => {
       timer = setTimeout(() => {
         controller.abort();
         resolve({ ok: false, code: "upstream_timeout" });
       }, config.upstreamTimeoutMs);
+    });
+    const cancelled = new Promise<UpstreamOutcome>((resolve) => {
+      onCancel = () => {
+        controller.abort();
+        resolve({ ok: false, code: "request_cancelled" });
+      };
+      scope.cancel.addEventListener("abort", onCancel, { once: true });
     });
     const call = (async (): Promise<UpstreamOutcome> => {
       try {
@@ -592,9 +639,12 @@ function createHandlers(config: ValidatedConfig) {
       }
     })();
     try {
-      return await Promise.race([call, timeout]);
+      return await Promise.race([call, timeout, cancelled]);
     } finally {
       clearTimeout(timer);
+      if (onCancel !== undefined) {
+        scope.cancel.removeEventListener("abort", onCancel);
+      }
       controller.abort();
     }
   }
@@ -638,12 +688,12 @@ function createHandlers(config: ValidatedConfig) {
 
     const tool = typeof requestedName === "string" ? tools.get(requestedName) : undefined;
     if (tool === undefined) {
-      return denyBeforePdp(scope, "unknown_tool");
+      return denyBeforePdp(scope, principal, "unknown_tool");
     }
 
     const args = tool.parseArguments(requestedArguments ?? {});
     if (args === undefined) {
-      return denyBeforePdp(scope, "invalid_arguments");
+      return denyBeforePdp(scope, principal, "invalid_arguments");
     }
 
     const decision = evaluate(principal, tool, args);
@@ -652,17 +702,27 @@ function createHandlers(config: ValidatedConfig) {
       return deny(scope, RESPONSE_TEXT.denied);
     }
 
-    const allowed = decision.decision === "allow" && decision.errors.length === 0;
+    // An allow must be explicit, error-free and justified by at least one policy id.
+    const failClosed =
+      decision.errors.length > 0 ||
+      (decision.decision === "allow" && decision.reasons.length === 0);
+    const allowed = decision.decision === "allow" && !failClosed;
     const recorded = await record(scope, {
       kind: "authorize",
       requestId: scope.requestId,
       toolName: scope.toolName,
       decision: allowed ? "allow" : "deny",
       reasons: [...decision.reasons],
-      ...(decision.errors.length > 0 ? { code: "fail_closed" as const } : {}),
+      ...(failClosed ? { code: "fail_closed" as const } : {}),
+      ...principalFields(principal),
+      argumentsDigest: argumentsDigest(args),
       timestamp: new Date(),
     });
     if (!allowed || !recorded) {
+      return deny(scope, RESPONSE_TEXT.denied);
+    }
+    if (scope.cancel.aborted) {
+      await recordUpstreamError(scope, "request_cancelled");
       return deny(scope, RESPONSE_TEXT.denied);
     }
     return executeAllowed(scope, tool, args);
@@ -673,6 +733,7 @@ function createHandlers(config: ValidatedConfig) {
     requestedName: unknown,
     requestedArguments: unknown,
     transportContext: unknown,
+    cancel: AbortSignal,
   ): Promise<CallToolResult> {
     const scope: RequestScope = {
       requestId: randomUUID(),
@@ -680,6 +741,7 @@ function createHandlers(config: ValidatedConfig) {
         typeof requestedName === "string" && TOOL_NAME_PATTERN.test(requestedName)
           ? requestedName
           : "[invalid]",
+      cancel,
       auditFailed: false,
     };
     try {
@@ -729,7 +791,7 @@ export function createPolicyEnforcedMcpServer(config: PolicyEnforcedServerConfig
   mcp.server.registerCapabilities({ tools: {} });
   mcp.server.setRequestHandler("tools/list", (_request, ctx) => listTools(ctx));
   mcp.server.setRequestHandler("tools/call", (request, ctx) =>
-    callTool(request.params.name, request.params.arguments, ctx),
+    callTool(request.params.name, request.params.arguments, ctx, ctx.mcpReq.signal),
   );
   return mcp;
 }

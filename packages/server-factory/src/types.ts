@@ -56,7 +56,12 @@ export type UserPrincipal = {
   readonly branch: string;
 };
 
-/** Becomes `context.*` of the PDP request; `arguments` and `onBehalfOf` are set by the factory. */
+/**
+ * Becomes `context.*` of the PDP request; `arguments` and `onBehalfOf` are set by the factory.
+ * Policies key on these values (e.g. a `forbid` on `dataClass`), so the resolver must derive
+ * them from trusted server-side state (directory, session, tool binding), never from fields
+ * the calling agent controls.
+ */
 export type RequestContext = {
   readonly branch: string;
   /** Hour of day, 0..23. The factory never reads the clock for decisions. */
@@ -71,7 +76,11 @@ export type ResolvedPrincipal = {
   readonly requestContext: RequestContext;
 };
 
-/** Identifies the caller. Its output is snapshotted and parsed: invalid output is a deny. */
+/**
+ * Identifies the caller from transport-authenticated data. Its output is snapshotted and
+ * parsed: invalid output is a deny. It has no deadline: a hanging resolver holds the request,
+ * which never reaches the upstream.
+ */
 export type PrincipalResolver = {
   resolve(input: {
     /** The request context the MCP SDK hands to the handler (`ServerContext`). */
@@ -88,6 +97,8 @@ export type UpstreamErrorCode =
   | "upstream_timeout"
   | "upstream_reported_error"
   | "upstream_invalid_result"
+  /** The client cancelled the request before or while the upstream ran. */
+  | "request_cancelled"
   | "internal_error";
 
 export type AuditEvent =
@@ -100,6 +111,14 @@ export type AuditEvent =
       readonly reasons: readonly string[];
       /** Set on denials not decided by policy: before the PDP, or a fail-closed PDP answer. */
       readonly code?: AuthorizeDenyCode;
+      /** Who: the resolved agent, and the user it acts for (if any). */
+      readonly agentId: string;
+      readonly onBehalfOf?: string;
+      /**
+       * What: SHA-256 (hex) of the canonical JSON of the validated arguments (keys in code-unit
+       * order), the same object the PDP evaluated. Absent when the arguments were rejected.
+       */
+      readonly argumentsDigest?: string;
       readonly timestamp: Date;
     }
   | {
@@ -122,7 +141,11 @@ export type AuditEvent =
       readonly timestamp: Date;
     };
 
-/** A rejected or thrown `record` turns the request into a deny. */
+/**
+ * A rejected or thrown `record` turns the request into a deny. Events arrive frozen. No
+ * deadline: a hanging sink holds the request; the upstream is never reached before the
+ * `authorize` record is accepted.
+ */
 export type AuditSink = {
   record(event: AuditEvent): Promise<void>;
 };
