@@ -1,9 +1,9 @@
 {
-  "name": "mcpshield",
+  "name": "evorra",
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "mcpshield.dev — self-hosted policy-to-MCP security platform (monorepo root)",
+  "description": "evorra.dev — self-hosted policy-to-MCP security platform (monorepo root)",
   "packageManager": "pnpm@9.15.9",
   "engines": {
     "node": ">=24.11.0 <25",

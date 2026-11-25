@@ -2,7 +2,7 @@
   "name": "@mcpshield/api",
   "version": "0.0.0",
   "private": true,
-  "description": "mcpshield API (NestJS)",
+  "description": "evorra API (NestJS)",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",

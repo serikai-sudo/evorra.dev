@@ -1,5 +1,5 @@
 /*
- * mcpshield design tokens (Tailwind v4).
+ * evorra design tokens (Tailwind v4).
  * Import after `@import "tailwindcss";` in the consuming app stylesheet.
  * Semantic tokens only; components reference them via utilities such as
  * `bg-background`, `text-muted-foreground`, `border-border`.

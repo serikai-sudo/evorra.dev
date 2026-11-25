@@ -1,5 +1,5 @@
 /**
- * Public, engine-neutral contract of the mcpshield Policy Decision Point.
+ * Public, engine-neutral contract of the evorra Policy Decision Point.
  * Mirrors the authorization model v1 (see schema-v1.ts). No Cedar types appear here:
  * consumers (policy-compiler, pep) depend only on these shapes.
  */

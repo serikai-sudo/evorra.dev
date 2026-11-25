@@ -7,7 +7,7 @@ test("home page renders the title and a healthy API indicator", async ({ page })
   expect(response?.headers()["x-powered-by"]).toBeUndefined();
 
   await expect(
-    page.getByRole("heading", { level: 1, name: "mcpshield.dev — control plane" }),
+    page.getByRole("heading", { level: 1, name: "evorra.dev — control plane" }),
   ).toBeVisible();
 
   const indicator = page.getByTestId("health-indicator");

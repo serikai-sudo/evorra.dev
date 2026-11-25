@@ -4,7 +4,7 @@ import type { JSX, ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "mcpshield.dev — control plane",
+  title: "evorra.dev — control plane",
   description: "Self-hosted policy-to-MCP security platform",
 };
 

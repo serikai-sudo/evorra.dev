@@ -70,6 +70,8 @@ pnpm dev
 
 Новые пакеты не создаются без явного решения. Сначала — расширить существующий.
 
+Compose-проект `packages/db/docker-compose.yml` исторически называется `mcpshield-db`, и `.env.example` использует логин/базу `mcpshield`. Новое название придёт отдельным шагом с миграционным warning (`docker compose -p mcpshield-db down -v`), чтобы не осиротить локальные volume-ы с данными.
+
 ### Как пакеты потребляют друг друга (ограничение шага 0)
 
 - Библиотеки в `packages/*` — **source-only internal packages**: `exports` указывают на `./src/*.ts`, build-шага нет. Их компилирует потребитель: Next (`transpilePackages`), Vitest, drizzle-kit.

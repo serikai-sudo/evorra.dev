@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "display": "mcpshield base (strict)",
+  "display": "evorra base (strict)",
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],
