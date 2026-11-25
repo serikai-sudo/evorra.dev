@@ -161,7 +161,13 @@ pnpm dev
 - Отсутствующий аргумент: в `permit` ограничение не выполняется; в `forbid` на аргументе, обязательном для инструмента, отсутствие считается нарушением (`if has … then … else true`).
 - В путях диагностик выводятся только имена полей схемы и индексы, остальные ключи заменяются на `[key]`.
 
-Модель в этом шаге — только детерминированный fake в тестах. Сеть/LLM — шаг 2.2. Рендер Cedar в policy-engine не кладём.
+Рендер Cedar в policy-engine не кладём.
+
+**Адаптер модели** `createOpenAiCompatibleModel` (`src/models/openai-compatible.ts`) — `POST {base}/chat/completions` к OpenAI-совместимому серверу **внутри контура** (vLLM/Ollama/TGI). Облачных API нет. Детали:
+
+- **Env** (`OpenAiCompatibleModelEnvSchema`, читает вызывающий через `parseEnv`): `MCPSHIELD_MODEL_BASE_URL` (`https`, либо `http` только на `127.0.0.1`/`localhost`; без кредов, query, fragment и завершающего `/`), `MCPSHIELD_MODEL_API_KEY`, `MCPSHIELD_MODEL_NAME`, `MCPSHIELD_MODEL_TIMEOUT_MS` (1000..300000, по умолчанию 30000), `MCPSHIELD_MODEL_MAX_RESPONSE_BYTES` (1024..4194304, по умолчанию 262144).
+- **Запрос:** `stream: false`, `temperature: 0`, `response_format: json_schema` (`strict`). Схема генерируется `z.toJSONSchema` из того же `proposalSchema`, которым компилятор проверяет ответ. `redirect: "error"`; Node `fetch` не читает `HTTP(S)_PROXY`, запрос идёт напрямую.
+- **Отказы:** ретраев и backoff нет. Любая ошибка — `Error` с фиксированным кодом (`model_timeout`, `model_network_error`, `model_unauthorized`, `model_rate_limited`, `model_http_<status>`, `model_invalid_content_type`, `model_invalid_json`, `model_empty_response`, `model_response_too_large`, `model_invalid_config`, `model_invalid_request`) без URL, ключа и тел. Ответ отдаётся как есть: форму проверяет `compiler.ts`.
 
 ## 8. Рабочие процедуры
 

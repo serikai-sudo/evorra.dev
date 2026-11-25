@@ -5,6 +5,11 @@
  * Deny-by-default: only explicitly requested permits are emitted; ambiguity yields questions.
  */
 export { createPolicyCompiler } from "./compiler";
+export {
+  createOpenAiCompatibleModel,
+  OpenAiCompatibleModelEnvSchema,
+} from "./models/openai-compatible";
+export type { OpenAiCompatibleModelEnv } from "./models/openai-compatible";
 export type {
   ArgumentConstraint,
   CompileDiagnostic,

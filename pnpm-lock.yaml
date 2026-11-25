@@ -283,6 +283,9 @@ importers:
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)
