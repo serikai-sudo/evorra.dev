@@ -339,7 +339,7 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 
 - **Стили — `@mcpshield/ui/styles/index.css`:**
   - `typography.css` — 7 `@font-face`, latin-subset (Inter 400–700, Instrument Serif 400, JetBrains Mono 400/500), `font-display: swap`, ≈ 157 КБ. Файлы берутся из `@fontsource/*` через `url("~@fontsource/…")`: это module request, его разрешает css-loader Next из зависимостей приложения и копирует в `.next/static/media`. CDN и `next/font/google` нет;
-  - `tokens.css` — `@theme` с `--color-*: initial`: стандартной палитры Tailwind нет, существуют только 21 цвет (`beige-*`, `swamp-*`, `brick-*`, `ochre-*`, `ink-*`, `night-*`), плюс семантические алиасы shadcn. Фон страницы `beige-page` `#F9F4EA` — менее жёлтый, чем в artboards (решение заказчика); `beige-bg` `#F5EEE0` остался для плиток внутри карточек, шапки таблицы и светлого текста на тёмном. Тёмной темы в дизайне нет.
+  - `tokens.css` — `@theme` с `--color-*: initial`: стандартной палитры Tailwind нет, существуют только 21 цвет (`beige-*`, `swamp-*`, `brick-*`, `ochre-*`, `ink-*`, `night-*`), плюс семантические алиасы shadcn. Фон страницы `beige-page` `#FFFCF7` — тёплый белый вместо бежевого из artboards (решение заказчика); `beige-bg` `#F5EEE0` остался для плиток внутри карточек, шапки таблицы и светлого текста на тёмном. Тёмной темы в дизайне нет.
 - **Код:**
   - `src/lib` — loader-ы, fixtures, компиляция, объяснение правил; бизнес-логики в компонентах нет;
   - `src/components` — презентационные компоненты и три клиентских острова (`policy-composer`, `live-feed`, `audit-verify`);

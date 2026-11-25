@@ -11,7 +11,7 @@
   --color-*: initial;
 
   /* Surfaces */
-  --color-beige-page: #f9f4ea; /* page background (less yellow than the artboards, per review) */
+  --color-beige-page: #fffcf7; /* page background: warm white (customer decision) */
   --color-beige-bg: #f5eee0; /* wells inside cards, table header, light text on dark */
   --color-beige-surface: #fbf6eb; /* cards */
   --color-beige-line: #ddd1ba; /* borders */
