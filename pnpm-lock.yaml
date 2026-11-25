@@ -12,6 +12,9 @@ catalogs:
     '@types/node':
       specifier: 24.19.2
       version: 24.19.2
+    drizzle-orm:
+      specifier: 0.45.4
+      version: 0.45.4
     eslint:
       specifier: 10.15.0
       version: 10.15.0
@@ -135,16 +138,35 @@ importers:
         version: 5.9.3
 
   packages/audit:
+    dependencies:
+      '@mcpshield/db':
+        specifier: workspace:*
+        version: link:../db
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
+      '@mcpshield/server-factory':
+        specifier: workspace:*
+        version: link:../server-factory
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   packages/config:
     dependencies:
@@ -195,7 +217,7 @@ importers:
         specifier: workspace:*
         version: link:../config
       drizzle-orm:
-        specifier: 0.45.4
+        specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       pg:
         specifier: 8.23.1

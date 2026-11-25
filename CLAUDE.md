@@ -39,7 +39,7 @@ pnpm dev
 | `pnpm test:e2e`                     | Playwright smoke; turbo сам собирает api и control-plane перед запуском                                  |
 | `pnpm format` / `pnpm format:check` | Prettier write / check                                                                                   |
 | `pnpm db:up` / `pnpm db:down`       | Postgres 16 из `packages/db/docker-compose.yml` (креды из `.env`)                                        |
-| `pnpm db:generate`                  | `drizzle-kit generate` — SQL-миграция из схемы (`-- --name <name>`)                                      |
+| `pnpm db:generate`                  | `drizzle-kit generate` — SQL-миграция из схемы (`--name <name>`, без `--`)                               |
 | `pnpm db:migrate`                   | `drizzle-kit migrate` — применить миграции к `DATABASE_URL`                                              |
 | `pnpm changeset`                    | описать изменение для версии/CHANGELOG                                                                   |
 
@@ -49,24 +49,24 @@ pnpm dev
 
 ## 3. Карта воркспейсов
 
-| Пакет                        | Путь                           | Ответственность                                                           | Статус                         |
-| ---------------------------- | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------ |
-| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn        | скелет: `/` + health-индикатор |
-| `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                         | `GET /health`                  |
-| `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)      | готов                          |
-| `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | таблица `organizations`        |
-| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                         |
-| `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)         |
-| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация    | ядро v1 (см. раздел 7)         |
-| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | ядро v1 (см. раздел 7)         |
-| `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                           |
-| `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | stub                           |
-| `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов                      | stub                           |
-| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                             | stub                           |
-| `@mcpshield/evidence`        | `packages/evidence`            | Пакет доказательств для регулятора                                        | stub                           |
-| `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                              | stub                           |
-| `@mcpshield/identity`        | `packages/identity`            | IdP, принципалы                                                           | stub                           |
-| —                            | `deploy/docker`, `deploy/helm` | Образы и Helm-чарт для air-gapped развёртывания                           | README-плейсхолдер             |
+| Пакет                        | Путь                           | Ответственность                                                           | Статус                          |
+| ---------------------------- | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------- |
+| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn        | скелет: `/` + health-индикатор  |
+| `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                         | `GET /health`                   |
+| `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)      | готов                           |
+| `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | `organizations`, `audit_events` |
+| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                          |
+| `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)          |
+| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация    | ядро v1 (см. раздел 7)          |
+| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | ядро v1 (см. раздел 7)          |
+| `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                            |
+| `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | ядро v1 (см. раздел 7)          |
+| `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов                      | stub                            |
+| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                             | stub                            |
+| `@mcpshield/evidence`        | `packages/evidence`            | Пакет доказательств для регулятора                                        | stub                            |
+| `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                              | stub                            |
+| `@mcpshield/identity`        | `packages/identity`            | IdP, принципалы                                                           | stub                            |
+| —                            | `deploy/docker`, `deploy/helm` | Образы и Helm-чарт для air-gapped развёртывания                           | README-плейсхолдер              |
 
 Новые пакеты не создаются без явного решения. Сначала — расширить существующий.
 
@@ -206,9 +206,51 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   - У resolver и sink нет дедлайна: зависание держит запрос, но до upstream он не доходит. Дедлайны портов и лимит параллелизма — шаг `pep`.
   - SDK разбирает `arguments` через zod `record` и молча отбрасывает собственный ключ `__proto__`. PDP и upstream получают один и тот же объект после этого, расхождения нет.
 
+### audit: append-only hash chain
+
+`createPostgresAuditSink({ db, timeoutMs? })` реализует порт `AuditSink` server-factory поверх таблицы `audit_events` (`@mcpshield/db`, миграция `0001_audit_events`). `verifyAuditChain` проверяет цепочку, не доверяя БД.
+
+- **Тип события — зеркало порта server-factory**, а не импорт: фабрика не должна тянуть `pg` и drizzle. `types.test.ts` проверяет взаимную совместимость `AuditEvent`, `AuditSink` и кодов, и расхождение роняет `pnpm typecheck`. server-factory — только devDependency audit.
+- **Append-only в БД:** rules `audit_events_no_update` и `audit_events_no_delete` (`DO INSTEAD NOTHING`, молча) и триггер `audit_events_no_truncate` (RAISE). CHECK: `sequence_number >= 1`, известный `event_type`, `octet_length(prev_hash) = octet_length(hash) = 32`, `occurred_at` и `recorded_at` с точностью до миллисекунд (иначе микросекундная правка не видна в ISO-payload). Владелец или superuser могут это отключить (`ALTER TABLE … DISABLE RULE`), поэтому подмену ловит verify, а не БД.
+- **Права писателя минимальны:** `SELECT, INSERT` на `audit_events` и `UPDATE` на всегда пустую `audit_chain_lock` (её `LOCK TABLE` в EXCLUSIVE требует UPDATE). Закреплено интеграционным тестом с такой ролью: запись и verify работают, а `DISABLE RULE` и `TRUNCATE` отклоняются. Сейчас приложение и миграции работают одной ролью-владельцем, а разделение ролей (owner для миграций, insert-only для рантайма, revoke) — отдельный шаг.
+- **Hash chain только в приложении:** `hash = SHA-256(prev_hash ‖ UTF-8(canonicalize(payload)))`, у первой записи `prev_hash` = 32 нуля. `payload` — всё событие (`timestamp` в ISO 8601) плюс `recordedAt`: писатель берёт `clock_timestamp()` БД уже под блокировкой, с точностью до миллисекунд. В jsonb пишется ровно хэшированный текст. Колонки `request_id`, `event_type`, `tool_name`, `occurred_at`, `recorded_at` выводятся из payload; verify сверяет их с payload (`column_mismatch`).
+- **Канонизация — RFC 8785 (JCS):**
+  - ключи сортируются по code units UTF-16;
+  - числа в форме `Number::toString` (`42.0` → `42`, `1e2` → `100`, `-0` → `0`); NaN, ±Infinity и BigInt → throw;
+  - экранируются только `"`, `\` и C0;
+  - строже JCS: U+0000 (jsonb его не хранит) и lone surrogates → throw;
+  - принимаются только plain-данные: без getter-ов, классов, Date, циклов, дырявых массивов, глубины > 64.
+
+  Инвариант `canonicalize(JSON.parse(c)) === c` нужен, потому что verify перечитывает payload из jsonb. Эталонные хэши в тестах посчитаны независимо (Python `hashlib`/`json`, openssl), векторы — из RFC 8785.
+
+- **`sequence_number` присваивает sink** (`последний + 1`), а не `bigserial`: последовательность теряет значения при откате, и `gap` срабатывал бы ложно. Разрыв означает только подмену.
+- **Запись:** одна SERIALIZABLE-транзакция в порядке:
+  1. `SET LOCAL lock_timeout/statement_timeout` (по умолчанию 5000 мс);
+  2. `LOCK TABLE audit_chain_lock IN EXCLUSIVE MODE` — utility-команда без снимка, поэтому снимок фиксирует только следующий SELECT, уже после блокировки;
+  3. `SELECT … ORDER BY sequence_number DESC LIMIT 1` (`FOR UPDATE` не нужен и потребовал бы UPDATE на `audit_events`);
+  4. `clock_timestamp()`;
+  5. `INSERT`.
+
+  Писатели, в том числе из разных процессов, становятся в очередь: цепочка не ветвится, `40001` не возникает, чтение не блокируется. `pg_advisory_xact_lock` здесь не подходит: в SERIALIZABLE снимок фиксирует уже его собственный SELECT, до ожидания. Retry нет. Битая голова цепочки (длина hash ≠ 32 или переполнение номера) → отказ записи. Если соединение рвётся на COMMIT, `record` может отклониться, хотя строка записана: в журнале остаётся `authorize` allow без `upstream_*`.
+
+- **Ошибки:** только `AuditError(code)`, в `message` только код: `invalid_event` (в том числе бросающий getter или Proxy и payload > 255 КиБ), `invalid_argument`, `non_canonicalizable_payload`, `serialization_failure` (`40001`/`40P01`/`23505`), `db_unavailable` (всё остальное). `DrizzleQueryError` кладёт в `message` SQL и параметры, а `detail` драйвера — строку таблицы, поэтому исходная ошибка наружу не выходит. server-factory превращает любую ошибку sink в deny.
+- **Verify:** одна транзакция `REPEATABLE READ READ ONLY` (один снимок), `statement_timeout` (по умолчанию 30 с), keyset-батчи (`batchSize` 1..10000, по умолчанию 1000).
+  - Payload читается как `payload::text` и разбирается один раз: drizzle разобрал бы jsonb-строку повторно, и подмена `to_jsonb(payload::text)` прошла бы. Payload больше 256 КиБ не передаётся вовсе → `wrong_hash`.
+  - Порядок проверок каждой строки: `gap` → `wrong_prev_hash` → `wrong_hash` → `column_mismatch`. Первое расхождение = `firstBreakAt`, дальше проверка не идёт.
+  - `expectedHead` — якорь вне БД (ранее полученный `head`). Строка с этим номером обязана существовать и нести этот hash, иначе `anchor_mismatch`. Только так обнаруживаются отрезанный хвост, опустошённая таблица и цепочка, пересчитанная тем, у кого есть доступ на запись: hash без ключа, его может пересчитать любой.
+  - `non_monotonic_time` мягкая (`firstTimeAnomalyAt`, `valid` не меняет): при очереди на блокировке и расхождении часов хостов она бывает законно.
+  - Диапазон `fromSequence > 1` опирается на предыдущую строку.
+  - `head` — последняя проверенная запись.
+  - Ошибка чтения → throw, а не отчёт.
+- **Ограничения v1:**
+  - без `expectedHead` отрезанный хвост, пустая таблица и полностью пересчитанная цепочка дают `valid: true`. Хранение и подпись якоря (или HMAC с ключом вне БД) — шаг `evidence`;
+  - защита от владельца и superuser (разделение ролей, revoke, RLS) — отдельный шаг;
+  - запись последовательна по природе hash chain.
+- **Тесты:** unit (`pnpm test`) работают без Postgres. Интеграционные (`pnpm --filter @mcpshield/audit test:integration`, нужны `pnpm db:up` и роль с CREATEDB) создают на каждый тест временную БД, накатывают на неё миграции drizzle-migrator'ом и удаляют её. Подмены через `DISABLE RULE` делаются только там, не в рабочей БД. В основной гейт эти тесты пока не входят.
+
 ## 8. Рабочие процедуры
 
-**Изменение схемы БД**: правка `packages/db/src/schema/*.ts` → `pnpm db:generate -- --name <что-меняем>` → ревью SQL в `packages/db/migrations/` → `pnpm db:migrate` → коммит схемы и миграции вместе.
+**Изменение схемы БД**: правка `packages/db/src/schema/*.ts` → `pnpm db:generate --name <что-меняем>` (с `--` pnpm 9 передаёт его drizzle-kit буквально, и тот падает) → ревью SQL в `packages/db/migrations/` → `pnpm db:migrate` → коммит схемы и миграции вместе.
 
 **Новый env-параметр**: добавить в zod-схему соответствующего пакета → в `.env.example` с плейсхолдером → при необходимости в `env` задачи в `turbo.json` (turbo в strict env mode пропускает в задачи только объявленные переменные).
 

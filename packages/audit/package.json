@@ -3,17 +3,27 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Append-only, tamper-evident audit log (stub, step 0)",
+  "description": "Append-only, tamper-evident audit log: Postgres sink with an application-side SHA-256 hash chain",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude \"**/*.integration.test.ts\"",
+    "test:integration": "vitest run .integration."
+  },
+  "dependencies": {
+    "@mcpshield/db": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
+    "@mcpshield/server-factory": "workspace:*",
+    "@types/node": "catalog:",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
