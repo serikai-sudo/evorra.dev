@@ -1,0 +1,147 @@
+import type {
+  DataClass,
+  PolicyEngine,
+  ToolArgumentsSpec,
+  ValidationBundle,
+} from "@mcpshield/policy-engine";
+
+/**
+ * Public contract of the server factory: a compiled policy bundle plus three ports become an
+ * MCP server whose every `tools/call` passes the PDP and the audit sink before the upstream
+ * implementation runs. Responses never describe the policy.
+ */
+
+// --- Vocabulary ---------------------------------------------------------------------------
+
+export type ToolSpec = {
+  /** The declarations the compiler used (`CompilerContext.tools[].arguments`). */
+  readonly arguments: ToolArgumentsSpec;
+  /** Attributes of the `Tool` entity of authorization model v1. */
+  readonly server: string;
+  readonly sensitivity: string;
+  /** Shown in `tools/list`. */
+  readonly description?: string;
+};
+
+/** Tool name -> specification. The only tools the server knows; everything else is denied. */
+export type ToolVocabulary = Readonly<Record<string, ToolSpec>>;
+
+// --- Ports --------------------------------------------------------------------------------
+
+/** Text content only in v1. */
+export type McpContentItem = { readonly type: "text"; readonly text: string };
+
+export type UpstreamToolResult =
+  | { readonly kind: "ok"; readonly content: readonly McpContentItem[] }
+  /** `message` never leaves the server: neither the caller nor the audit sink receives it. */
+  | { readonly kind: "error"; readonly message: string };
+
+/** The real tool implementation. Reached only after an explicit allow that was audited. */
+export type UpstreamToolExecutor = {
+  execute(input: {
+    readonly toolName: string;
+    /** The same frozen snapshot the PDP evaluated. */
+    readonly arguments: Readonly<Record<string, unknown>>;
+    readonly requestId: string;
+    /** Aborted when `upstreamTimeoutMs` elapses. */
+    readonly signal: AbortSignal;
+  }): Promise<UpstreamToolResult>;
+};
+
+export type AgentPrincipal = { readonly id: string; readonly labels: readonly string[] };
+
+export type UserPrincipal = {
+  readonly id: string;
+  readonly roles: readonly string[];
+  readonly branch: string;
+};
+
+/** Becomes `context.*` of the PDP request; `arguments` and `onBehalfOf` are set by the factory. */
+export type RequestContext = {
+  readonly branch: string;
+  /** Hour of day, 0..23. The factory never reads the clock for decisions. */
+  readonly hour: number;
+  readonly dataClass: DataClass;
+};
+
+export type ResolvedPrincipal = {
+  readonly agent: AgentPrincipal;
+  /** The human on whose behalf the agent acts (`context.onBehalfOf`). */
+  readonly user?: UserPrincipal;
+  readonly requestContext: RequestContext;
+};
+
+/** Identifies the caller. Its output is snapshotted and parsed: invalid output is a deny. */
+export type PrincipalResolver = {
+  resolve(input: {
+    /** The request context the MCP SDK hands to the handler (`ServerContext`). */
+    readonly transportContext: unknown;
+  }): Promise<ResolvedPrincipal>;
+};
+
+export type AuthorizeDenyCode = "unknown_tool" | "invalid_arguments" | "fail_closed";
+
+export type UpstreamErrorCode =
+  | "principal_resolve_failed"
+  | "pdp_failed"
+  | "upstream_failed"
+  | "upstream_timeout"
+  | "upstream_reported_error"
+  | "upstream_invalid_result"
+  | "internal_error";
+
+export type AuditEvent =
+  | {
+      readonly kind: "authorize";
+      readonly requestId: string;
+      readonly toolName: string;
+      readonly decision: "allow" | "deny";
+      /** Policy ids from the PDP; empty for deny-by-default and pre-PDP denials. */
+      readonly reasons: readonly string[];
+      /** Set on denials not decided by policy: before the PDP, or a fail-closed PDP answer. */
+      readonly code?: AuthorizeDenyCode;
+      readonly timestamp: Date;
+    }
+  | {
+      readonly kind: "upstream_ok";
+      readonly requestId: string;
+      readonly toolName: string;
+      readonly timestamp: Date;
+    }
+  | {
+      readonly kind: "upstream_error";
+      readonly requestId: string;
+      readonly toolName: string;
+      readonly code: UpstreamErrorCode;
+      readonly timestamp: Date;
+    }
+  | {
+      readonly kind: "deny_response";
+      readonly requestId: string;
+      readonly toolName: string;
+      readonly timestamp: Date;
+    };
+
+/** A rejected or thrown `record` turns the request into a deny. */
+export type AuditSink = {
+  record(event: AuditEvent): Promise<void>;
+};
+
+// --- Config -------------------------------------------------------------------------------
+
+export type PolicyEnforcedServerConfig = {
+  /** `{ policies, schema }` of a compiled `CompileResult`; must pass `pdp.validate`. */
+  readonly bundle: ValidationBundle;
+  readonly vocabulary: ToolVocabulary;
+  /** An engine from `createPolicyEngine()`. */
+  readonly pdp: PolicyEngine;
+  readonly upstream: UpstreamToolExecutor;
+  readonly principalResolver: PrincipalResolver;
+  readonly audit: AuditSink;
+  /** Integer, 1000..300000; default 30000. */
+  readonly upstreamTimeoutMs?: number;
+  /** `serverInfo.name` of `initialize`. */
+  readonly serverName: string;
+  /** `serverInfo.version` of `initialize`; SemVer 2.0. */
+  readonly serverVersion: string;
+};

@@ -3,17 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Generation of policy-bound MCP servers (stub, step 0)",
+  "description": "Policy-enforced MCP servers: every tool call passes the PDP and the audit sink first",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/policy-engine": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
+    "@types/node": "catalog:",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

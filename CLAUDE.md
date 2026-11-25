@@ -58,7 +58,7 @@ pnpm dev
 | `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                         |
 | `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)         |
 | `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация    | ядро v1 (см. раздел 7)         |
-| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | stub                           |
+| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | ядро v1 (см. раздел 7)         |
 | `@mcpshield/pep`             | `packages/pep`                 | Policy Enforcement Point; изолирован под переписывание на Go              | stub                           |
 | `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог                                     | stub                           |
 | `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов                      | stub                           |
@@ -172,6 +172,32 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 - **Env** (`OpenAiCompatibleModelEnvSchema`, читает вызывающий через `parseEnv`): `MCPSHIELD_MODEL_BASE_URL` (`https`, либо `http` только на `127.0.0.1`/`localhost`; без кредов, query, fragment и завершающего `/`), `MCPSHIELD_MODEL_API_KEY`, `MCPSHIELD_MODEL_NAME`, `MCPSHIELD_MODEL_TIMEOUT_MS` (1000..300000, по умолчанию 30000), `MCPSHIELD_MODEL_MAX_RESPONSE_BYTES` (1024..4194304, по умолчанию 262144).
 - **Запрос:** `stream: false`, `temperature: 0`, `response_format: json_schema` (`strict`). Схема генерируется `z.toJSONSchema` из того же `proposalSchema`, которым компилятор проверяет ответ. `redirect: "error"`; Node `fetch` не читает `HTTP(S)_PROXY`, запрос идёт напрямую.
 - **Отказы:** ретраев и backoff нет. Любая ошибка — `Error` с фиксированным кодом (`model_timeout`, `model_network_error`, `model_unauthorized`, `model_rate_limited`, `model_http_<status>`, `model_invalid_content_type`, `model_invalid_json`, `model_empty_response`, `model_response_too_large`, `model_invalid_config`, `model_invalid_request`) без URL, ключа и тел. Ответ отдаётся как есть: форму проверяет `compiler.ts`.
+
+### server-factory: политика становится сервером
+
+`createPolicyEnforcedMcpServer(config)` берёт `{ policies, schema }` из `CompileResult`, словарь инструментов, PDP и три порта (upstream, principal resolver, audit sink) и возвращает `McpServer`. Каждый `tools/call` проходит PDP и audit до вызова реальной реализации.
+
+- **SDK — `@modelcontextprotocol/server@2.4.0`** (официальная v2): +2 пакета, только zod и `@modelcontextprotocol/core`. У `@modelcontextprotocol/sdk` v1 их 95, включая express и hono. В v2 `Server` помечен `@deprecated`, поэтому `McpServer` создаётся без capabilities, `tools: {}` регистрируется через `mcp.server`, а хендлеры `tools/list` и `tools/call` — собственные. `registerTool` и `capabilities.tools` в конструкторе запрещены: встроенные хендлеры отвечают `Tool X not found` и называют аргументы, то есть различают «неизвестен» и «запрещён». Хендлер никогда не бросает: SDK отдаёт клиенту `message` исключения дословно.
+- **Конфиг** (snapshot + zod) проверяется при создании. `pdp.validate(bundle)` обязан вернуть `valid`. Иначе `ServerFactoryError("invalid_config")`, в сообщении только имя поля. Bundle и словарь копируются и замораживаются, глобального состояния нет.
+- **Порядок `tools/call`:**
+  1. `requestId` (`randomUUID`);
+  2. resolver: snapshot + strict zod, `requestContext` = `branch`, `hour`, `dataClass`; `onBehalfOf` и `arguments` подставляет только фабрика;
+  3. словарь;
+  4. аргументы по тому же `ToolArgumentsSpec`, что у компилятора. Дубликаты в set → отказ: PDP оценивает множество, а upstream получил бы массив;
+  5. `pdp.authorize` с сущностями Agent, User? и Tool, ответ PDP тоже проверяется zod;
+  6. audit `authorize` **до** upstream;
+  7. upstream с жёстким таймаутом (`AbortController`, `Promise.race`).
+- `upstream.execute` вызывается в одном месте (`runUpstream`), а до него доходит только `executeAllowed` после явного allow без `errors` и принятой записи `authorize`. Закреплено структурным и рантайм-тестом.
+- **Ответы на отказ** — `isError: true` и один из трёх фиксированных текстов:
+  - «Access denied by security policy»;
+  - «Access check failed» (resolver);
+  - «Tool execution failed» (upstream).
+
+  Ответ на неизвестный tool побайтно совпадает с ответом на запрещённый. Reasons, id политик, метки, аргументы и `message` upstream наружу не выходят.
+
+- **Сбой audit в любой точке** → deny, в том числе после успешного upstream: content не отдаётся. Плюс одна JSON-строка в `process.stderr` (`audit_fallback: true`) без текста ошибки sink. Имя tool в audit пишется только если проходит `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, иначе `[invalid]`.
+- **`tools/list`** — не граница безопасности. Видимость определяется строгим разбором только головы `permit`-политик (`src/visibility.ts`), условия `when` игнорируются. Нераспознанная форма → tool скрыт. PDP не вызывается, audit не пишется. Без успешного resolve список пуст.
+- **Не обслуживаются** `resources/*`, `prompts/*`, `completion/*`: SDK отвечает «Method not found». capabilities ровно `{ tools: {} }`.
 
 ## 8. Рабочие процедуры
 

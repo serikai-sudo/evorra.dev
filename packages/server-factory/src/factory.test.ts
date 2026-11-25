@@ -1,0 +1,1047 @@
+import { readFileSync } from "node:fs";
+
+import type {
+  AuthorizationBundle,
+  AuthzDecision,
+  AuthzRequest,
+  PolicyEngine,
+  PolicySet,
+} from "@mcpshield/policy-engine";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createPolicyEnforcedMcpServer, RESPONSE_TEXT, ServerFactoryError } from "./factory";
+import { connectTestClient, type TestClient } from "./mcp-test-client";
+import type {
+  AuditEvent,
+  AuditSink,
+  PolicyEnforcedServerConfig,
+  PrincipalResolver,
+  ResolvedPrincipal,
+  ToolVocabulary,
+  UpstreamToolExecutor,
+  UpstreamToolResult,
+} from "./types";
+
+// --- Fixtures ------------------------------------------------------------------------------
+
+const PERMIT_DOSSIER = `permit (
+  principal is Agent,
+  action == Action::"invokeTool",
+  resource == Tool::"credit-dossier-read"
+)
+when {
+  principal.labels.contains("credit_officer")
+};`;
+
+const FORBID_SECRECY = `forbid (
+  principal is Agent,
+  action == Action::"invokeTool",
+  resource is Tool
+)
+when {
+  ["banking_secrecy"].contains(context.dataClass)
+};`;
+
+const PERMIT_TRANSFER = `permit (principal, action in [Action::"readData", Action::"invokeTool"], resource == Tool::"transfer-funds");`;
+
+const POLICIES: PolicySet = {
+  "forbid-0001": FORBID_SECRECY,
+  "permit-0001": PERMIT_DOSSIER,
+  "permit-0002": PERMIT_TRANSFER,
+};
+
+const VOCABULARY: ToolVocabulary = {
+  "transfer-funds": {
+    server: "payments",
+    sensitivity: "critical",
+    arguments: {
+      amount: { type: "long", required: true },
+      currency: { type: "string" },
+      recipients: { type: "set<string>" },
+      urgent: { type: "boolean" },
+      limits: { type: "set<long>" },
+      flags: { type: "set<boolean>" },
+    },
+  },
+  "credit-dossier-read": {
+    description: "Read a client's credit dossier",
+    server: "core-banking",
+    sensitivity: "high",
+    arguments: { clientId: { type: "string", required: true } },
+  },
+  "branch-report": { server: "reporting", sensitivity: "low", arguments: {} },
+};
+
+const PRINCIPAL: ResolvedPrincipal = {
+  agent: { id: "credit-bot", labels: ["credit_officer"] },
+  user: { id: "aigerim", roles: ["credit_officer"], branch: "almaty" },
+  requestContext: { branch: "almaty", hour: 10, dataClass: "pii" },
+};
+
+const ALLOW: AuthzDecision = { decision: "allow", reasons: ["permit-0001"], errors: [] };
+const DENY: AuthzDecision = { decision: "deny", reasons: [], errors: [] };
+const OK_RESULT: UpstreamToolResult = {
+  kind: "ok",
+  content: [{ type: "text", text: "dossier c-001" }],
+};
+
+const DOSSIER_ARGS = { clientId: "c-001" };
+
+const DENIED_RESULT = {
+  content: [{ type: "text", text: RESPONSE_TEXT.denied }],
+  isError: true,
+};
+const CHECK_FAILED_RESULT = {
+  content: [{ type: "text", text: RESPONSE_TEXT.checkFailed }],
+  isError: true,
+};
+const EXECUTION_FAILED_RESULT = {
+  content: [{ type: "text", text: RESPONSE_TEXT.executionFailed }],
+  isError: true,
+};
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Simulates a port or caller that breaks its type contract (untyped JavaScript, a bug). */
+function broken(value: unknown): never {
+  return value as never;
+}
+
+// --- Fakes ---------------------------------------------------------------------------------
+
+type UpstreamInput = Parameters<UpstreamToolExecutor["execute"]>[0];
+
+type Fakes = {
+  readonly log: string[];
+  readonly pdpCalls: { request: AuthzRequest; bundle: AuthorizationBundle }[];
+  readonly upstreamCalls: UpstreamInput[];
+  readonly events: AuditEvent[];
+  readonly contexts: unknown[];
+  readonly config: PolicyEnforcedServerConfig;
+};
+
+type FakeOptions = {
+  readonly decide?: (request: AuthzRequest) => AuthzDecision;
+  readonly respond?: (input: UpstreamInput) => Promise<UpstreamToolResult>;
+  readonly resolve?: () => Promise<ResolvedPrincipal>;
+  readonly auditFails?: (event: AuditEvent) => boolean;
+  readonly policies?: PolicySet;
+  readonly vocabulary?: ToolVocabulary;
+  readonly upstreamTimeoutMs?: number;
+};
+
+function describeEvent(event: AuditEvent): string {
+  const detail = event.kind === "authorize" ? `:${event.decision}` : "";
+  return `audit:${event.kind}${detail}:${event.requestId}`;
+}
+
+function fakes(options: FakeOptions = {}): Fakes {
+  const log: string[] = [];
+  const pdpCalls: Fakes["pdpCalls"] = [];
+  const upstreamCalls: UpstreamInput[] = [];
+  const events: AuditEvent[] = [];
+  const contexts: unknown[] = [];
+  const decide = options.decide ?? (() => ALLOW);
+  const respond = options.respond ?? (() => Promise.resolve(OK_RESULT));
+  const resolve = options.resolve ?? (() => Promise.resolve(PRINCIPAL));
+  const auditFails = options.auditFails ?? (() => false);
+
+  const pdp: PolicyEngine = {
+    info: { backend: "cedar", backendVersion: "fake", languageVersion: "fake" },
+    authorize: (request, bundle) => {
+      pdpCalls.push({ request, bundle });
+      const decision = decide(request);
+      log.push(`pdp:${decision.decision}`);
+      return decision;
+    },
+    validate: () => ({ valid: true, errors: [], warnings: [] }),
+  };
+  const upstream: UpstreamToolExecutor = {
+    execute: (input) => {
+      upstreamCalls.push(input);
+      log.push(`execute:${input.requestId}`);
+      return respond(input);
+    },
+  };
+  const audit: AuditSink = {
+    record: (event) => {
+      if (auditFails(event)) {
+        return Promise.reject(new Error("sink down: secret-sink-detail"));
+      }
+      events.push(event);
+      log.push(describeEvent(event));
+      return Promise.resolve();
+    },
+  };
+  const principalResolver: PrincipalResolver = {
+    resolve: ({ transportContext }) => {
+      contexts.push(transportContext);
+      return resolve();
+    },
+  };
+
+  return {
+    log,
+    pdpCalls,
+    upstreamCalls,
+    events,
+    contexts,
+    config: {
+      bundle: { policies: options.policies ?? POLICIES, schema: "// schema (fake PDP)" },
+      vocabulary: options.vocabulary ?? VOCABULARY,
+      pdp,
+      upstream,
+      principalResolver,
+      audit,
+      serverName: "evorra-test",
+      serverVersion: "1.2.3",
+      ...(options.upstreamTimeoutMs === undefined
+        ? {}
+        : { upstreamTimeoutMs: options.upstreamTimeoutMs }),
+    },
+  };
+}
+
+const openClients: TestClient[] = [];
+
+async function connect(server: McpServer): Promise<TestClient> {
+  const client = await connectTestClient(server);
+  openClients.push(client);
+  return client;
+}
+
+async function harness(options: FakeOptions = {}): Promise<Fakes & { client: TestClient }> {
+  const parts = fakes(options);
+  const client = await connect(createPolicyEnforcedMcpServer(parts.config));
+  return { ...parts, client };
+}
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await Promise.all(openClients.splice(0).map((client) => client.close()));
+});
+
+function withoutTimestamp(event: AuditEvent): Record<string, unknown> {
+  const { timestamp, ...rest } = event;
+  expect(timestamp).toBeInstanceOf(Date);
+  return rest;
+}
+
+function stderrSpy() {
+  return vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+}
+
+function stderrLines(spy: ReturnType<typeof stderrSpy>): unknown[] {
+  return spy.mock.calls.map(([chunk]) => {
+    const line = String(chunk);
+    expect(line.endsWith("\n")).toBe(true);
+    return JSON.parse(line) as unknown;
+  });
+}
+
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) {
+    throw new Error(`no item at ${String(index)}`);
+  }
+  return item;
+}
+
+// --- initialize and config -----------------------------------------------------------------
+
+describe("initialize and config", () => {
+  it("serves serverInfo name and version from the config", async () => {
+    const { client } = await harness();
+    expect(client.initialize).toMatchObject({
+      kind: "result",
+      result: { serverInfo: { name: "evorra-test", version: "1.2.3" } },
+    });
+  });
+
+  it("advertises exactly the tools capability", async () => {
+    const { client } = await harness();
+    expect(client.initialize).toEqual({
+      kind: "result",
+      result: {
+        protocolVersion: "2025-11-25",
+        capabilities: { tools: {} },
+        serverInfo: { name: "evorra-test", version: "1.2.3" },
+      },
+    });
+  });
+
+  it.each([
+    ["upstream", "upstream", null],
+    ["upstream", "upstream", {}],
+    ["principalResolver", "principalResolver", undefined],
+    ["audit", "audit", null],
+    ["pdp", "pdp", { authorize: () => DENY }],
+  ] as const)("rejects a missing or broken %s port", (_name, field, value) => {
+    const { config } = fakes();
+    expect(() => createPolicyEnforcedMcpServer({ ...config, [field]: broken(value) })).toThrow(
+      new ServerFactoryError(field),
+    );
+  });
+
+  it.each([
+    ["serverName", ""],
+    ["serverName", "evorra‮"],
+    ["serverVersion", "1.0"],
+    ["serverVersion", "v1.0.0"],
+    ["upstreamTimeoutMs", 999],
+    ["upstreamTimeoutMs", 300_001],
+    ["upstreamTimeoutMs", 1_500.5],
+  ] as const)("rejects an invalid %s (%s)", (field, value) => {
+    const { config } = fakes();
+    const attempt = () => createPolicyEnforcedMcpServer({ ...config, [field]: broken(value) });
+    expect(attempt).toThrow(ServerFactoryError);
+    expect(attempt).toThrow(`invalid_config: ${field}`);
+  });
+
+  it("refuses a bundle the PDP does not validate", () => {
+    const { config } = fakes();
+    const pdp: PolicyEngine = {
+      ...config.pdp,
+      validate: () => ({
+        valid: false,
+        errors: [{ code: "policy_parse_error", severity: "error", message: "x" }],
+        warnings: [],
+      }),
+    };
+    expect(() => createPolicyEnforcedMcpServer({ ...config, pdp })).toThrow(
+      new ServerFactoryError("bundle"),
+    );
+  });
+
+  it("refuses a bundle when the PDP validation throws", () => {
+    const { config } = fakes();
+    const pdp: PolicyEngine = {
+      ...config.pdp,
+      validate: () => {
+        throw new Error("boom");
+      },
+    };
+    expect(() => createPolicyEnforcedMcpServer({ ...config, pdp })).toThrow(
+      new ServerFactoryError("bundle"),
+    );
+  });
+
+  it.each([
+    ["a tool name with a space", { "secret tool": VOCABULARY["branch-report"] }],
+    [
+      "a reserved argument name",
+      { t: { server: "s", sensitivity: "l", arguments: { __x: { type: "string" } } } },
+    ],
+    [
+      "an unknown argument type",
+      { t: { server: "s", sensitivity: "l", arguments: { a: { type: "decimal" } } } },
+    ],
+    ["a missing Tool attribute", { t: { sensitivity: "l", arguments: {} } }],
+    ["an undeclared key", { t: { server: "s", sensitivity: "l", arguments: {}, owner: "x" } }],
+    [
+      "a description with a control character",
+      { t: { server: "s", sensitivity: "l", arguments: {}, description: "a\u0007b" } },
+    ],
+  ])("rejects a vocabulary with %s, naming only the field", (_case, vocabulary) => {
+    const { config } = fakes();
+    const attempt = () =>
+      createPolicyEnforcedMcpServer({
+        ...config,
+        vocabulary: broken(vocabulary),
+      });
+    expect(attempt).toThrow("invalid_config: vocabulary");
+    expect(attempt).not.toThrow(/secret/);
+  });
+
+  it.each([
+    ["resources/list", {}],
+    ["prompts/list", {}],
+    [
+      "completion/complete",
+      { ref: { type: "ref/prompt", name: "x" }, argument: { name: "a", value: "b" } },
+    ],
+  ])("does not serve %s", async (method, params) => {
+    const { client } = await harness();
+    expect(await client.request(method, params)).toEqual({
+      kind: "error",
+      code: -32601,
+      message: "Method not found",
+    });
+  });
+
+  it("snapshots the config: later mutation of the caller's objects changes nothing", async () => {
+    const vocabulary: Record<string, ToolVocabulary[string]> = { ...VOCABULARY };
+    const policies: Record<string, string> = { ...POLICIES };
+    const parts = fakes({ vocabulary, policies });
+    const client = await connect(createPolicyEnforcedMcpServer(parts.config));
+    policies["permit-0003"] = `permit (principal, action, resource);`;
+    vocabulary["new-tool"] = { server: "s", sensitivity: "l", arguments: {} };
+    expect(await client.listToolNames()).toEqual(["credit-dossier-read", "transfer-funds"]);
+    expect(await client.callTool("new-tool")).toEqual(DENIED_RESULT);
+  });
+});
+
+// --- tools/list ----------------------------------------------------------------------------
+
+describe("tools/list", () => {
+  it("lists exactly the tools with an applicable permit, sorted, with their input schemas", async () => {
+    const { client } = await harness();
+    const listed = await client.request("tools/list");
+    expect(listed).toEqual({
+      kind: "result",
+      result: {
+        tools: [
+          {
+            name: "credit-dossier-read",
+            description: "Read a client's credit dossier",
+            inputSchema: {
+              type: "object",
+              properties: { clientId: { type: "string", maxLength: 4096 } },
+              required: ["clientId"],
+              additionalProperties: false,
+            },
+          },
+          {
+            name: "transfer-funds",
+            inputSchema: {
+              type: "object",
+              properties: {
+                amount: {
+                  type: "integer",
+                  minimum: Number.MIN_SAFE_INTEGER,
+                  maximum: Number.MAX_SAFE_INTEGER,
+                },
+                currency: { type: "string", maxLength: 4096 },
+                flags: {
+                  type: "array",
+                  items: { type: "boolean" },
+                  uniqueItems: true,
+                  maxItems: 1000,
+                },
+                limits: {
+                  type: "array",
+                  items: {
+                    type: "integer",
+                    minimum: Number.MIN_SAFE_INTEGER,
+                    maximum: Number.MAX_SAFE_INTEGER,
+                  },
+                  uniqueItems: true,
+                  maxItems: 1000,
+                },
+                recipients: {
+                  type: "array",
+                  items: { type: "string", maxLength: 4096 },
+                  uniqueItems: true,
+                  maxItems: 1000,
+                },
+                urgent: { type: "boolean" },
+              },
+              required: ["amount"],
+              additionalProperties: false,
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("shows every vocabulary tool for a `resource is Tool` permit", async () => {
+    const { client } = await harness({
+      policies: { "permit-0001": `permit (principal is Agent, action, resource is Tool);` },
+    });
+    expect(await client.listToolNames()).toEqual([
+      "branch-report",
+      "credit-dossier-read",
+      "transfer-funds",
+    ]);
+  });
+
+  it('honours a `principal == Agent::"…"` scope', async () => {
+    let agentId = "credit-bot";
+    const { client } = await harness({
+      policies: {
+        "permit-0001": `permit (principal == Agent::"report-bot", action, resource == Tool::"branch-report");`,
+      },
+      resolve: () => Promise.resolve({ ...PRINCIPAL, agent: { id: agentId, labels: [] } }),
+    });
+    expect(await client.listToolNames()).toEqual([]);
+    agentId = "report-bot";
+    expect(await client.listToolNames()).toEqual(["branch-report"]);
+  });
+
+  it("recognises annotations, comments, bare scopes and action lists", async () => {
+    const { client } = await harness({
+      policies: {
+        a: `@id("dossier") // listed
+permit ( // head
+  principal, action in [Action::"readData", Action::"invokeTool"], resource == Tool::"credit-dossier-read")
+when { context.arguments has clientId };`,
+        b: `@advice permit (principal, action, resource == Tool::"branch-report");`,
+      },
+    });
+    expect(await client.listToolNames()).toEqual(["branch-report", "credit-dossier-read"]);
+  });
+
+  it.each([
+    ["forbid only", `forbid (principal, action, resource);`],
+    ["permit on another action", `permit (principal, action == Action::"readData", resource);`],
+    [
+      "action list without invokeTool",
+      `permit (principal, action in [Action::"readData"], resource);`,
+    ],
+    ["principal in a group", `permit (principal in Group::"x", action, resource);`],
+    [
+      "namespaced entity type",
+      `permit (principal, action, resource == Ns::Tool::"branch-report");`,
+    ],
+    ["unsupported escape", `permit (principal, action, resource == Tool::"branch\\u{2d}report");`],
+    ["malformed head", `permit principal, action, resource;`],
+    ["resource is DataResource", `permit (principal, action, resource is DataResource);`],
+  ])("hides tools for an unrecognised or non-granting head: %s", async (_case, policy) => {
+    const { client } = await harness({ policies: { p: policy } });
+    expect(await client.listToolNames()).toEqual([]);
+  });
+
+  it("lists nothing when the principal resolver throws", async () => {
+    const { client } = await harness({ resolve: () => Promise.reject(new Error("no token")) });
+    expect(await client.listToolNames()).toEqual([]);
+  });
+
+  it("lists nothing when the principal resolver returns invalid data", async () => {
+    const { client } = await harness({
+      resolve: () => Promise.resolve(broken({ agent: { id: "x" } })),
+    });
+    expect(await client.listToolNames()).toEqual([]);
+  });
+
+  it("never calls the PDP and writes no audit records", async () => {
+    const { client, pdpCalls, events, contexts } = await harness();
+    await client.listToolNames();
+    expect(pdpCalls).toEqual([]);
+    expect(events).toEqual([]);
+    expect(contexts).toHaveLength(1);
+  });
+});
+
+// --- tools/call ----------------------------------------------------------------------------
+
+describe("tools/call", () => {
+  it("happy path: PDP allow, audited, upstream gets the evaluated snapshot", async () => {
+    const { client, pdpCalls, upstreamCalls, events, log } = await harness();
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual({
+      content: [{ type: "text", text: "dossier c-001" }],
+    });
+
+    const { request, bundle } = at(pdpCalls, 0);
+    expect(request).toEqual({
+      principal: { type: "Agent", id: "credit-bot" },
+      action: "invokeTool",
+      resource: { type: "Tool", id: "credit-dossier-read" },
+      context: {
+        branch: "almaty",
+        hour: 10,
+        dataClass: "pii",
+        arguments: DOSSIER_ARGS,
+        onBehalfOf: { type: "User", id: "aigerim" },
+      },
+    });
+    expect(bundle).toEqual({
+      policies: POLICIES,
+      schema: "// schema (fake PDP)",
+      entities: [
+        { uid: { type: "Agent", id: "credit-bot" }, attrs: { labels: ["credit_officer"] } },
+        {
+          uid: { type: "User", id: "aigerim" },
+          attrs: { roles: ["credit_officer"], branch: "almaty" },
+        },
+        {
+          uid: { type: "Tool", id: "credit-dossier-read" },
+          attrs: { server: "core-banking", sensitivity: "high" },
+        },
+      ],
+    });
+
+    const call = at(upstreamCalls, 0);
+    expect(call.toolName).toBe("credit-dossier-read");
+    expect(call.arguments).toEqual(DOSSIER_ARGS);
+    expect(call.arguments).toBe(request.context.arguments);
+    expect(Object.isFrozen(call.arguments)).toBe(true);
+    expect(call.signal).toBeInstanceOf(AbortSignal);
+    expect(call.requestId).toMatch(UUID_V4);
+
+    expect(events.map(withoutTimestamp)).toEqual([
+      {
+        kind: "authorize",
+        requestId: call.requestId,
+        toolName: "credit-dossier-read",
+        decision: "allow",
+        reasons: ["permit-0001"],
+      },
+      { kind: "upstream_ok", requestId: call.requestId, toolName: "credit-dossier-read" },
+    ]);
+    expect(log).toEqual([
+      "pdp:allow",
+      `audit:authorize:allow:${call.requestId}`,
+      `execute:${call.requestId}`,
+      `audit:upstream_ok:${call.requestId}`,
+    ]);
+  });
+
+  it("omits onBehalfOf and the User entity when no user is resolved", async () => {
+    const { client, pdpCalls } = await harness({
+      resolve: () =>
+        Promise.resolve({ agent: PRINCIPAL.agent, requestContext: PRINCIPAL.requestContext }),
+    });
+    await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    const { request, bundle } = at(pdpCalls, 0);
+    expect(request.context).not.toHaveProperty("onBehalfOf");
+    expect(bundle.entities.map((entity) => entity.uid.type)).toEqual(["Agent", "Tool"]);
+  });
+
+  it("deny: fixed text, no upstream call, authorize and deny_response audited", async () => {
+    const { client, upstreamCalls, events } = await harness({
+      decide: () => ({ decision: "deny", reasons: ["forbid-0001"], errors: [] }),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    const requestId = at(events, 0).requestId;
+    expect(events.map(withoutTimestamp)).toEqual([
+      {
+        kind: "authorize",
+        requestId,
+        toolName: "credit-dossier-read",
+        decision: "deny",
+        reasons: ["forbid-0001"],
+      },
+      { kind: "deny_response", requestId, toolName: "credit-dossier-read" },
+    ]);
+  });
+
+  it("upstream throws: fixed execution-failure text, upstream_failed audited", async () => {
+    const { client, events } = await harness({
+      respond: () => Promise.reject(new Error("db password=hunter2")),
+    });
+    const result = await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    expect(result).toEqual(EXECUTION_FAILED_RESULT);
+    expect(JSON.stringify(result)).not.toContain("hunter2");
+    expect(events.map((event) => event.kind)).toEqual(["authorize", "upstream_error"]);
+    expect(at(events, 1)).toMatchObject({ code: "upstream_failed" });
+  });
+
+  it("upstream reports an error: its message reaches neither caller nor audit", async () => {
+    const { client, events } = await harness({
+      respond: () => Promise.resolve({ kind: "error", message: "client c-001 is VIP" }),
+    });
+    const result = await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    expect(result).toEqual(EXECUTION_FAILED_RESULT);
+    expect(at(events, 1)).toMatchObject({
+      kind: "upstream_error",
+      code: "upstream_reported_error",
+    });
+    expect(JSON.stringify([result, events])).not.toContain("VIP");
+  });
+
+  it.each([
+    ["non-text content", { kind: "ok", content: [{ type: "image", data: "x", mimeType: "p" }] }],
+    ["an undeclared key", { kind: "ok", content: [], extra: true }],
+    ["no object", "ok"],
+  ])("upstream returns %s: upstream_invalid_result", async (_case, value) => {
+    const { client, events } = await harness({
+      respond: () => Promise.resolve(broken(value)),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(
+      EXECUTION_FAILED_RESULT,
+    );
+    expect(at(events, 1)).toMatchObject({ code: "upstream_invalid_result" });
+  });
+
+  it("upstream timeout: execution-failure text and upstream_timeout audited", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let started: () => void = () => undefined;
+    const isStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { client, events } = await harness({
+      upstreamTimeoutMs: 1_000,
+      respond: () => {
+        started();
+        return new Promise<never>(() => undefined);
+      },
+    });
+    const pending = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await isStarted;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await pending).toEqual(EXECUTION_FAILED_RESULT);
+    expect(at(events, 1)).toMatchObject({ kind: "upstream_error", code: "upstream_timeout" });
+  });
+
+  it("upstream timeout aborts the signal the upstream received; the default is 30 s", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let signal: AbortSignal | undefined;
+    let started: () => void = () => undefined;
+    const isStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { client } = await harness({
+      respond: (input) => {
+        signal = input.signal;
+        started();
+        return new Promise<never>(() => undefined);
+      },
+    });
+    const pending = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await isStarted;
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    expect(await pending).toEqual(EXECUTION_FAILED_RESULT);
+  });
+
+  it("principal resolver throws: check-failed text, PDP and upstream untouched", async () => {
+    const { client, pdpCalls, upstreamCalls, events } = await harness({
+      resolve: () => Promise.reject(new Error("token expired")),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(CHECK_FAILED_RESULT);
+    expect(pdpCalls).toEqual([]);
+    expect(upstreamCalls).toEqual([]);
+    expect(events.map(withoutTimestamp)).toEqual([
+      {
+        kind: "upstream_error",
+        requestId: at(events, 0).requestId,
+        toolName: "credit-dossier-read",
+        code: "principal_resolve_failed",
+      },
+      {
+        kind: "deny_response",
+        requestId: at(events, 0).requestId,
+        toolName: "credit-dossier-read",
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      "onBehalfOf in requestContext",
+      { ...PRINCIPAL, requestContext: { ...PRINCIPAL.requestContext, onBehalfOf: "boss" } },
+    ],
+    [
+      "arguments in requestContext",
+      { ...PRINCIPAL, requestContext: { ...PRINCIPAL.requestContext, arguments: {} } },
+    ],
+    ["hour 24", { ...PRINCIPAL, requestContext: { ...PRINCIPAL.requestContext, hour: 24 } }],
+    ["an agent without labels", { ...PRINCIPAL, agent: { id: "credit-bot" } }],
+  ])("principal resolver returns %s: check failed", async (_case, principal) => {
+    const { client, pdpCalls } = await harness({
+      resolve: () => Promise.resolve(broken(principal)),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(CHECK_FAILED_RESULT);
+    expect(pdpCalls).toEqual([]);
+  });
+
+  it("PDP throws: deny, pdp_failed audited, upstream untouched", async () => {
+    const { client, upstreamCalls, events } = await harness({
+      decide: () => {
+        throw new Error("engine exploded");
+      },
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(events.map((event) => event.kind)).toEqual(["upstream_error", "deny_response"]);
+    expect(at(events, 0)).toMatchObject({ code: "pdp_failed" });
+  });
+
+  it("PDP returns a malformed decision: deny, pdp_failed", async () => {
+    const { client, upstreamCalls, events } = await harness({
+      decide: () => broken({ decision: "allow" }),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(at(events, 0)).toMatchObject({ kind: "upstream_error", code: "pdp_failed" });
+  });
+
+  it.each([
+    ["deny", "deny"],
+    ["allow (contract violation)", "allow"],
+  ] as const)("PDP %s with errors: recorded as a fail-closed deny", async (_case, decision) => {
+    const { client, upstreamCalls, events } = await harness({
+      decide: () => ({
+        decision,
+        reasons: [],
+        errors: [{ code: "evaluation_error", severity: "error", message: "x" }],
+      }),
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(at(events, 0)).toMatchObject({
+      kind: "authorize",
+      decision: "deny",
+      code: "fail_closed",
+    });
+  });
+
+  describe("audit failure is a deny, with a stderr fallback line", () => {
+    it("at authorize (allow): upstream is never called", async () => {
+      const spy = stderrSpy();
+      const { client, upstreamCalls } = await harness({
+        auditFails: (event) => event.kind === "authorize",
+      });
+      expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+      expect(upstreamCalls).toEqual([]);
+      const lines = stderrLines(spy);
+      expect(lines).toEqual([
+        {
+          audit_fallback: true,
+          kind: "authorize",
+          requestId: expect.stringMatching(UUID_V4) as unknown,
+          toolName: "credit-dossier-read",
+          decision: "allow",
+          reasons: ["permit-0001"],
+          timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown,
+        },
+      ]);
+      expect(JSON.stringify(lines)).not.toContain("secret-sink-detail");
+    });
+
+    it("at deny_response", async () => {
+      const spy = stderrSpy();
+      const { client } = await harness({
+        decide: () => DENY,
+        auditFails: (event) => event.kind === "deny_response",
+      });
+      expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+      expect(stderrLines(spy)).toMatchObject([{ audit_fallback: true, kind: "deny_response" }]);
+    });
+
+    it("at upstream_ok: the upstream content is withheld", async () => {
+      const spy = stderrSpy();
+      const { client, upstreamCalls } = await harness({
+        auditFails: (event) => event.kind === "upstream_ok",
+      });
+      const result = await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+      expect(result).toEqual(DENIED_RESULT);
+      expect(upstreamCalls).toHaveLength(1);
+      expect(stderrLines(spy)).toMatchObject([{ audit_fallback: true, kind: "upstream_ok" }]);
+    });
+
+    it("at upstream_error", async () => {
+      const spy = stderrSpy();
+      const { client, events } = await harness({
+        respond: () => Promise.reject(new Error("down")),
+        auditFails: (event) => event.kind === "upstream_error",
+      });
+      expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(DENIED_RESULT);
+      expect(stderrLines(spy)).toMatchObject([
+        { audit_fallback: true, kind: "upstream_error", code: "upstream_failed" },
+      ]);
+      expect(events.map((event) => event.kind)).toEqual(["authorize", "deny_response"]);
+    });
+  });
+
+  it("an unknown tool and a forbidden tool get byte-identical answers", async () => {
+    const { client, pdpCalls, events } = await harness({ decide: () => DENY });
+    const unknown = await client.callTool("core-banking-admin", DOSSIER_ARGS);
+    const forbidden = await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    expect(JSON.stringify(unknown)).toBe(JSON.stringify(forbidden));
+    expect(unknown).toEqual(DENIED_RESULT);
+    expect(pdpCalls).toHaveLength(1);
+    expect(withoutTimestamp(at(events, 0))).toMatchObject({
+      kind: "authorize",
+      toolName: "core-banking-admin",
+      decision: "deny",
+      reasons: [],
+      code: "unknown_tool",
+    });
+  });
+
+  it("records a malformed requested tool name as [invalid]", async () => {
+    const { client, events } = await harness();
+    expect(await client.callTool("../../etc\npasswd", {})).toEqual(DENIED_RESULT);
+    expect(events.map((event) => event.toolName)).toEqual(["[invalid]", "[invalid]"]);
+  });
+
+  it.each([
+    ["an undeclared argument", "credit-dossier-read", { clientId: "c-001", extra: 1 }],
+    ["a missing required argument", "credit-dossier-read", {}],
+    ["a wrong type", "credit-dossier-read", { clientId: 7 }],
+    ["a float for long", "transfer-funds", { amount: 10.5 }],
+    ["an unsafe integer for long", "transfer-funds", { amount: 2 ** 53 }],
+    ["a duplicate set element", "transfer-funds", { amount: 1, recipients: ["a", "a"] }],
+    ["an over-long string", "credit-dossier-read", { clientId: "x".repeat(4097) }],
+    ["null for a string", "credit-dossier-read", { clientId: null }],
+  ])("rejects %s before the PDP", async (_case, tool, args) => {
+    const { client, pdpCalls, upstreamCalls, events } = await harness();
+    expect(await client.callTool(tool, args)).toEqual(DENIED_RESULT);
+    expect(pdpCalls).toEqual([]);
+    expect(upstreamCalls).toEqual([]);
+    expect(at(events, 0)).toMatchObject({
+      kind: "authorize",
+      decision: "deny",
+      code: "invalid_arguments",
+    });
+  });
+
+  it("accepts every declared argument type", async () => {
+    const { client, upstreamCalls } = await harness();
+    const args = {
+      amount: 100,
+      currency: "KZT",
+      recipients: ["a", "b"],
+      urgent: true,
+      limits: [1, 2],
+      flags: [true, false],
+    };
+    expect(await client.callTool("transfer-funds", args)).toEqual({ content: OK_RESULT.content });
+    expect(at(upstreamCalls, 0).arguments).toEqual(args);
+  });
+
+  it("issues a unique UUID requestId per call", async () => {
+    const { client, events } = await harness();
+    for (let index = 0; index < 20; index += 1) {
+      await client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    }
+    const ids = [...new Set(events.map((event) => event.requestId))];
+    expect(ids).toHaveLength(20);
+    for (const id of ids) {
+      expect(id).toMatch(UUID_V4);
+    }
+  });
+});
+
+// --- Invariants ----------------------------------------------------------------------------
+
+describe("invariants", () => {
+  it("bypass (structural): one upstream call site, reachable only through executeAllowed", () => {
+    const source = readFileSync(new URL("./factory.ts", import.meta.url), "utf8");
+    const count = (needle: string) => source.split(needle).length - 1;
+    expect(count("upstream.execute(")).toBe(1);
+    expect(count("runUpstream(")).toBe(2);
+    expect(count("executeAllowed(")).toBe(2);
+    expect(source).toMatch(
+      /if \(!allowed \|\| !recorded\) \{\s+return deny\(scope, RESPONSE_TEXT\.denied\);\s+\}\s+return executeAllowed\(scope, tool, args\);/,
+    );
+  });
+
+  it("bypass (runtime): every upstream call follows a PDP allow and its audit record", async () => {
+    const scenarios: FakeOptions[] = [
+      {},
+      { decide: () => DENY },
+      { decide: () => ({ decision: "deny", reasons: ["forbid-0001"], errors: [] }) },
+      {
+        decide: () => {
+          throw new Error("x");
+        },
+      },
+      { resolve: () => Promise.reject(new Error("x")) },
+      { auditFails: (event) => event.kind === "authorize" },
+      { respond: () => Promise.reject(new Error("x")) },
+    ];
+    const calls: [string, Record<string, unknown>][] = [
+      ["credit-dossier-read", DOSSIER_ARGS],
+      ["credit-dossier-read", {}],
+      ["unknown-tool", DOSSIER_ARGS],
+      ["transfer-funds", { amount: 5 }],
+    ];
+    let executions = 0;
+    for (const scenario of scenarios) {
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const { client, log } = await harness(scenario);
+      for (const [tool, args] of calls) {
+        await client.callTool(tool, args);
+      }
+      log.forEach((entry, index) => {
+        if (entry.startsWith("execute:")) {
+          executions += 1;
+          const requestId = entry.slice("execute:".length);
+          expect(log[index - 1]).toBe(`audit:authorize:allow:${requestId}`);
+          expect(log[index - 2]).toBe("pdp:allow");
+        }
+      });
+    }
+    expect(executions).toBe(4);
+  });
+
+  it("100 deny responses carry no policy ids, reasons, labels, arguments or tool names", async () => {
+    const secrets = [
+      "forbid-0001",
+      "permit-0007",
+      "credit_officer",
+      "secret-label-x",
+      "VALUE-42",
+      "credit-dossier-read",
+      "transfer-funds",
+      "credit-bot",
+      "aigerim",
+      "almaty",
+    ];
+    const { client } = await harness({
+      decide: () => ({ decision: "deny", reasons: ["forbid-0001", "permit-0007"], errors: [] }),
+      resolve: () =>
+        Promise.resolve({
+          ...PRINCIPAL,
+          agent: { id: "credit-bot", labels: ["credit_officer", "secret-label-x"] },
+        }),
+    });
+    const responses: unknown[] = [];
+    for (let index = 0; index < 100; index += 1) {
+      const variant = index % 4;
+      if (variant === 0) {
+        responses.push(
+          await client.callTool("credit-dossier-read", { clientId: `VALUE-42-${String(index)}` }),
+        );
+      } else if (variant === 1) {
+        responses.push(
+          await client.callTool("transfer-funds", { amount: index, currency: "VALUE-42" }),
+        );
+      } else if (variant === 2) {
+        responses.push(await client.callTool(`unknown-${String(index)}`, { clientId: "VALUE-42" }));
+      } else {
+        responses.push(
+          await client.callTool("credit-dossier-read", { clientId: 42, VALUE: "VALUE-42" }),
+        );
+      }
+    }
+    expect(responses).toHaveLength(100);
+    for (const response of responses) {
+      expect(response).toEqual(DENIED_RESULT);
+      const serialized = JSON.stringify(response);
+      for (const secret of secrets) {
+        expect(serialized).not.toContain(secret);
+      }
+    }
+  });
+
+  it("two servers built from the same config behave identically", async () => {
+    const parts = fakes({
+      decide: (request) => (request.resource.id === "transfer-funds" ? DENY : ALLOW),
+    });
+    const calls: [string, Record<string, unknown>][] = [
+      ["credit-dossier-read", DOSSIER_ARGS],
+      ["transfer-funds", { amount: 1 }],
+      ["branch-report", {}],
+      ["missing", {}],
+      ["credit-dossier-read", {}],
+    ];
+    const runs: { listed: readonly string[]; results: unknown[]; audit: unknown[] }[] = [];
+    for (let server = 0; server < 2; server += 1) {
+      const client = await connect(createPolicyEnforcedMcpServer(parts.config));
+      const before = parts.events.length;
+      const listed = await client.listToolNames();
+      const results: unknown[] = [];
+      for (const [tool, args] of calls) {
+        results.push(await client.callTool(tool, args));
+      }
+      const audit = parts.events.slice(before).map((event) => {
+        const { requestId, timestamp, ...rest } = event;
+        expect(requestId).toMatch(UUID_V4);
+        expect(timestamp).toBeInstanceOf(Date);
+        return rest;
+      });
+      runs.push({ listed, results, audit });
+    }
+    expect(at(runs, 0).audit.length).toBeGreaterThan(calls.length);
+    expect(at(runs, 1)).toEqual(at(runs, 0));
+  });
+});
