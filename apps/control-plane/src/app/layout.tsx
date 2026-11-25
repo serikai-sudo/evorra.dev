@@ -4,14 +4,16 @@ import type { JSX, ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "evorra.dev — control plane",
+  title: { default: "evorra", template: "%s — evorra" },
   description: "Self-hosted policy-to-MCP security platform",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): JSX.Element {
   return (
     <html lang="en">
-      <body className="antialiased">{children}</body>
+      <body className="flex min-h-screen flex-col bg-beige-bg font-sans text-ink-900 antialiased">
+        {children}
+      </body>
     </html>
   );
 }

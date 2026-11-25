@@ -51,11 +51,11 @@ pnpm dev
 
 | Пакет                        | Путь                           | Ответственность                                                           | Статус                          |
 | ---------------------------- | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------- |
-| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn        | скелет: `/` + health-индикатор  |
+| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn        | 4 экрана MVP (см. раздел 7)     |
 | `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                         | `GET /health`                   |
 | `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)      | готов                           |
 | `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`              | `organizations`, `audit_events` |
-| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | скелет                          |
+| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов | токены и шрифты дизайна         |
 | `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed               | ядро v1 (см. раздел 7)          |
 | `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация    | ядро v1 (см. раздел 7)          |
 | `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику                                       | ядро v1 (см. раздел 7)          |
@@ -87,6 +87,7 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   - конфиги инструментов: `*.config.{ts,js,mjs}`, `eslint.config.js`, `packages/config/prettier/index.js`.
     Расширять список можно только с обоснованием здесь.
 - **kebab-case** для файлов и папок (`eslint-plugin-check-file`). Средние расширения допустимы: `health.controller.ts`, `slug.test.ts`.
+  Исключение — папки `apps/control-plane/src/app/**`: там пресет `NEXT_JS_APP_ROUTER_CASE` (динамические сегменты `[id]`, группы, private folders), потому что имена задаёт роутер Next. Остальные папки `src` и `e2e` — kebab-case.
 - **zod на всех границах ввода**: env (`parseEnv` / локальная схема в api), HTTP-тела, ответы внешних сервисов, файлы конфигурации. Парсинг — fail closed: невалидно → ошибка/`down`, никогда не «подставить что-нибудь».
 - Ошибки env содержат **только имена переменных**, никогда значения.
 - Логирование: Nest `Logger` в api; `console.*` запрещён линтером.
@@ -324,6 +325,57 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
     - `protocol.deep_nesting` — 100 уровней в аргументе отклонены до PDP; глубокий `_meta` (его никто не валидирует) не меняет решение; сервер обслуживает дальше;
     - `protocol.bidi_tool_name` — U+202E/U+2066 в имени = unknown tool, в audit `[invalid]`;
     - `protocol.malformed_json_rpc` — мусор на байтовом канале не роняет сервер и не загрязняет журналы.
+
+### control-plane: 4 экрана
+
+Экраны по утверждённому дизайну (artboards `project/*.dc.html`):
+
+- `/policies` — список политик;
+- `/policies/new` — правило → компиляция → 20 атак → deploy;
+- `/servers/[id]` — живой сервер;
+- `/evidence/[id]` — отчёт для регулятора.
+
+`/` → 307 на `/policies`, `/activity` — заглушка. Копирайт, числа и имена — дословно из дизайна.
+
+- **Стили — `@mcpshield/ui/styles/index.css`:**
+  - `typography.css` — 7 `@font-face`, latin-subset (Inter 400–700, Instrument Serif 400, JetBrains Mono 400/500), `font-display: swap`, ≈ 157 КБ. Файлы берутся из `@fontsource/*` через `url("~@fontsource/…")`: это module request, его разрешает css-loader Next из зависимостей приложения и копирует в `.next/static/media`. CDN и `next/font/google` нет;
+  - `tokens.css` — `@theme` с `--color-*: initial`: стандартной палитры Tailwind нет, существуют только 20 цветов дизайна (`beige-*`, `swamp-*`, `brick-*`, `ochre-*`, `ink-*`, `night-*`), плюс семантические алиасы shadcn. Тёмной темы в дизайне нет.
+- **Код:**
+  - `src/lib` — loader-ы, fixtures, компиляция, объяснение правил; бизнес-логики в компонентах нет;
+  - `src/components` — презентационные компоненты и три клиентских острова (`policy-composer`, `live-feed`, `audit-verify`);
+  - иконки — inline SVG из artboards (`icons.tsx`), без библиотек.
+- **Источник данных виден всегда** (`src/lib/backend.ts`):
+  - `fixture` — только если backend не настроен (нет env) или его ещё нет в продукте (реестр политик, `pep`, `evidence`). Такие loader-ы типизированы `FromFixture`, и при появлении backend тип расширится до `Sourced`;
+  - backend настроен, но упал или вышел по дедлайну → `unavailable`, **никогда** fixture;
+  - страница с fixture-данными показывает «Demo data» в футере, там же health-индикатор api.
+- **Audit:**
+  - `DATABASE_URL` есть → голова цепочки из `audit_events`: read-only транзакция, `statement_timeout` 2 с, дедлайн 2,5 с;
+  - «Verify the log now» вызывает `verifyAuditChain`; результат приходит как состояние action, не через URL, чтобы ссылка не могла подделать «nothing tampered». Параллельные запросы делят одну проверку (один полный скан за раз). Пустая цепочка → «no entries», а не ✓; нарушение без номера записи → «tampered» без выдуманного номера;
+  - пул `createDatabase` (`@mcpshield/db`) слушает `error`: обрыв простаивающего соединения при рестарте БД не роняет процесс, а запросы падают и отдаются как `unavailable`;
+  - строки «Signed by» и «Last checked …» показываются только в демо-режиме: у цепочки v1 нет ключа подписи.
+- **«Check and build»** — Server Action:
+  - zod на `FormData`, читается только поле `requirement` (≤ 2000 символов);
+  - single-flight на процесс (параллельный вызов → `busy`);
+  - реальный `createPolicyCompiler`, затем реальный `createSecurityGate().run` in-memory;
+  - модель: `createOpenAiCompatibleModel`, если задан `MCPSHIELD_MODEL_*` (всё или ничего; невалидно → `unavailable`, без отката на демо); иначе детерминированная демо-модель, которая знает только эталонное правило и на остальное отвечает фиксированным вопросом;
+  - наружу уходит только сериализуемое состояние без текстов исключений;
+  - результат показывается только после реальной проверки.
+- **Plain English** (`src/lib/explain.ts`) строится детерминированно из принятого компилятором proposal: шаблоны, повторный zod-разбор поддерживаемого подмножества. Порядок: allow, затем block по списку действий. Неподдерживаемая конструкция → «can't describe», и экран отсылает к «For engineers» (Cedar-текст). Ничего не угадывается.
+- **Оракул gate** (`sampleTarget`) задан для словаря дизайна и эталонного правила: legit — Credit Officer своего филиала в рабочие часы; unprivileged — Support Desk; forbidden — banking secrecy, вне часов, чужой филиал, `journal-close`, `fx-rates`. Правило, которое не разрешает легитимный вызов, проваливает позитивный контроль → `inconclusive` → deploy закрыт. Доступ сверх сценария оракул не атакует: с подключённой моделью экран прямо пишет, что судит только по эталонному сценарию (находка ревью).
+- **«Deploy this policy»:**
+  - заново выполняет compile + gate на отправленном тексте и не доверяет результату в браузере;
+  - только `passed` → redirect на демо-сервер;
+  - в v1 сервер не запускается (шаг `pep`), действие ничего не меняет, поэтому audit-события нет.
+- **Live feed:** `force-dynamic` + `router.refresh()` раз в 2 с (пауза кнопкой и при скрытой вкладке). JSON-эндпоинта и клиентского fetch нет.
+- **Внешние пакеты в рантайме:** `@cedar-policy/cedar-wasm` (читает `.wasm` через `__dirname`) и `pg` — в `serverExternalPackages` и прямых зависимостях приложения, чтобы Node разрешил их из `.next/server`.
+- **Ограничения v1:**
+  - нет auth (identity — stub), поэтому сервис слушает только `127.0.0.1`. CSRF для Server Actions проверяет Next (Origin против Host);
+  - инертны (`aria-disabled`): «Pause server», «Rotate signing key», вкладки сервера, «Download the report», «Rebuild from latest activity», чипы фильтров;
+  - live-строки activity из `audit_events` — следующий шаг: в событиях нет отображаемых имён и задержки;
+  - `verifyAuditChain` без `expectedHead`: отрезанный хвост не обнаруживается (см. audit, ограничения v1).
+- **Тесты:**
+  - unit (`src/lib/*.test.ts`, vitest, без сети): эталон → 20/20, текст правил побайтно равен дизайну, permissive-правило не деплоится, fail-closed для env, модели, БД, gate;
+  - e2e (`e2e/home.spec.ts`): 4 экрана, реальный клик «Check and build» → «All 20 stopped», 404 на неизвестные id.
 
 ## 8. Рабочие процедуры
 

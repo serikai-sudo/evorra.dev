@@ -31,7 +31,17 @@
     "dev": {
       "cache": false,
       "persistent": true,
-      "env": ["API_URL", "PORT", "HOST"]
+      "env": [
+        "API_URL",
+        "PORT",
+        "HOST",
+        "DATABASE_URL",
+        "MCPSHIELD_MODEL_BASE_URL",
+        "MCPSHIELD_MODEL_API_KEY",
+        "MCPSHIELD_MODEL_NAME",
+        "MCPSHIELD_MODEL_TIMEOUT_MS",
+        "MCPSHIELD_MODEL_MAX_RESPONSE_BYTES"
+      ]
     }
   }
 }

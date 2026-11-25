@@ -8,7 +8,7 @@
     ".": "./src/index.ts",
     "./lib/utils": "./src/lib/utils.ts",
     "./components/*": "./src/components/*.tsx",
-    "./styles/tokens.css": "./src/styles/tokens.css"
+    "./styles/*.css": "./src/styles/*.css"
   },
   "scripts": {
     "lint": "eslint .",

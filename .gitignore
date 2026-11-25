@@ -14,6 +14,7 @@ coverage/
 playwright-report/
 test-results/
 blob-report/
+apps/control-plane/e2e/screenshots/
 
 # env: only .env.example is committed
 .env

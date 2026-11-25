@@ -1,47 +1,63 @@
 /*
- * evorra design tokens (Tailwind v4).
- * Import after `@import "tailwindcss";` in the consuming app stylesheet.
- * Semantic tokens only; components reference them via utilities such as
- * `bg-background`, `text-muted-foreground`, `border-border`.
+ * evorra design tokens (Tailwind v4), taken from the approved design artboards.
+ * Import via `@mcpshield/ui/styles/index.css` after `@import "tailwindcss";`.
+ *
+ * The palette is deny-by-default: `--color-*: initial` removes Tailwind's default colors, so only
+ * the design's colors exist as utilities (`bg-beige-bg`, `text-ink-600`, `bg-swamp-200`, ...).
+ * There is no dark theme in the design, so there is no `dark:` variant.
  */
 
-@custom-variant dark (&:where(.dark, .dark *));
+@theme {
+  --color-*: initial;
 
-:root {
-  --radius: 0.5rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.45 0 0);
-  --border: oklch(0.922 0 0);
-  --success: oklch(0.52 0.14 150);
-  --destructive: oklch(0.577 0.245 27.325);
-}
+  /* Surfaces */
+  --color-beige-bg: #f5eee0; /* page background */
+  --color-beige-surface: #fbf6eb; /* cards */
+  --color-beige-line: #ddd1ba; /* borders */
+  --color-beige-divider: #ede3d1; /* table row dividers */
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.72 0 0);
-  --border: oklch(1 0 0 / 12%);
-  --success: oklch(0.72 0.16 150);
-  --destructive: oklch(0.704 0.191 22.216);
-}
+  /* Green: allowed, healthy, primary action */
+  --color-swamp-200: #cee0ba;
+  --color-swamp-500: #5e7046;
+  --color-swamp-700: #3e4d2e;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-success: var(--success);
-  --color-destructive: var(--destructive);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
+  /* Red: blocked, failing */
+  --color-brick-50: #fdf3f0; /* highlighted row */
+  --color-brick-200: #e7cec9;
+  --color-brick-300: #e8a8a0; /* red text on the dark card */
+  --color-brick-500: #b74b3d;
+
+  /* Yellow: needs an answer */
+  --color-ochre-200: #f0e1c4;
+  --color-ochre-500: #8c6b2f;
+
+  /* Text */
+  --color-ink-900: #2a2825; /* primary text, dark card */
+  --color-ink-600: #6b6453; /* secondary */
+  --color-ink-400: #9a9179; /* muted */
+
+  /* Dark card and console */
+  --color-night-950: #1a1816; /* code block */
+  --color-night-300: #c8bfa8; /* secondary text on dark */
+  --color-night-400: #a89c7f; /* muted text on dark */
+  --color-night-500: #8a8276; /* shell prompt */
+
+  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* Semantic aliases (shadcn conventions) onto the palette. */
+@theme inline {
+  --color-background: var(--color-beige-bg);
+  --color-foreground: var(--color-ink-900);
+  --color-muted-foreground: var(--color-ink-600);
+  --color-border: var(--color-beige-line);
+  --color-success: var(--color-swamp-500);
+  --color-destructive: var(--color-brick-500);
 }
 
 @layer base {
