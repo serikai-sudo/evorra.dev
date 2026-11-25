@@ -10,6 +10,8 @@ export {
   OpenAiCompatibleModelEnvSchema,
 } from "./models/openai-compatible";
 export type { OpenAiCompatibleModelEnv } from "./models/openai-compatible";
+export { buildModelPrompt } from "./prompt/builder";
+export type { CanonicalVocabulary } from "./prompt/builder";
 export type {
   ArgumentConstraint,
   CompileDiagnostic,

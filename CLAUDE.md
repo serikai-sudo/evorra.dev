@@ -1,6 +1,6 @@
-# CLAUDE.md — mcpshield.dev
+# CLAUDE.md — evorra.dev
 
-**mcpshield.dev** — self-hosted платформа (air-gapped, в контуре банка): компилирует политику доступа ИБ из естественного языка в Cedar (deny-by-default), генерирует под неё безопасный MCP-сервер, прогоняет атакующие тесты и выдаёт доказательную базу для регулятора.
+**evorra.dev** (внутренний namespace пакетов — `@mcpshield/*`) — self-hosted платформа (air-gapped, в контуре банка): компилирует политику доступа ИБ из естественного языка в Cedar (deny-by-default), генерирует под неё безопасный MCP-сервер, прогоняет атакующие тесты и выдаёт доказательную базу для регулятора.
 Архитектура: [`docs/architecture.md`](docs/architecture.md) — документ добавляется отдельным шагом; до его появления источник истины — этот файл.
 
 Приоритеты при любом решении: **безопасность → детерминизм → проверяемость → фичи**.
@@ -163,7 +163,9 @@ pnpm dev
 
 Рендер Cedar в policy-engine не кладём.
 
-**Адаптер модели** `createOpenAiCompatibleModel` (`src/models/openai-compatible.ts`) — `POST {base}/chat/completions` к OpenAI-совместимому серверу **внутри контура** (vLLM/Ollama/TGI). Облачных API нет. Детали:
+**Prompt** — `src/prompt/builder.ts` (`buildModelPrompt`): чистая детерминированная функция. Без I/O, времени и состояния, результат инвариантен к порядку словаря. system — только инструкции; user — только данные: VOCABULARY и REQUIREMENT, каждый одной строкой JSON, bidi- и невидимые символы экранированы. Транспорты только переносят то, что он строит.
+
+**Адаптер модели** `createOpenAiCompatibleModel` (`src/models/openai-compatible.ts`) — чистый транспорт: `POST {base}/chat/completions` к OpenAI-совместимому серверу **внутри контура** (vLLM/Ollama/TGI). Облачных API нет. Детали:
 
 - **Env** (`OpenAiCompatibleModelEnvSchema`, читает вызывающий через `parseEnv`): `MCPSHIELD_MODEL_BASE_URL` (`https`, либо `http` только на `127.0.0.1`/`localhost`; без кредов, query, fragment и завершающего `/`), `MCPSHIELD_MODEL_API_KEY`, `MCPSHIELD_MODEL_NAME`, `MCPSHIELD_MODEL_TIMEOUT_MS` (1000..300000, по умолчанию 30000), `MCPSHIELD_MODEL_MAX_RESPONSE_BYTES` (1024..4194304, по умолчанию 262144).
 - **Запрос:** `stream: false`, `temperature: 0`, `response_format: json_schema` (`strict`). Схема генерируется `z.toJSONSchema` из того же `proposalSchema`, которым компилятор проверяет ответ. `redirect: "error"`; Node `fetch` не читает `HTTP(S)_PROXY`, запрос идёт напрямую.

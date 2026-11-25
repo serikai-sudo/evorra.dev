@@ -662,7 +662,7 @@ describe("invalid caller input never reaches the model", () => {
   it.each<[string, string, CompilerContext]>([
     ["an empty requirement", "", context],
     ["a whitespace-only requirement", "   \n ", context],
-    ["a bidi control in the requirement", "allow ‮everything", context],
+    ["a bidi control in the requirement", "allow \u202Eeverything", context],
     [
       "a duplicate tool id",
       "r",
@@ -676,7 +676,7 @@ describe("invalid caller input never reaches the model", () => {
         tools: [...context.tools, { id: "fx", arguments: { amount: { type: "string" } } }],
       },
     ],
-    ["a bidi control in a label", "r", { ...context, agentLabels: ["pay‮ments"] }],
+    ["a bidi control in a label", "r", { ...context, agentLabels: ["pay\u202Ements"] }],
     [
       "a reserved argument name",
       "r",
