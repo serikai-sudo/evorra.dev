@@ -257,7 +257,7 @@ function hasMethod(port: unknown, method: string): boolean {
   return typeof candidate === "function";
 }
 
-/** Snapshot + schema; `undefined` on any mismatch. Never throws. */
+/** Snapshot + schema; `undefined` on every mismatch. Never throws. */
 function parsePlain<T>(schema: z.ZodType<T>, input: unknown): T | undefined {
   const snapshot = snapshotPlainData(input);
   if (!snapshot.ok) {

@@ -111,7 +111,7 @@ export type AuditEvent =
       readonly reasons: readonly string[];
       /** Set on denials not decided by policy: before the PDP, or a fail-closed PDP answer. */
       readonly code?: AuthorizeDenyCode;
-      /** Who: the resolved agent, and the user it acts for (if any). */
+      /** Who: the resolved agent, and the user it acts for, when there is one. */
       readonly agentId: string;
       readonly onBehalfOf?: string;
       /**

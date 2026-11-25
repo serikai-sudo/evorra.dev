@@ -965,7 +965,7 @@ describe("tools/call", () => {
     });
   });
 
-  it("an allow without any policy id is a fail-closed deny", async () => {
+  it("an allow without a policy id is a fail-closed deny", async () => {
     const { client, upstreamCalls, events } = await harness({
       decide: () => ({ decision: "allow", reasons: [], errors: [] }),
     });

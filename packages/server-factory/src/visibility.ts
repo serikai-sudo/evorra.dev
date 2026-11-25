@@ -22,7 +22,7 @@ type Token =
   | { readonly kind: "punct"; readonly value: "(" | ")" | "," | "[" | "]" | "@" | "::" | "==" };
 
 type Grant = {
-  /** `undefined`: any agent. */
+  /** `undefined`: every agent. */
   readonly agentId: string | undefined;
   /** `undefined`: every tool of the vocabulary. */
   readonly toolName: string | undefined;
