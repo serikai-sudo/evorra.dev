@@ -8,7 +8,19 @@ import {
   sortedUniqueCanonical,
   sortedUniqueText,
 } from "./canonical";
+import {
+  channelKey,
+  classesRestrictedByDeny,
+  coversChannel,
+  createFlowOracle,
+  type FlowOracle,
+  restrictedClasses,
+  restrictingRules,
+  toolsOf,
+} from "./flow-semantics";
 import { cedarLowering } from "./lower-cedar";
+import { dataFlowEnforcement, dataFlowLowering, FLOW_SINKS } from "./lower-dataflow";
+import { networkEnforcement, networkLowering } from "./lower-network";
 import {
   ANY_AGENT_ROLE,
   canonicalPredicate,
@@ -19,11 +31,14 @@ import {
   MAX_IDENTIFIER_BYTES,
   PUBLIC,
 } from "./lower-database";
+import { ruleApplies } from "./semantics";
 import type {
   CedarBundle,
   ConsistencyCode,
   ConsistencyFinding,
   ConsistencyReport,
+  DataClassId,
+  DataFlowPolicySpec,
   DatabasePolicySpec,
   DatasetDecl,
   DbCommand,
@@ -32,18 +47,25 @@ import type {
   DbPrivilege,
   DbRevoke,
   DbRowPolicy,
+  FlowChannel,
+  FlowSink,
+  IRRule,
   LayerName,
   LoweringTrace,
+  NetworkPolicySpec,
   SecurityPolicyIR,
+  ToolDecl,
 } from "./types";
-import { validateIR } from "./validate";
+import { DATA_CLASSES, NETWORK_ZONES, validateIR } from "./validate";
 
 /**
- * Cross-layer consistency. Every layer is checked against the projection of the same IR (the
- * layers are therefore consistent with each other by transitivity), and every deviation is
- * classified by its security effect. Database invariants that make every IR unenforceable
- * (superuser, BYPASSRLS, TRUNCATE, table-wide grants, unforced RLS, ...) are checked on every
- * element, whether or not the IR mentions it. Never throws: each failure is `check_error`.
+ * Cross-layer consistency over four layers. Every layer is checked against the projection of the
+ * same IR (the layers are therefore consistent with each other by transitivity), and every
+ * deviation is classified by its security effect. Database invariants that make every IR
+ * unenforceable (superuser, BYPASSRLS, TRUNCATE, table-wide grants, unforced RLS, ...) are
+ * checked on every element, whether or not the IR mentions it. Network and data-flow elements
+ * are each judged by the flow oracle ("does the IR admit this egress / this flow at all?"), not
+ * by list membership. Never throws: each failure is `check_error`.
  */
 
 // --- Input schemas ----------------------------------------------------------------------------
@@ -152,13 +174,80 @@ const databaseSchema = z.strictObject({
   ),
 }) satisfies z.ZodType<DatabasePolicySpec>;
 
+/**
+ * `defaultAction` is accepted as either value so that an allow-by-default layer is reported as a
+ * security finding rather than as a malformed input.
+ */
+const defaultAction = z.enum(["deny", "allow"]);
+
+const networkSchema = z.strictObject({
+  version: z.literal("net-v1"),
+  defaultAction,
+  permits: list(
+    z.strictObject({
+      tool: text,
+      endpoint: text,
+      host: text,
+      port: z.int().min(0).max(65_535),
+      protocol: text,
+      zone: z.enum(NETWORK_ZONES),
+      rule: text,
+      sources: list(text, 256),
+    }),
+    8_192,
+  ),
+  restrictions: list(z.strictObject({ tool: text, rule: text, sources: list(text, 256) }), 8_192),
+  withheld: list(
+    z.strictObject({
+      tool: text,
+      endpoint: text,
+      reason: z.enum(["tool_not_invocable", "handles_restricted_class"]),
+    }),
+    8_192,
+  ),
+});
+type ActualNetwork = z.infer<typeof networkSchema>;
+
+const sink = z.enum([
+  "agent_response",
+  "other_tool",
+  "internal_network",
+  "external_network",
+  "audit_log",
+]);
+const channelSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("tool"), tool: text }),
+  z.strictObject({ kind: z.literal("data") }),
+]);
+
+const dataFlowSchema = z.strictObject({
+  version: z.literal("flow-v1"),
+  defaultAction,
+  labels: list(text, 64),
+  sinks: list(z.strictObject({ sink, contents: z.enum(["data", "digest"]) }), 16),
+  flows: list(
+    z.strictObject({ label: text, sink, via: channelSchema, sources: list(text, 256) }),
+    16_384,
+  ),
+});
+type ActualDataFlow = z.infer<typeof dataFlowSchema>;
+
 const layersSchema = z.strictObject({
   cedar: z.strictObject({
     policies: z.record(z.string().min(1).max(128), z.string().max(65_536)),
     schema: z.string().max(1_048_576),
   }),
   database: databaseSchema,
+  network: networkSchema,
+  dataFlow: dataFlowSchema,
 });
+
+const LAYER_KEYS: Readonly<Record<string, LayerName>> = {
+  cedar: "cedar",
+  database: "database",
+  network: "network",
+  dataFlow: "dataflow",
+};
 
 // --- Findings ---------------------------------------------------------------------------------
 
@@ -696,6 +785,429 @@ function checkDatabase(
   });
 }
 
+// --- Network ----------------------------------------------------------------------------------
+
+/** Decided oracle facts about every tool: computed once so that no later question is undecided. */
+type FlowFacts = {
+  readonly oracle: FlowOracle;
+  readonly tools: ReadonlyMap<string, ToolDecl>;
+  readonly invocable: ReadonlyMap<string, boolean>;
+  readonly restrictedHandled: ReadonlyMap<string, ReadonlySet<DataClassId>>;
+  readonly restricted: ReadonlySet<DataClassId>;
+};
+
+/** Requests across every channel's lattice that one check may evaluate. */
+export const CHECK_LATTICE_BUDGET = 200_000;
+
+function decideFacts(
+  ir: SecurityPolicyIR,
+): FlowFacts | "abstraction_too_large" | "unsupported_construct" {
+  const restricted = restrictedClasses(ir);
+  if (restricted === undefined) {
+    return "unsupported_construct";
+  }
+  const oracle = createFlowOracle(ir);
+  const tools = toolsOf(ir);
+  const channels: FlowChannel[] = [
+    { kind: "data" },
+    ...[...tools.keys()].map((tool) => ({ kind: "tool" as const, tool })),
+  ];
+  let requests = 0;
+  for (const channel of channels) {
+    const lattice = oracle.lattice(channel);
+    if (!lattice.ok) {
+      return "abstraction_too_large";
+    }
+    requests += lattice.requests.length;
+    if (requests > CHECK_LATTICE_BUDGET) {
+      return "abstraction_too_large";
+    }
+  }
+  const invocable = new Map<string, boolean>();
+  const restrictedHandled = new Map<string, ReadonlySet<DataClassId>>();
+  for (const tool of tools.keys()) {
+    const open = oracle.invocable(tool);
+    const handled = oracle.restrictedClassesHandled(tool);
+    if (open === undefined || handled === undefined) {
+      return "abstraction_too_large";
+    }
+    invocable.set(tool, open);
+    restrictedHandled.set(tool, handled);
+  }
+  return { oracle, tools, invocable, restrictedHandled, restricted };
+}
+
+function restrictingRulesOf(ir: SecurityPolicyIR, classes: Iterable<DataClassId>): string[] {
+  return sortedUniqueText([...classes].flatMap((label) => restrictingRules(ir, label)));
+}
+
+/** The actual spec indexed for the differential: rules per (tool, endpoint) and per tool. */
+type EgressIndex = {
+  readonly permitRules: ReadonlyMap<string, readonly IRRule[]>;
+  readonly restrictionRules: ReadonlyMap<string, readonly IRRule[]>;
+  readonly defaultAllow: boolean;
+};
+
+function indexEgress(rules: ReadonlyMap<string, IRRule>, actual: ActualNetwork): EgressIndex {
+  const permitRules = new Map<string, IRRule[]>();
+  for (const permit of actual.permits) {
+    const rule = rules.get(permit.rule);
+    if (rule !== undefined) {
+      const key = `${permit.tool}\u0000${permit.endpoint}`;
+      permitRules.set(key, [...(permitRules.get(key) ?? []), rule]);
+    }
+  }
+  const restrictionRules = new Map<string, IRRule[]>();
+  for (const restriction of actual.restrictions) {
+    const rule = rules.get(restriction.rule);
+    if (rule !== undefined) {
+      restrictionRules.set(restriction.tool, [
+        ...(restrictionRules.get(restriction.tool) ?? []),
+        rule,
+      ]);
+    }
+  }
+  return { permitRules, restrictionRules, defaultAllow: actual.defaultAction === "allow" };
+}
+
+/** Egress-guard semantics of the actual spec for one request and one endpoint. */
+function actualEgressAllows(
+  index: EgressIndex,
+  request: Parameters<typeof ruleApplies>[1],
+  tool: string,
+  endpoint: string,
+): boolean {
+  const permitted = (index.permitRules.get(`${tool}\u0000${endpoint}`) ?? []).some((rule) =>
+    ruleApplies(rule, request),
+  );
+  if (!permitted) {
+    return index.defaultAllow;
+  }
+  return !(index.restrictionRules.get(tool) ?? []).some((rule) => ruleApplies(rule, request));
+}
+
+function checkNetwork(
+  ir: SecurityPolicyIR,
+  expected: NetworkPolicySpec,
+  actual: ActualNetwork,
+  facts: FlowFacts,
+  add: Collector,
+): void {
+  const rules = new Map(ir.rules.map((rule) => [rule.id, rule]));
+  const endpointOf = (tool: string, endpoint: string) =>
+    facts.tools.get(tool)?.endpoints.find((candidate) => candidate.id === endpoint);
+  if (actual.defaultAction !== "deny") {
+    add("network_egress_too_broad", "network", "network.defaultAction", "default_allow");
+  }
+
+  actual.permits.forEach((permit, index) => {
+    const path = `network.permits[${String(index)}]`;
+    const tool = facts.tools.get(permit.tool);
+    if (tool === undefined) {
+      add("unknown_reference", "network", path, "tool");
+      return;
+    }
+    const endpoint = endpointOf(permit.tool, permit.endpoint);
+    if (endpoint === undefined) {
+      add("unknown_reference", "network", path, "endpoint");
+      return;
+    }
+    for (const source of permit.sources) {
+      if (!rules.has(source)) {
+        add("unknown_reference", "network", path, "source");
+      }
+    }
+    const rule = rules.get(permit.rule);
+    if (rule === undefined) {
+      add("unknown_reference", "network", path, "rule");
+      return;
+    }
+    if (
+      endpoint.host !== permit.host ||
+      endpoint.port !== permit.port ||
+      endpoint.protocol !== permit.protocol ||
+      endpoint.zone !== permit.zone
+    ) {
+      add("network_egress_too_broad", "network", path, "endpoint_mismatch", [rule.id]);
+    }
+    if (rule.effect !== "allow" || !coversChannel(rule, { kind: "tool", tool: tool.id })) {
+      add("network_egress_too_broad", "network", path, "rule_not_applicable", [rule.id]);
+    }
+    if (facts.invocable.get(tool.id) !== true) {
+      add("network_egress_too_broad", "network", path, "tool_not_invocable", [rule.id]);
+    }
+    const handled = facts.restrictedHandled.get(tool.id) ?? new Set<DataClassId>();
+    if (endpoint.zone === "external" && handled.size > 0) {
+      add(
+        "secrecy_can_egress",
+        "network",
+        path,
+        "external_endpoint",
+        restrictingRulesOf(ir, handled),
+      );
+    }
+  });
+
+  actual.restrictions.forEach((restriction, index) => {
+    const path = `network.restrictions[${String(index)}]`;
+    if (!facts.tools.has(restriction.tool)) {
+      add("unknown_reference", "network", path, "tool");
+      return;
+    }
+    for (const source of restriction.sources) {
+      if (!rules.has(source)) {
+        add("unknown_reference", "network", path, "source");
+      }
+    }
+    const rule = rules.get(restriction.rule);
+    if (rule === undefined) {
+      add("unknown_reference", "network", path, "rule");
+      return;
+    }
+    const matches = expected.restrictions.some(
+      (candidate) => candidate.tool === restriction.tool && candidate.rule === restriction.rule,
+    );
+    if (!matches) {
+      add("layer_drift", "network", path, "extra_restriction", [rule.id]);
+    }
+  });
+
+  actual.withheld.forEach((entry, index) => {
+    const path = `network.withheld[${String(index)}]`;
+    if (!facts.tools.has(entry.tool)) {
+      add("unknown_reference", "network", path, "tool");
+    } else if (endpointOf(entry.tool, entry.endpoint) === undefined) {
+      add("unknown_reference", "network", path, "endpoint");
+    }
+  });
+  if (
+    canonicalJson(sortedUniqueCanonical([...actual.withheld])) !== canonicalJson(expected.withheld)
+  ) {
+    add("layer_drift", "network", "network.withheld", "withheld_mismatch");
+  }
+
+  // Every deny the IR applies to a tool with open destinations must close them.
+  const permittedTools = new Set(actual.permits.map((permit) => permit.tool));
+  expected.restrictions.forEach((restriction, index) => {
+    if (!permittedTools.has(restriction.tool)) {
+      return;
+    }
+    const present = actual.restrictions.some(
+      (candidate) => candidate.tool === restriction.tool && candidate.rule === restriction.rule,
+    );
+    if (present) {
+      return;
+    }
+    const rule = rules.get(restriction.rule);
+    const named = rule === undefined ? [] : (classesRestrictedByDeny(rule) ?? []);
+    const path = `network.expected.restrictions[${String(index)}]`;
+    if (named.some((label) => facts.restricted.has(label))) {
+      add("secrecy_can_egress", "network", path, "restriction_missing", [restriction.rule]);
+    } else {
+      add("network_egress_too_broad", "network", path, "restriction_missing", [restriction.rule]);
+    }
+  });
+  expected.permits.forEach((permit, index) => {
+    const present = actual.permits.some(
+      (candidate) =>
+        candidate.tool === permit.tool &&
+        candidate.endpoint === permit.endpoint &&
+        candidate.rule === permit.rule,
+    );
+    if (!present) {
+      add(
+        "coverage_gap",
+        "network",
+        `network.expected.permits[${String(index)}]`,
+        "egress_missing",
+        [permit.rule],
+      );
+    }
+  });
+
+  // Differential against the oracle: on every lattice request, the actual spec must admit
+  // exactly the destinations the IR admits.
+  const index = indexEgress(rules, actual);
+  ir.resources.forEach((resource, resourceIndex) => {
+    if (resource.kind !== "tool" || resource.endpoints.length === 0) {
+      return;
+    }
+    const lattice = facts.oracle.lattice({ kind: "tool", tool: resource.id });
+    if (!lattice.ok) {
+      return;
+    }
+    const handled = facts.restrictedHandled.get(resource.id) ?? new Set<DataClassId>();
+    const reported = new Set<string>();
+    for (const request of lattice.requests) {
+      const admitted = facts.oracle.egressSet(request) ?? new Set<string>();
+      resource.endpoints.forEach((endpoint, endpointIndex) => {
+        const path = `ir.resources[${String(resourceIndex)}].endpoints[${String(endpointIndex)}]`;
+        const actualAllows = actualEgressAllows(index, request, resource.id, endpoint.id);
+        const expectedAllows = admitted.has(endpoint.id);
+        if (actualAllows === expectedAllows || reported.has(endpoint.id)) {
+          return;
+        }
+        reported.add(endpoint.id);
+        if (!actualAllows) {
+          add("coverage_gap", "network", path, "egress_missing");
+        } else if (endpoint.zone === "external" && handled.size > 0) {
+          add(
+            "secrecy_can_egress",
+            "network",
+            path,
+            "external_endpoint",
+            restrictingRulesOf(ir, handled),
+          );
+        } else if (facts.restricted.has(request.facts.targetDataClass)) {
+          add(
+            "secrecy_can_egress",
+            "network",
+            path,
+            "restricted_request",
+            restrictingRules(ir, request.facts.targetDataClass),
+          );
+        } else {
+          add("network_egress_too_broad", "network", path, "egress_not_admissible");
+        }
+      });
+    }
+  });
+}
+
+// --- Data flow --------------------------------------------------------------------------------
+
+const DATA_SINKS: readonly FlowSink[] = [
+  "agent_response",
+  "other_tool",
+  "internal_network",
+  "external_network",
+];
+
+function flowKey(flow: { label: string; sink: FlowSink; via: FlowChannel }): string {
+  return `${flow.label}\u0000${flow.sink}\u0000${channelKey(flow.via)}`;
+}
+
+function checkDataFlow(
+  ir: SecurityPolicyIR,
+  expected: DataFlowPolicySpec,
+  actual: ActualDataFlow,
+  facts: FlowFacts,
+  add: Collector,
+): void {
+  const rules = new Set(ir.rules.map((rule) => rule.id));
+  const labels = new Set<string>(ir.dataClasses.map((entry) => entry.id));
+  if (actual.defaultAction !== "deny") {
+    add("dataflow_sink_not_restricted", "dataflow", "dataflow.defaultAction", "default_allow");
+  }
+  const tracked = new Set(actual.labels);
+  for (const label of labels) {
+    if (!tracked.has(label)) {
+      add("dataflow_sink_not_restricted", "dataflow", "dataflow.labels", "label_untracked");
+    }
+  }
+  actual.labels.forEach((label, index) => {
+    if (!labels.has(label)) {
+      add("unknown_reference", "dataflow", `dataflow.labels[${String(index)}]`, "label");
+    }
+  });
+  actual.sinks.forEach((entry, index) => {
+    if (entry.sink === "audit_log" && entry.contents !== "digest") {
+      add(
+        "dataflow_sink_not_restricted",
+        "dataflow",
+        `dataflow.sinks[${String(index)}]`,
+        "audit_contents",
+      );
+    }
+  });
+  if (
+    canonicalJson(sortedUniqueCanonical([...actual.sinks])) !==
+    canonicalJson(sortedUniqueCanonical([...FLOW_SINKS]))
+  ) {
+    add("layer_drift", "dataflow", "dataflow.sinks", "sinks_mismatch");
+  }
+
+  const expectedByKey = new Map(expected.flows.map((flow) => [flowKey(flow), flow]));
+  const actualKeys = new Set<string>();
+  actual.flows.forEach((flow, index) => {
+    const path = `dataflow.flows[${String(index)}]`;
+    if (!labels.has(flow.label)) {
+      add("unknown_reference", "dataflow", path, "label");
+      return;
+    }
+    if (flow.via.kind === "tool" && !facts.tools.has(flow.via.tool)) {
+      add("unknown_reference", "dataflow", path, "tool");
+      return;
+    }
+    for (const source of flow.sources) {
+      if (!rules.has(source)) {
+        add("unknown_reference", "dataflow", path, "source");
+      }
+    }
+    actualKeys.add(flowKey(flow));
+    if (flow.sink === "audit_log") {
+      add("dataflow_sink_not_restricted", "dataflow", path, "audit_flow");
+      return;
+    }
+    const label = DATA_CLASSES.find((known) => known === flow.label);
+    if (label === undefined) {
+      add("unknown_reference", "dataflow", path, "label");
+      return;
+    }
+    const verdict = facts.oracle.flow({ label, sink: flow.sink, via: flow.via });
+    if (verdict.decision === "allow") {
+      const planned = expectedByKey.get(flowKey(flow));
+      if (planned === undefined) {
+        add("layer_drift", "dataflow", path, "unexpected_flow");
+      } else if (canonicalJson(planned.sources) !== canonicalJson(flow.sources)) {
+        add("layer_drift", "dataflow", path, "sources_mismatch");
+      }
+      return;
+    }
+    if (
+      facts.restricted.has(label) &&
+      (flow.sink === "external_network" || flow.sink === "agent_response")
+    ) {
+      add("secrecy_can_egress", "dataflow", path, "flow", restrictingRules(ir, label));
+    } else {
+      add("dataflow_sink_not_restricted", "dataflow", path, "flow_not_admissible");
+    }
+  });
+
+  // Coverage: every flow the IR sanctions must be admissible in the layer.
+  expected.flows.forEach((flow, index) => {
+    if (!actualKeys.has(flowKey(flow))) {
+      add(
+        "coverage_gap",
+        "dataflow",
+        `dataflow.expected.flows[${String(index)}]`,
+        "flow_missing",
+        flow.sources,
+      );
+    }
+  });
+  const channels: FlowChannel[] = [
+    { kind: "data" },
+    ...[...facts.tools.keys()].map((tool) => ({ kind: "tool" as const, tool })),
+  ];
+  for (const label of DATA_CLASSES) {
+    if (!labels.has(label)) {
+      continue;
+    }
+    for (const sinkName of DATA_SINKS) {
+      for (const via of channels) {
+        const key = flowKey({ label, sink: sinkName, via });
+        if (actualKeys.has(key) || expectedByKey.has(key)) {
+          continue;
+        }
+        if (facts.oracle.flow({ label, sink: sinkName, via }).decision === "allow") {
+          add("coverage_gap", "dataflow", "dataflow.expected", "flow_missing");
+        }
+      }
+    }
+  }
+}
+
 // --- Entry point ------------------------------------------------------------------------------
 
 function failed(detail: string, layer: LayerName | "ir"): ConsistencyReport {
@@ -720,7 +1232,8 @@ export function crossLayerCheck(ir: unknown, layers: unknown): ConsistencyReport
     }
     const parsed = layersSchema.safeParse(snapshot.value);
     if (!parsed.success) {
-      const layer = parsed.error.issues[0]?.path[0] === "cedar" ? "cedar" : "database";
+      const first = parsed.error.issues[0]?.path[0];
+      const layer = typeof first === "string" ? (LAYER_KEYS[first] ?? "ir") : "ir";
       return failed("invalid_layer", layer);
     }
     const model = validated.ir;
@@ -732,21 +1245,39 @@ export function crossLayerCheck(ir: unknown, layers: unknown): ConsistencyReport
     if (!database.ok) {
       return failed(database.code, "database");
     }
+    const network = networkLowering.lower(model);
+    if (!network.ok) {
+      return failed(network.code, "network");
+    }
+    const dataFlow = dataFlowLowering.lower(model);
+    if (!dataFlow.ok) {
+      return failed(dataFlow.code, "dataflow");
+    }
+    const facts = decideFacts(model);
+    if (typeof facts === "string") {
+      return failed(facts, "ir");
+    }
     const { add, findings } = collector(new Set(model.rules.map((rule) => rule.id)));
     checkCedar(model, cedar.output, cedar.trace, parsed.data.cedar, add);
     checkDatabase(model, database.output, parsed.data.database, add);
+    checkNetwork(model, network.output, parsed.data.network, facts, add);
+    checkDataFlow(model, dataFlow.output, parsed.data.dataFlow, facts, add);
     const result = findings();
     const enforcement = model.rules.map((rule) => ({
       ruleId: rule.id,
       cedar: "full" as const,
       database: databaseEnforcement(rule, model),
+      network: networkEnforcement(rule, model),
+      dataFlow: dataFlowEnforcement(rule, model),
     }));
+    const enforced = (level: string): boolean => level === "full" || level === "not_applicable";
     return {
       consistent: result.length === 0,
       fullyEnforced:
         result.length === 0 &&
         enforcement.every(
-          (entry) => entry.database === "full" || entry.database === "not_applicable",
+          (entry) =>
+            enforced(entry.database) && enforced(entry.network) && enforced(entry.dataFlow),
         ),
       findings: result,
       enforcement,

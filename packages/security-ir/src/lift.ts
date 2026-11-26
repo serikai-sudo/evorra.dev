@@ -24,6 +24,7 @@ import type {
   IRRule,
   LiftErrorCode,
   LiftResult,
+  NetworkZone,
   ResourceDecl,
   SecurityPolicyIR,
   TargetSelector,
@@ -33,7 +34,11 @@ import {
   buildRule,
   DATA_CLASSES,
   DB_IDENTIFIER_PATTERN,
+  hostSchema,
   mergedArgumentSpec,
+  portSchema,
+  protocolSchema,
+  zoneSchema,
   normalizeIR,
   unsatisfiable,
   validateIR,
@@ -66,8 +71,23 @@ export type StorageBindings = {
   }[];
 };
 
-/** The compiler's vocabulary plus optional storage bindings for data-aware layers. */
-export type IRVocabulary = CompilerContext & { readonly storage?: StorageBindings };
+/** Network bindings: where each tool's upstream lives, for the network and data-flow layers. */
+export type NetworkBindings = {
+  readonly endpoints: readonly {
+    readonly tool: string;
+    readonly id: string;
+    readonly host: string;
+    readonly port: number;
+    readonly protocol: string;
+    readonly zone: NetworkZone;
+  }[];
+};
+
+/** The compiler's vocabulary plus optional storage and network bindings for the other layers. */
+export type IRVocabulary = CompilerContext & {
+  readonly storage?: StorageBindings;
+  readonly network?: NetworkBindings;
+};
 
 // --- Mirrors of the compiler's schemas (limits included) ------------------------------------
 
@@ -138,6 +158,22 @@ const vocabularySchema = z.strictObject({
             dataset: dbIdentifier,
             operation: z.enum(["read", "write", "delete"]),
             columns: z.array(dbIdentifier).max(LIMITS.maxVocabulary),
+          }),
+        )
+        .max(LIMITS.maxVocabulary * 4),
+    })
+    .exactOptional(),
+  network: z
+    .strictObject({
+      endpoints: z
+        .array(
+          z.strictObject({
+            tool: name,
+            id: name,
+            host: hostSchema,
+            port: portSchema,
+            protocol: protocolSchema,
+            zone: zoneSchema,
           }),
         )
         .max(LIMITS.maxVocabulary * 4),
@@ -227,15 +263,20 @@ const PATH_FIELDS: ReadonlySet<string> = new Set([
   "dataset",
   "datasets",
   "effect",
+  "endpoints",
   "from",
+  "host",
   "hourRange",
   "id",
   "kind",
   "name",
+  "network",
   "onBehalfOfRoles",
   "op",
   "operation",
+  "port",
   "principalLabels",
+  "protocol",
   "questions",
   "required",
   "resource",
@@ -248,6 +289,7 @@ const PATH_FIELDS: ReadonlySet<string> = new Set([
   "type",
   "userRoles",
   "value",
+  "zone",
 ]);
 
 type Issue = { readonly code: LiftErrorCode; readonly path: string };
@@ -332,6 +374,21 @@ function checkVocabulary(vocabulary: IRVocabulary): Issue[] {
           path: `vocabulary.storage.toolEffects.${String(index)}`,
         });
       }
+    });
+  }
+  const network = vocabulary.network;
+  if (network !== undefined) {
+    const tools = new Set(vocabulary.tools.map((tool) => tool.id));
+    const seen = new Set<string>();
+    network.endpoints.forEach((endpoint, index) => {
+      const key = `${endpoint.tool}\u0000${endpoint.id}`;
+      if (!tools.has(endpoint.tool) || seen.has(key)) {
+        issues.push({
+          code: "invalid_vocabulary",
+          path: `vocabulary.network.endpoints.${String(index)}`,
+        });
+      }
+      seen.add(key);
     });
   }
   return issues;
@@ -523,6 +580,7 @@ function liftRule(rule: PolicyIntent, vocabulary: IRVocabulary): IRRule {
 
 function liftResources(vocabulary: IRVocabulary): ResourceDecl[] {
   const effects = vocabulary.storage?.toolEffects ?? [];
+  const endpoints = vocabulary.network?.endpoints ?? [];
   const tools: ResourceDecl[] = vocabulary.tools.map((tool) => ({
     kind: "tool",
     id: tool.id,
@@ -537,6 +595,15 @@ function liftResources(vocabulary: IRVocabulary): ResourceDecl[] {
         dataset: effect.dataset,
         operation: effect.operation,
         columns: effect.columns,
+      })),
+    endpoints: endpoints
+      .filter((endpoint) => endpoint.tool === tool.id)
+      .map((endpoint) => ({
+        id: endpoint.id,
+        host: endpoint.host,
+        port: endpoint.port,
+        protocol: endpoint.protocol,
+        zone: endpoint.zone,
       })),
   }));
   const datasets: ResourceDecl[] = (vocabulary.storage?.datasets ?? []).map((dataset) => ({
@@ -608,6 +675,9 @@ export function liftToIR(proposal: unknown, vocabulary: unknown): LiftResult {
     // vocabulary error; anything else would be a lift bug, and nothing unvalidated leaves.
     const validated = validateIR(ir);
     if (!validated.ok) {
+      if (validated.path.includes(".endpoints")) {
+        return { ok: false, code: "invalid_vocabulary", path: "vocabulary.network" };
+      }
       return validated.path.startsWith("ir.resources")
         ? { ok: false, code: "invalid_vocabulary", path: "vocabulary.storage" }
         : { ok: false, code: "lift_error" };

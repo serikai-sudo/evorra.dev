@@ -62,6 +62,84 @@ export const ARGUMENT_TYPES = [
   "set<boolean>",
 ] as const satisfies readonly IRArgumentType[];
 
+// --- Network endpoints -------------------------------------------------------------------------
+
+export const NETWORK_ZONES = ["loopback", "internal", "external"] as const;
+/** Scheme-like protocol token (IANA style): open set, lowercase. */
+export const PROTOCOL_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+const LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV4_PATTERN = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
+
+/** The eight 16-bit groups of an IPv6 literal (no embedded IPv4, no zone index), or undefined. */
+function parseIpv6(host: string): number[] | undefined {
+  if (!host.includes(":") || host.length > 39) {
+    return undefined;
+  }
+  const halves = host.split("::");
+  if (halves.length > 2) {
+    return undefined;
+  }
+  const groupsOf = (part: string): number[] | undefined => {
+    if (part === "") {
+      return [];
+    }
+    const groups = part.split(":");
+    return groups.every((group) => IPV6_GROUP.test(group))
+      ? groups.map((group) => Number.parseInt(group, 16))
+      : undefined;
+  };
+  const head = groupsOf(halves[0] ?? "");
+  const tail = halves.length === 2 ? groupsOf(halves[1] ?? "") : [];
+  if (head === undefined || tail === undefined) {
+    return undefined;
+  }
+  if (halves.length === 1) {
+    return head.length === 8 ? head : undefined;
+  }
+  const missing = 8 - head.length - tail.length;
+  return missing >= 1 ? [...head, ...Array<number>(missing).fill(0), ...tail] : undefined;
+}
+
+/**
+ * A DNS name whose last label is not all digits (so numeric and hex spellings of addresses are
+ * not names), or `*.` before at least two labels.
+ */
+function isHostname(host: string): boolean {
+  const wildcard = host.startsWith("*.");
+  const labels = (wildcard ? host.slice(2) : host).split(".");
+  if (labels.length < (wildcard ? 2 : 1) || !labels.every((label) => LABEL_PATTERN.test(label))) {
+    return false;
+  }
+  const last = labels[labels.length - 1] ?? "";
+  return !/^\d+$/.test(last);
+}
+
+/** Lowercase hostname (optionally `*.suffix`), IPv4 or IPv6 literal, at most 253 characters. */
+export function isValidHost(host: string): boolean {
+  return (
+    host.length <= 253 &&
+    (isHostname(host) || IPV4_PATTERN.test(host) || parseIpv6(host) !== undefined)
+  );
+}
+
+/**
+ * Loopback literals: `localhost` and its subdomains, 127.0.0.0/8 and ::1 in any spelling. A
+ * destination is declared in the loopback zone exactly when it is one of these.
+ */
+export function isLoopbackHost(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    return true;
+  }
+  if (IPV4_PATTERN.test(host)) {
+    return host.startsWith("127.");
+  }
+  const groups = parseIpv6(host);
+  return (
+    groups !== undefined && groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1
+  );
+}
+
 // --- Schema ---------------------------------------------------------------------------------
 
 const name = z
@@ -75,6 +153,19 @@ const literal = z
   .refine((value) => isSafeText(value, false));
 const dataClass = z.enum(DATA_CLASSES);
 const smallSet = <Item extends z.ZodType>(item: Item) => z.array(item).min(1).max(LIMITS.maxSet);
+
+export const hostSchema = z.string().refine(isValidHost);
+export const portSchema = z.int().min(1).max(65_535);
+export const protocolSchema = z.string().regex(PROTOCOL_PATTERN);
+export const zoneSchema = z.enum(NETWORK_ZONES);
+
+const endpointSchema = z.strictObject({
+  id: name,
+  host: hostSchema,
+  port: portSchema,
+  protocol: protocolSchema,
+  zone: zoneSchema,
+});
 
 const argumentTest = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("eq"), value: z.union([literal, z.int(), z.boolean()]) }),
@@ -147,6 +238,7 @@ const toolSchema = z.strictObject({
       }),
     )
     .max(LIMITS.maxDeclarations),
+  endpoints: z.array(endpointSchema).max(LIMITS.maxDeclarations),
 });
 
 const datasetSchema = z.strictObject({
@@ -194,7 +286,9 @@ export const IR_PATH_FIELDS: ReadonlySet<string> = new Set([
   "dataset",
   "effect",
   "effects",
+  "endpoints",
   "from",
+  "host",
   "id",
   "kind",
   "name",
@@ -202,6 +296,8 @@ export const IR_PATH_FIELDS: ReadonlySet<string> = new Set([
   "of",
   "op",
   "operation",
+  "port",
+  "protocol",
   "required",
   "resources",
   "role",
@@ -218,6 +314,7 @@ export const IR_PATH_FIELDS: ReadonlySet<string> = new Set([
   "values",
   "version",
   "whenAbsent",
+  "zone",
 ]);
 
 // --- Normalization ---------------------------------------------------------------------------
@@ -639,6 +736,14 @@ function checkInvariants(ir: SecurityPolicyIR): Path | undefined {
         return ["resources", index, "effects", effectIndex];
       }
     }
+    if (duplicateIndex(resource.endpoints.map((endpoint) => endpoint.id)) !== undefined) {
+      return ["resources", index, "endpoints"];
+    }
+    for (const [endpointIndex, endpoint] of resource.endpoints.entries()) {
+      if (isLoopbackHost(endpoint.host) !== (endpoint.zone === "loopback")) {
+        return ["resources", index, "endpoints", endpointIndex];
+      }
+    }
     tools.set(
       resource.id,
       new Map(resource.arguments.map((argument) => [argument.name, argument.type])),
@@ -724,6 +829,7 @@ export function normalizeIR(ir: SecurityPolicyIR): SecurityPolicyIR {
                   columns: sortedUniqueText(effect.columns),
                 })),
               ),
+              endpoints: sortedUniqueCanonical(resource.endpoints),
             }
           : { ...resource, columns: sortedUniqueCanonical(resource.columns) },
       ),

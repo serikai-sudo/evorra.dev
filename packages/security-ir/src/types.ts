@@ -3,8 +3,8 @@ import type { ValidationBundle } from "@mcpshield/policy-engine";
 /**
  * Security IR v1: one backend-agnostic model of a security requirement. It speaks about
  * semantic facts (who acts, for whom, on what data, when), never about the syntax or paths of a
- * backend. Every layer (Cedar, database, later network and data flow) is a lowering of the same
- * IR, and the cross-layer check proves each layer is the IR's projection onto it.
+ * backend. Every layer (Cedar, database, network, data flow) is a lowering of the same IR, and
+ * the cross-layer check proves each layer is the IR's projection onto it.
  */
 
 // --- Declarations ---------------------------------------------------------------------------
@@ -34,11 +34,28 @@ export type DataEffect = {
   readonly columns: readonly string[];
 };
 
+/** Where a network destination sits relative to the perimeter; declared, not inferred. */
+export type NetworkZone = "loopback" | "internal" | "external";
+
+/**
+ * A destination a tool's upstream lives at. `host` is a lowercase name, an IPv4/IPv6 literal or
+ * `*.suffix`; `protocol` is an open scheme-like token (`https`, `grpc`, `postgres`, ...), so a new
+ * protocol needs no model change. Egress only in v1.
+ */
+export type EndpointDecl = {
+  readonly id: string;
+  readonly host: string;
+  readonly port: number;
+  readonly protocol: string;
+  readonly zone: NetworkZone;
+};
+
 export type ToolDecl = {
   readonly kind: "tool";
   readonly id: string;
   readonly arguments: readonly ArgumentDecl[];
   readonly effects: readonly DataEffect[];
+  readonly endpoints: readonly EndpointDecl[];
 };
 
 /** A column's static data class; rows carry their own class in `dataClassColumn`. */
@@ -146,7 +163,7 @@ export type LiftResult =
 
 // --- Layers ---------------------------------------------------------------------------------
 
-export type LayerName = "cedar" | "database";
+export type LayerName = "cedar" | "database" | "network" | "dataflow";
 
 export type LoweringErrorCode =
   | "invalid_ir"
@@ -273,6 +290,79 @@ export type DatabasePolicySpec = {
   readonly revokes: readonly DbRevoke[];
 };
 
+// --- Network policy spec (egress allow-list, a specification for egress-guard) ----------------
+
+/**
+ * Egress-guard semantics: a connection `tool → endpoint` is admissible for a request iff some
+ * permit's `rule` applies to the request and no restriction's `rule` applies. Conditions are not
+ * restated: they are the IR rules themselves, so the layer cannot widen them.
+ */
+export type NetworkPermit = {
+  readonly tool: string;
+  readonly endpoint: string;
+  readonly host: string;
+  readonly port: number;
+  readonly protocol: string;
+  readonly zone: NetworkZone;
+  /** The IR allow rule whose applicability permits this egress. */
+  readonly rule: string;
+  readonly sources: readonly string[];
+};
+
+export type NetworkRestriction = {
+  readonly tool: string;
+  /** The IR deny rule whose applicability forbids every egress of the tool. */
+  readonly rule: string;
+  readonly sources: readonly string[];
+};
+
+export type NetworkWithheld = {
+  readonly tool: string;
+  readonly endpoint: string;
+  readonly reason: "tool_not_invocable" | "handles_restricted_class";
+};
+
+export type NetworkPolicySpec = {
+  readonly version: "net-v1";
+  readonly defaultAction: "deny";
+  readonly permits: readonly NetworkPermit[];
+  readonly restrictions: readonly NetworkRestriction[];
+  /** Declared destinations the policy refuses to open (informational). */
+  readonly withheld: readonly NetworkWithheld[];
+};
+
+// --- Data-flow policy spec (taint labels and admissible flows) -------------------------------
+
+/**
+ * Where governed data can go once a tool touched it: the tool result to the agent, the agent
+ * into another tool's arguments, the tool's own upstream by zone, and the audit log (digests
+ * only).
+ */
+export type FlowSink =
+  "agent_response" | "other_tool" | "internal_network" | "external_network" | "audit_log";
+
+/** How a data class reaches the agent: through a tool call or a direct data read. */
+export type FlowChannel =
+  { readonly kind: "tool"; readonly tool: string } | { readonly kind: "data" };
+
+export type DataFlow = {
+  readonly label: DataClassId;
+  readonly sink: FlowSink;
+  /** For `other_tool`: the receiving tool; for the network sinks: the tool owning the endpoint. */
+  readonly via: FlowChannel;
+  readonly sources: readonly string[];
+};
+
+export type DataFlowPolicySpec = {
+  readonly version: "flow-v1";
+  readonly defaultAction: "deny";
+  /** Taint labels: every data class of the IR. */
+  readonly labels: readonly DataClassId[];
+  readonly sinks: readonly { readonly sink: FlowSink; readonly contents: "data" | "digest" }[];
+  /** Admissible flows; every other (label, sink) pair is denied. */
+  readonly flows: readonly DataFlow[];
+};
+
 // --- Cross-layer consistency ----------------------------------------------------------------
 
 export type ConsistencyCode =
@@ -282,6 +372,12 @@ export type ConsistencyCode =
   | "forbid_not_enforced_at_db"
   | "excessive_cedar_permit"
   | "excessive_db_privilege"
+  /** Cedar/DB keep a class in, but the network or data-flow layer would let it leave. */
+  | "secrecy_can_egress"
+  /** A network destination the IR does not call for. */
+  | "network_egress_too_broad"
+  /** A data flow into a sink the IR nowhere sanctions. */
+  | "dataflow_sink_not_restricted"
   /** A layer names a subject, resource, data class or branch the IR does not declare. */
   | "unknown_reference"
   /** A deviation that grants nothing (an extra restriction, another schema). */
@@ -301,21 +397,27 @@ export type ConsistencyFinding = {
 };
 
 /**
- * How completely the database layer enforces a rule: `full`; `partial` (facts the database
- * cannot see were projected away); `none` (a deny the database cannot enforce soundly);
- * `not_applicable` (the rule touches no governed data).
+ * How completely a layer enforces a rule on its own: `full`; `partial` (facts the layer cannot
+ * see were projected away); `none` (a deny the layer cannot enforce soundly); `not_applicable`
+ * (the rule has no projection onto the layer).
  */
-export type DatabaseEnforcement = "full" | "partial" | "none" | "not_applicable";
+export type LayerEnforcement = "full" | "partial" | "none" | "not_applicable";
+
+export type DatabaseEnforcement = LayerEnforcement;
+
+export type RuleEnforcement = {
+  readonly ruleId: string;
+  readonly cedar: "full";
+  readonly database: LayerEnforcement;
+  readonly network: LayerEnforcement;
+  readonly dataFlow: LayerEnforcement;
+};
 
 export type ConsistencyReport = {
   /** Every layer is exactly the IR's projection onto it: no findings. */
   readonly consistent: boolean;
-  /** `consistent`, and the database enforces every rule in full (or the rule touches no data). */
+  /** `consistent`, and every layer enforces every rule in full (or has no projection of it). */
   readonly fullyEnforced: boolean;
   readonly findings: readonly ConsistencyFinding[];
-  readonly enforcement: readonly {
-    readonly ruleId: string;
-    readonly cedar: "full";
-    readonly database: DatabaseEnforcement;
-  }[];
+  readonly enforcement: readonly RuleEnforcement[];
 };

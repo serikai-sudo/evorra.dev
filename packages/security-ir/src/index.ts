@@ -1,15 +1,40 @@
 /**
  * @mcpshield/security-ir — one backend-agnostic model of a security requirement (Security IR),
- * lifted from policy-compiler proposals, lowered deterministically to Cedar and to a database
- * policy spec, and checked for cross-layer consistency. Nothing here throws to the caller: every
- * entry point returns a result with fixed codes and no policy or data literals.
+ * lifted from policy-compiler proposals, lowered deterministically to Cedar, a database policy
+ * spec, a network egress spec and a data-flow spec, and checked for four-layer consistency.
+ * Nothing here throws to the caller: every entry point returns a result with fixed codes and no
+ * policy or data literals.
  */
 export { canonicalJson, contentId } from "./canonical";
-export { crossLayerCheck } from "./cross-layer";
-export { liftToIR, type IRVocabulary, type StorageBindings } from "./lift";
+export { CHECK_LATTICE_BUDGET, crossLayerCheck } from "./cross-layer";
+export {
+  classesRestrictedByDeny,
+  createFlowOracle,
+  LATTICE_BUDGET,
+  MAX_INVISIBLE_ATOMS,
+  reachableLabels,
+  requestLattice,
+  restrictedClasses,
+  type EgressVerdict,
+  type FlowOracle,
+  type FlowQuestion,
+  type FlowVerdict,
+  type Lattice,
+  type Reach,
+} from "./flow-semantics";
+export { liftToIR, type IRVocabulary, type NetworkBindings, type StorageBindings } from "./lift";
 export { cedarLowering } from "./lower-cedar";
 export { ANY_AGENT_ROLE, databaseLowering, roleIdFor, SESSION_SETTINGS } from "./lower-database";
-export { evaluateIR, type IRArgumentValue, type IRDecision, type IRRequest } from "./semantics";
+export { dataFlowLowering, FLOW_SINKS } from "./lower-dataflow";
+export { networkLowering } from "./lower-network";
+export {
+  conditionHolds,
+  evaluateIR,
+  ruleApplies,
+  type IRArgumentValue,
+  type IRDecision,
+  type IRRequest,
+} from "./semantics";
 export { buildRule, validateIR, type IRValidation, type RuleContent } from "./validate";
 export type {
   ArgumentDecl,
@@ -27,6 +52,8 @@ export type {
   DataClassDecl,
   DataClassId,
   DataEffect,
+  DataFlow,
+  DataFlowPolicySpec,
   DataOperation,
   DatasetDecl,
   DbCommand,
@@ -37,9 +64,13 @@ export type {
   DbRole,
   DbRowPolicy,
   DbTable,
+  EndpointDecl,
+  FlowChannel,
+  FlowSink,
   IRAction,
   IRArgumentType,
   IRRule,
+  LayerEnforcement,
   LayerName,
   LiftErrorCode,
   LiftResult,
@@ -47,8 +78,14 @@ export type {
   LoweringErrorCode,
   LoweringResult,
   LoweringTrace,
+  NetworkPermit,
+  NetworkPolicySpec,
+  NetworkRestriction,
+  NetworkWithheld,
+  NetworkZone,
   Obligation,
   ResourceDecl,
+  RuleEnforcement,
   SecurityPolicyIR,
   SessionFact,
   SubjectDecl,

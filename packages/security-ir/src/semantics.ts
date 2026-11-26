@@ -77,6 +77,16 @@ function atomHolds(atom: Atom, request: IRRequest): boolean {
   }
 }
 
+/** Whether a condition holds for a request. */
+export function conditionHolds(condition: Condition, request: IRRequest): boolean {
+  return holds(condition, request);
+}
+
+/** Whether a rule applies to a request (subject, action, target and condition). */
+export function ruleApplies(rule: IRRule, request: IRRequest): boolean {
+  return applies(rule, request);
+}
+
 function holds(condition: Condition, request: IRRequest): boolean {
   switch (condition.kind) {
     case "all_of":

@@ -5,6 +5,8 @@ import { crossLayerCheck } from "./cross-layer";
 import { liftToIR, type IRVocabulary } from "./lift";
 import { cedarLowering } from "./lower-cedar";
 import { databaseEnforcement, databaseLowering } from "./lower-database";
+import { dataFlowLowering } from "./lower-dataflow";
+import { networkLowering } from "./lower-network";
 import {
   NORTH_STAR_PROPOSAL,
   NORTH_STAR_RULES,
@@ -550,7 +552,17 @@ describe("databaseLowering: scale", () => {
     expect(ir.rules.length).toBeGreaterThan(50);
     const started = performance.now();
     const spec = specOf(ir);
-    const report = crossLayerCheck(ir, { cedar: cedarOf(ir), database: spec });
+    const network = networkLowering.lower(ir);
+    const dataFlow = dataFlowLowering.lower(ir);
+    if (!network.ok || !dataFlow.ok) {
+      throw new Error("lowering failed");
+    }
+    const report = crossLayerCheck(ir, {
+      cedar: cedarOf(ir),
+      database: spec,
+      network: network.output,
+      dataFlow: dataFlow.output,
+    });
     expect(performance.now() - started).toBeLessThan(10_000);
     expect(report.consistent).toBe(true);
   });

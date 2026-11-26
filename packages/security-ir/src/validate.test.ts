@@ -132,6 +132,113 @@ describe("validateIR", () => {
     },
   );
 
+  it("rejects destinations with duplicate ids and loopback literals outside the loopback zone", () => {
+    const ir = northStarIR();
+    const index = ir.resources.findIndex(
+      (resource) => resource.kind === "tool" && resource.id === "credit-dossier-read",
+    );
+    const at = `ir.resources.${String(index)}.endpoints`;
+    const withEndpoints = (endpoints: readonly unknown[]) => ({
+      ...ir,
+      resources: ir.resources.map((resource) =>
+        resource.kind === "tool" && resource.id === "credit-dossier-read"
+          ? { ...resource, endpoints }
+          : resource,
+      ),
+    });
+    const core = {
+      id: "core",
+      host: "core-banking.internal",
+      port: 443,
+      protocol: "https",
+      zone: "internal",
+    };
+    expect(validateIR(withEndpoints([core, { ...core, port: 8443 }]))).toEqual({
+      ok: false,
+      code: "invalid_ir",
+      path: at,
+    });
+    for (const host of ["localhost", "app.localhost", "127.0.0.1", "127.255.0.9", "::1"]) {
+      expect(validateIR(withEndpoints([{ ...core, host }]))).toEqual({
+        ok: false,
+        code: "invalid_ir",
+        path: `${at}.0`,
+      });
+      expect(validateIR(withEndpoints([{ ...core, host, zone: "loopback" }])).ok).toBe(true);
+    }
+    for (const bad of [
+      { ...core, host: "Core" },
+      { ...core, host: "-core.internal" },
+      { ...core, host: `${"a".repeat(64)}.internal` },
+      // Numeric and hex spellings of addresses are not names, and a wildcard needs two labels.
+      { ...core, host: "2130706433" },
+      { ...core, host: "0x7f.0.0.1" },
+      { ...core, host: "*.com" },
+      { ...core, host: ":::" },
+      { ...core, host: "a:" },
+      { ...core, host: "1:2:3:4:5:6:7:8:9" },
+      // A non-loopback destination cannot hide in the loopback zone.
+      { ...core, zone: "loopback" },
+      { ...core, host: "10.0.0.1", zone: "loopback" },
+      { ...core, port: 0 },
+      { ...core, port: 65_536 },
+      { ...core, protocol: "HTTPS" },
+      { ...core, zone: "dmz" },
+      { ...core, direction: "ingress" },
+    ]) {
+      expect(validateIR(withEndpoints([bad]))).toMatchObject({ ok: false, code: "invalid_ir" });
+    }
+    for (const host of ["*.corp.internal", "10.0.0.1", "fe80::1", "a.b-c.d", "127.evil.example"]) {
+      expect(validateIR(withEndpoints([{ ...core, host }])).ok).toBe(true);
+    }
+    // Every spelling of ::1 is loopback; a name that merely starts with 127. is not.
+    for (const host of [
+      "::1",
+      "0::1",
+      "0:0:0:0:0:0:0:1",
+      "0000:0000:0000:0000:0000:0000:0000:0001",
+    ]) {
+      expect(validateIR(withEndpoints([{ ...core, host, zone: "loopback" }])).ok).toBe(true);
+      expect(validateIR(withEndpoints([{ ...core, host }])).ok).toBe(false);
+    }
+    expect(
+      validateIR(withEndpoints([{ ...core, host: "127.evil.example", zone: "loopback" }])).ok,
+    ).toBe(false);
+  });
+
+  it("sorts a tool's destinations into canonical order", () => {
+    const ir = northStarIR();
+    const a = {
+      id: "a",
+      host: "a.internal",
+      port: 443,
+      protocol: "https",
+      zone: "internal" as const,
+    };
+    const b = {
+      id: "b",
+      host: "b.internal",
+      port: 443,
+      protocol: "https",
+      zone: "internal" as const,
+    };
+    const result = validateIR({
+      ...ir,
+      resources: ir.resources.map((resource) =>
+        resource.kind === "tool" && resource.id === "transfer-funds"
+          ? { ...resource, endpoints: [b, a] }
+          : resource,
+      ),
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const tool = result.ir.resources.find(
+        (resource) => resource.kind === "tool" && resource.id === "transfer-funds",
+      );
+      expect(tool?.kind === "tool" ? tool.endpoints : []).toEqual([a, b]);
+    }
+  });
+
   it("never throws on hostile input", () => {
     const proxy = new Proxy(
       {},

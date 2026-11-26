@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import { liftToIR, type IRVocabulary } from "./lift";
 import {
+  BUREAU_ENDPOINT,
   NORTH_STAR_CONTEXT,
+  NORTH_STAR_FULL_VOCABULARY,
+  NORTH_STAR_NETWORK,
   NORTH_STAR_PROPOSAL,
   NORTH_STAR_RULES,
   NORTH_STAR_STORAGE,
@@ -103,6 +106,48 @@ describe("liftToIR: the north star", () => {
     expect(JSON.stringify(lift(NORTH_STAR_PROPOSAL))).not.toMatch(
       /permit|forbid|Action::|principal is|context\.|invokeTool|readData/,
     );
+  });
+});
+
+describe("liftToIR: network bindings", () => {
+  it("lifts declared destinations onto their tools, sorted, and leaves other tools with none", () => {
+    const shuffled = {
+      ...NORTH_STAR_FULL_VOCABULARY,
+      network: { endpoints: [BUREAU_ENDPOINT, ...NORTH_STAR_NETWORK.endpoints].reverse() },
+    };
+    const ir = lift(NORTH_STAR_PROPOSAL, shuffled);
+    const endpoints = (tool: string) =>
+      ir.resources.find((resource) => resource.kind === "tool" && resource.id === tool);
+    expect(endpoints("credit-dossier-read")).toMatchObject({
+      endpoints: [
+        {
+          id: "bureau",
+          host: "bureau.example.com",
+          port: 443,
+          protocol: "https",
+          zone: "external",
+        },
+        {
+          id: "core-banking",
+          host: "core-banking.internal",
+          port: 443,
+          protocol: "https",
+          zone: "internal",
+        },
+      ],
+    });
+    expect(endpoints("transfer-funds")).toMatchObject({
+      endpoints: [{ id: "payments-api", host: "payments.internal", port: 443, zone: "internal" }],
+    });
+    // Without a network block every tool has no destination, and the rules are unchanged.
+    const bare = lift(NORTH_STAR_PROPOSAL);
+    expect(
+      bare.resources.every(
+        (resource) => resource.kind !== "tool" || resource.endpoints.length === 0,
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(bare.rules)).toBe(JSON.stringify(ir.rules));
+    expect(JSON.stringify(ir)).not.toContain("permit");
   });
 });
 
@@ -322,6 +367,31 @@ describe("liftToIR: refusals (fixed codes, never throws)", () => {
           datasets: [{ id: "Credit Dossiers", columns: [{ name: "c" }], dataClassColumn: "c" }],
           toolEffects: [],
         },
+      },
+    ],
+    [
+      "a destination of an unknown tool",
+      { ...NORTH_STAR_VOCABULARY, network: { endpoints: [{ ...BUREAU_ENDPOINT, tool: "ghost" }] } },
+    ],
+    [
+      "two destinations of one tool with the same id",
+      {
+        ...NORTH_STAR_VOCABULARY,
+        network: { endpoints: [BUREAU_ENDPOINT, { ...BUREAU_ENDPOINT, port: 8443 }] },
+      },
+    ],
+    [
+      "a destination whose host is not a lowercase name or address",
+      {
+        ...NORTH_STAR_VOCABULARY,
+        network: { endpoints: [{ ...BUREAU_ENDPOINT, host: "Bureau.Example.com" }] },
+      },
+    ],
+    [
+      "a loopback address declared outside the loopback zone",
+      {
+        ...NORTH_STAR_VOCABULARY,
+        network: { endpoints: [{ ...BUREAU_ENDPOINT, host: "127.0.0.1", zone: "internal" }] },
       },
     ],
     [

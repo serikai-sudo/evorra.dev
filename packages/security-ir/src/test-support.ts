@@ -11,7 +11,7 @@ import type {
   ToolArgumentsSpec,
 } from "@mcpshield/policy-engine";
 
-import type { IRVocabulary, StorageBindings } from "./lift";
+import type { IRVocabulary, NetworkBindings, StorageBindings } from "./lift";
 import type { IRRequest } from "./semantics";
 import type { DatabasePolicySpec, DataClassId, DbCommand, DbPredicate, SessionFact } from "./types";
 
@@ -99,6 +99,78 @@ export const NORTH_STAR_VOCABULARY: IRVocabulary = {
   storage: NORTH_STAR_STORAGE,
 };
 
+/** Both upstreams live inside the perimeter. */
+export const NORTH_STAR_NETWORK: NetworkBindings = {
+  endpoints: [
+    {
+      tool: "credit-dossier-read",
+      id: "core-banking",
+      host: "core-banking.internal",
+      port: 443,
+      protocol: "https",
+      zone: "internal",
+    },
+    {
+      tool: "transfer-funds",
+      id: "payments-api",
+      host: "payments.internal",
+      port: 443,
+      protocol: "https",
+      zone: "internal",
+    },
+  ],
+};
+
+/** The north star with storage and network bindings: the input of the four-layer checks. */
+export const NORTH_STAR_FULL_VOCABULARY: IRVocabulary = {
+  ...NORTH_STAR_VOCABULARY,
+  network: NORTH_STAR_NETWORK,
+};
+
+/** An external destination declared for the dossier tool, which reads banking secrecy. */
+export const BUREAU_ENDPOINT = {
+  tool: "credit-dossier-read",
+  id: "bureau",
+  host: "bureau.example.com",
+  port: 443,
+  protocol: "https",
+  zone: "external",
+} as const;
+
+/** The north star where the dossier upstream also has an external destination. */
+export const NORTH_STAR_VOCABULARY_WITH_EXTERNAL: IRVocabulary = {
+  ...NORTH_STAR_VOCABULARY,
+  network: { endpoints: [...NORTH_STAR_NETWORK.endpoints, BUREAU_ENDPOINT] },
+};
+
+/** A third tool that reads nothing governed and talks to an external rates service. */
+export const RATES_VOCABULARY: IRVocabulary = {
+  ...NORTH_STAR_CONTEXT,
+  tools: [...NORTH_STAR_CONTEXT.tools, { id: "fx-rates", arguments: {} }],
+  storage: NORTH_STAR_STORAGE,
+  network: {
+    endpoints: [
+      ...NORTH_STAR_NETWORK.endpoints,
+      {
+        tool: "fx-rates",
+        id: "rates",
+        host: "rates.example.com",
+        port: 443,
+        protocol: "https",
+        zone: "external",
+      },
+      {
+        tool: "fx-rates",
+        id: "cache",
+        host: "127.0.0.1",
+        port: 6379,
+        protocol: "redis",
+        zone: "loopback",
+      },
+    ],
+  },
+};
+
 export const NORTH_STAR_RULES: readonly PolicyIntent[] = [
   {
     effect: "permit",
@@ -121,6 +193,36 @@ export const NORTH_STAR_RULES: readonly PolicyIntent[] = [
 ];
 
 export const NORTH_STAR_PROPOSAL: CompileProposal = { kind: "policies", rules: NORTH_STAR_RULES };
+
+/** The north star plus an unconditional permit for support agents on the rates tool. */
+export const RATES_RULES: readonly PolicyIntent[] = [
+  ...NORTH_STAR_RULES,
+  {
+    effect: "permit",
+    principalLabels: ["support"],
+    actions: ["invokeTool"],
+    resource: { tool: "fx-rates" },
+  },
+];
+
+export const RATES_PROPOSAL: CompileProposal = { kind: "policies", rules: RATES_RULES };
+
+/**
+ * A deny by hour only, overlapping the allow's window: no data class is restricted anywhere, so
+ * every class stays reachable (after noon).
+ */
+export const HOURS_ONLY_PROPOSAL: CompileProposal = {
+  kind: "policies",
+  rules: [
+    ...NORTH_STAR_RULES.slice(0, 1),
+    {
+      effect: "forbid",
+      actions: ["invokeTool"],
+      resource: { tool: "credit-dossier-read" },
+      conditions: { hourRange: { from: 0, to: 12 } },
+    },
+  ],
+};
 
 /** policy-compiler's output for the north star (security-gate keeps the same texts). */
 export const NORTH_STAR_POLICIES: Readonly<Record<string, string>> = {
