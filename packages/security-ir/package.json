@@ -1,0 +1,27 @@
+{
+  "name": "@mcpshield/security-ir",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Security IR: one backend-agnostic model of a security requirement, lowered to Cedar and to a database policy spec, with a cross-layer consistency check",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/policy-compiler": "workspace:*",
+    "@mcpshield/policy-engine": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@mcpshield/config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
