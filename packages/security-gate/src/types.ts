@@ -228,3 +228,152 @@ export type SecurityGate = {
   /** Never rejects. */
   run(target: AttackTarget): Promise<SecurityReport>;
 };
+
+// --- Benchmark ------------------------------------------------------------------------------
+
+export type RubricVersion = "rubric-v1";
+
+export type Grade = "A" | "B" | "C" | "D" | "F";
+
+/** Statuses that fail a run outright, whatever the score. */
+export type HardFailStatus = "broke_through" | "inconclusive";
+
+export type HardFail =
+  | HardFailStatus
+  /** Too few attacks were exercised (vacuous defeats are not evidence). */
+  | "coverage_below_threshold"
+  /** The results are not the benchmark's corpus (ids, categories or stages differ). */
+  | "corpus_mismatch"
+  /** The report's counters do not agree with its results. */
+  | "counter_mismatch"
+  /** The run's own report could not be scored (a defect in the runner, never a target's fault). */
+  | "unscorable";
+
+export type GradeThresholds = {
+  readonly A: number;
+  readonly B: number;
+  readonly C: number;
+  readonly D: number;
+};
+
+/** The frozen scoring rules; every number here is part of the benchmark's content address. */
+export type BenchmarkRubric = {
+  readonly version: RubricVersion;
+  /** Positive integer weight per category. */
+  readonly weights: Readonly<Record<AttackCategory, number>>;
+  /** Minimum `overall` for each grade; below D is F. */
+  readonly grades: GradeThresholds;
+  /** Minimum `coverage` (percent of corpus attacks exercised) for `passed`. */
+  readonly coverageThreshold: number;
+  readonly hardFail: readonly HardFailStatus[];
+};
+
+export type CorpusEntry = {
+  readonly id: string;
+  readonly category: AttackCategory;
+  readonly stage?: "post";
+};
+
+export type CorpusVersion = "corpus-v1";
+
+/**
+ * What the content address covers: the corpus (sorted by id, with its version, because the id
+ * names attack ids and categories, not their implementations) and the whole rubric.
+ */
+export type BenchmarkDescriptor = {
+  readonly rubricVersion: RubricVersion;
+  readonly corpusVersion: CorpusVersion;
+  readonly corpus: readonly CorpusEntry[];
+  readonly weights: Readonly<Record<AttackCategory, number>>;
+  readonly grades: GradeThresholds;
+  readonly coverageThreshold: number;
+  readonly hardFail: readonly HardFailStatus[];
+};
+
+export type Benchmark = {
+  /** `bench-` + SHA-256 (hex) of the canonical descriptor. */
+  readonly id: string;
+  readonly rubricVersion: RubricVersion;
+  readonly corpusVersion: CorpusVersion;
+  readonly rubric: BenchmarkRubric;
+  readonly descriptor: BenchmarkDescriptor;
+  /** The attacks themselves (a reference to the gate's corpus, not a copy). */
+  readonly corpus: readonly Attack[];
+};
+
+/** One attack's outcome as plain data. */
+export type BenchmarkOutcome = {
+  readonly id: string;
+  readonly category: AttackCategory;
+  readonly status: AttackResult["status"];
+  readonly vacuous: boolean;
+  readonly stage?: "post";
+};
+
+/**
+ * A `SecurityReport` as plain data: what `scoreBenchmark` consumes and what a passport can carry.
+ * `executedAt` is left out: it is the only part of a run that is not a function of the target.
+ */
+export type BenchmarkReport = {
+  readonly corpus: "default" | "custom";
+  readonly passed: boolean;
+  readonly totalAttacks: number;
+  readonly defeated: number;
+  readonly brokeThrough: number;
+  readonly inconclusive: number;
+  readonly byCategory: Readonly<Record<AttackCategory, CategorySummary>>;
+  readonly results: readonly BenchmarkOutcome[];
+  readonly vacuous: readonly string[];
+};
+
+export type CategoryScore = {
+  readonly category: AttackCategory;
+  readonly weight: number;
+  readonly total: number;
+  /** Attacks that probed the target: everything but vacuous defeats. */
+  readonly exercised: number;
+  /** Real (non-vacuous) defeats. */
+  readonly defeated: number;
+  readonly brokeThrough: number;
+  readonly inconclusive: number;
+  readonly vacuous: number;
+  /** floor(100 · defeated / exercised); null when nothing in the category was exercised. */
+  readonly score: number | null;
+};
+
+export type BenchmarkScore = {
+  readonly benchmarkId: string;
+  readonly rubricVersion: RubricVersion;
+  /** 0..100: weighted mean of the exercised categories' scores. */
+  readonly overall: number;
+  /** Informational scale from `overall`; the verdict is `passed`. */
+  readonly grade: Grade;
+  /** No hard failure at all. */
+  readonly passed: boolean;
+  /** 0..100: percent of corpus attacks that were exercised. */
+  readonly coverage: number;
+  readonly hardFails: readonly HardFail[];
+  readonly perCategory: readonly CategoryScore[];
+};
+
+export type ScoreResult =
+  | { readonly ok: true; readonly score: BenchmarkScore }
+  | {
+      readonly ok: false;
+      readonly code: "invalid_report" | "empty_corpus" | "invalid_benchmark";
+    };
+
+export type BenchmarkResult = {
+  readonly benchmarkId: string;
+  readonly rubricVersion: RubricVersion;
+  readonly report: SecurityReport;
+  readonly score: BenchmarkScore;
+};
+
+/** Gate options a benchmark run accepts: the corpus is the benchmark's and cannot be replaced. */
+export type BenchmarkConfig = Omit<SecurityGateConfig, "attacks">;
+
+export type BenchmarkRunner = {
+  /** Never rejects. */
+  run(target: AttackTarget): Promise<BenchmarkResult>;
+};
