@@ -1,0 +1,609 @@
+import { createPolicyCompiler } from "@mcpshield/policy-compiler";
+import { describe, expect, it } from "vitest";
+
+import { canonicalJson, contentId } from "./canonical";
+import {
+  type CoverageReport,
+  domainCoverage,
+  type DomainCoverage,
+  EVIDENCE_CODES,
+  GATE_REASONS,
+} from "./coverage";
+import { crossLayerCheck } from "./cross-layer";
+import {
+  CROSS_DOMAIN_INVARIANT_IDS,
+  crossDomainInvariants,
+  INVARIANT_REASONS,
+  INVARIANT_STATUSES,
+} from "./cross-domain";
+import { DOMAIN_STATUSES } from "./domain-contract";
+import {
+  DOMAIN_PRIORITIES,
+  DOMAIN_REGISTRY,
+  FORMALLY_VERIFIABLE_IDS,
+  REGISTRY_ID,
+} from "./domains";
+import { type IRVocabulary, liftToIR } from "./lift";
+import { validateIR } from "./validate";
+import { cedarLowering } from "./lower-cedar";
+import { databaseEnforcement, databaseLowering } from "./lower-database";
+import { dataFlowLowering } from "./lower-dataflow";
+import { networkLowering } from "./lower-network";
+import { PROOF_ASSUMPTIONS, proveProperties } from "./prove";
+import {
+  HOURS_ONLY_PROPOSAL,
+  NORTH_STAR_CONTEXT,
+  NORTH_STAR_FULL_VOCABULARY,
+  NORTH_STAR_NETWORK,
+  NORTH_STAR_PROPOSAL,
+  NORTH_STAR_REQUIREMENT,
+  NORTH_STAR_RULES,
+  NORTH_STAR_STORAGE,
+  NORTH_STAR_VOCABULARY,
+  scriptedModel,
+} from "./test-support";
+import type { CompileProposal } from "@mcpshield/policy-compiler";
+import type { SecurityPolicyIR } from "./types";
+
+// --- Fixtures -----------------------------------------------------------------------------------
+
+function irOf(proposal: CompileProposal, vocabulary: IRVocabulary): SecurityPolicyIR {
+  const lifted = liftToIR(proposal, vocabulary);
+  if (!lifted.ok) {
+    throw new Error(`${lifted.code} ${lifted.path ?? ""}`);
+  }
+  return lifted.ir;
+}
+
+const northStar = irOf(NORTH_STAR_PROPOSAL, NORTH_STAR_FULL_VOCABULARY);
+
+const secrecyForbid = NORTH_STAR_RULES[2];
+if (secrecyForbid === undefined) {
+  throw new Error("fixture");
+}
+
+/** The secrecy forbid bound to one agent label: faithfully enforced, yet escapable. */
+const labelScopedDeny = irOf(
+  {
+    kind: "policies",
+    rules: [...NORTH_STAR_RULES.slice(0, 2), { ...secrecyForbid, principalLabels: ["support"] }],
+  },
+  NORTH_STAR_FULL_VOCABULARY,
+);
+
+/** A class deny scoped by hour: it protects rows, but cannot withhold that class's columns. */
+const conditional = irOf(
+  {
+    kind: "policies",
+    rules: [
+      ...NORTH_STAR_RULES,
+      {
+        effect: "forbid",
+        actions: ["invokeTool"],
+        resource: { anyTool: true },
+        conditions: { dataClassIn: ["pii"], hourRange: { from: 0, to: 9 } },
+      },
+    ],
+  },
+  NORTH_STAR_FULL_VOCABULARY,
+);
+
+const MANY_LABELS = ["label_a", "label_b", "label_c", "label_d", "label_e", "label_f", "label_g"];
+
+/** Too many label sets for the layer check's lattice: nothing about the layers can be certified. */
+const manyLabels = irOf(
+  {
+    kind: "policies",
+    rules: MANY_LABELS.map((label) => ({
+      effect: "permit" as const,
+      principalLabels: [label],
+      actions: ["invokeTool" as const],
+      resource: { anyTool: true as const },
+    })),
+  },
+  { ...NORTH_STAR_CONTEXT, agentLabels: MANY_LABELS },
+);
+
+/** A policy with no rules at all: deny by default, and nothing proven about any layer. */
+const emptyRules = ((): SecurityPolicyIR => {
+  const validated = validateIR({
+    version: "ir-v1",
+    subjects: [],
+    resources: [],
+    dataClasses: [],
+    branches: [],
+    rules: [],
+  });
+  if (!validated.ok) {
+    throw new Error(validated.path);
+  }
+  return validated.ir;
+})();
+
+const LEAKS = {
+  tool: "leak-tool-alpha",
+  label: "leak_label_beta",
+  role: "leak_role_gamma",
+  branch: "leak-branch-delta",
+  owner: "leak-owner-epsilon",
+  trace: "leak-trace-zeta",
+  evidence: "leak-evidence-eta",
+} as const;
+
+const leaky = irOf(
+  {
+    kind: "policies",
+    rules: [
+      {
+        effect: "permit",
+        principalLabels: [LEAKS.label],
+        actions: ["invokeTool"],
+        resource: { tool: LEAKS.tool },
+      },
+      { effect: "forbid", actions: ["invokeTool"], resource: { anyTool: true } },
+    ],
+  },
+  {
+    tools: [{ id: LEAKS.tool, arguments: {} }],
+    agentLabels: [LEAKS.label],
+    userRoles: [LEAKS.role],
+    branches: [LEAKS.branch],
+  },
+);
+
+// --- Helpers ------------------------------------------------------------------------------------
+
+type Entry = Record<string, unknown>;
+
+function profileOf(ir: SecurityPolicyIR, overrides: Readonly<Record<string, Entry>> = {}): unknown {
+  return {
+    version: "profile-v1",
+    irId: contentId("ir", ir),
+    domains: DOMAIN_REGISTRY.map((domain) => ({
+      domainId: domain.id,
+      schemaVersion: "v1",
+      applicability: "applicable",
+      enforcementTarget: domain.enforcementTarget,
+      verificationMethod: domain.verificationMethod,
+      requirements: [
+        {
+          id: `${domain.slug}-1`,
+          status: "specified",
+          mandatory: false,
+          traceId: `trace-${domain.id}`,
+        },
+      ],
+      evidenceRefs: [],
+      failureMode: "fail_closed",
+      dependencies: [...domain.dependencies],
+      ...(overrides[domain.id] ?? {}),
+    })),
+  };
+}
+
+function reportOf(ir: SecurityPolicyIR, profile?: unknown, options?: unknown): CoverageReport {
+  const result = domainCoverage(ir, profile, options);
+  if (!result.ok) {
+    throw new Error(`${result.code} ${result.path}`);
+  }
+  return result.report;
+}
+
+function entryOf(report: CoverageReport, domainId: string): DomainCoverage {
+  const found = report.domains.find((domain) => domain.domainId === domainId);
+  if (found === undefined) {
+    throw new Error(domainId);
+  }
+  return found;
+}
+
+function statusMap(report: CoverageReport): Record<string, string> {
+  return Object.fromEntries(report.domains.map((domain) => [domain.domainId, domain.status]));
+}
+
+// --- Derived coverage ---------------------------------------------------------------------------
+
+describe("domainCoverage: status is derived, never believed", () => {
+  it("proves the four built layers of the north star and declares nothing else", () => {
+    const report = reportOf(northStar);
+    expect(report.version).toBe("coverage-v1");
+    expect(report.registryId).toBe(REGISTRY_ID);
+    expect(report.irId).toBe(contentId("ir", northStar));
+    expect(report.domains).toHaveLength(25);
+    expect(report.domains.map((domain) => domain.domainId)).toEqual(
+      DOMAIN_REGISTRY.map((domain) => domain.id),
+    );
+    for (const domainId of ["01", "02", "03", "04"]) {
+      expect(entryOf(report, domainId).status, domainId).toBe("proven");
+      expect(entryOf(report, domainId).backedBy, domainId).toContain("cross_layer");
+    }
+    expect(entryOf(report, "01").backedBy).toEqual([
+      "cross_layer",
+      "proof_effective_rights_subset_user",
+    ]);
+    expect(entryOf(report, "04").backedBy).toEqual([
+      "cross_layer",
+      "proof_forbidden_flow_unreachable",
+    ]);
+    // Without a profile nothing else is claimed, so nothing else is reported as held.
+    for (const domain of report.domains.slice(4)) {
+      expect(domain.status, domain.domainId).toBe("not_enforced");
+      expect(domain.backedBy, domain.domainId).toEqual(["none"]);
+    }
+    expect(report.byStatus).toEqual({
+      not_enforced: 21,
+      specified: 0,
+      enforced: 0,
+      proven: 4,
+    });
+    expect(report.deployGate).toBe("clear");
+    expect(report.blockers).toEqual([]);
+  });
+
+  it("reads a faithful but partial database projection as enforced, not proven", () => {
+    expect(
+      conditional.rules.filter((rule) => databaseEnforcement(rule, conditional) === "partial"),
+    ).toHaveLength(1);
+    const report = reportOf(conditional);
+    expect(entryOf(report, "02").status).toBe("enforced");
+    expect(entryOf(report, "02").backedBy).toEqual(["cross_layer"]);
+    // The layers that stay exact keep their proof.
+    expect(entryOf(report, "01").status).toBe("proven");
+    expect(entryOf(report, "03").status).toBe("proven");
+  });
+
+  it("drops a layer out of proven when its cross-domain invariant is refuted, and blocks", () => {
+    const report = reportOf(labelScopedDeny);
+    // Cedar enforces this policy exactly; the policy itself lets a privilege escalate.
+    expect(entryOf(report, "01").status).toBe("enforced");
+    expect(entryOf(report, "04").status).toBe("enforced");
+    expect(entryOf(report, "03").status).toBe("proven");
+    expect(report.deployGate).toBe("blocked");
+    expect(report.blockers).toEqual([
+      {
+        reason: "invariant_refuted",
+        invariant: "effective_rights_subset_user",
+        domainIds: ["01", "05", "13"],
+      },
+      {
+        reason: "invariant_refuted",
+        invariant: "forbidden_flow_unreachable",
+        domainIds: ["04", "14", "25"],
+      },
+    ]);
+    for (const blocker of report.blockers) {
+      expect(GATE_REASONS).toContain(blocker.reason);
+    }
+  });
+
+  it("blocks a release on an unmet mandatory requirement of a priority-A domain only", () => {
+    const unmet = {
+      requirements: [{ id: "r", status: "not_enforced", mandatory: true, traceId: "t" }],
+    };
+    const met = { requirements: [{ id: "r", status: "enforced", mandatory: true, traceId: "t" }] };
+    const optional = {
+      requirements: [{ id: "r", status: "not_enforced", mandatory: false, traceId: "t" }],
+    };
+    const blocked = reportOf(northStar, profileOf(northStar, { "11": unmet }));
+    expect(blocked.deployGate).toBe("blocked");
+    expect(blocked.blockers).toEqual([{ reason: "mandatory_requirement_unmet", domainId: "11" }]);
+    expect(entryOf(blocked, "11").status).toBe("not_enforced");
+    // The same requirement, met, clears the gate.
+    expect(reportOf(northStar, profileOf(northStar, { "11": met })).deployGate).toBe("clear");
+    // An unmet requirement that is not mandatory does not block.
+    expect(reportOf(northStar, profileOf(northStar, { "11": optional })).deployGate).toBe("clear");
+    // Priority B and C are reported, never gating.
+    for (const domainId of ["09", "16", "24", "13", "14", "21", "25"]) {
+      const report = reportOf(northStar, profileOf(northStar, { [domainId]: unmet }));
+      expect(report.deployGate, domainId).toBe("clear");
+      expect(entryOf(report, domainId).status, domainId).toBe("not_enforced");
+    }
+  });
+
+  it("carries the profile's claim for the domains it cannot verify, and never above enforced", () => {
+    const claim = (status: string): Entry => ({
+      requirements: [{ id: "r", status, mandatory: false, traceId: "t" }],
+    });
+    const overrides: Record<string, Entry> = {};
+    for (const domain of DOMAIN_REGISTRY) {
+      overrides[domain.id] = claim("enforced");
+    }
+    const report = reportOf(northStar, profileOf(northStar, overrides));
+    for (const domain of report.domains) {
+      if (["01", "02", "03", "04"].includes(domain.domainId)) {
+        // Derived, not taken from the claim.
+        expect(domain.status, domain.domainId).toBe("proven");
+        expect(domain.backedBy, domain.domainId).toContain("cross_layer");
+      } else {
+        expect(domain.status, domain.domainId).toBe("enforced");
+        expect(domain.backedBy, domain.domainId).toEqual(["profile"]);
+      }
+    }
+    // No accepted profile can push a domain outside the four layers to proven: the contract
+    // refuses the claim, so the derivation never sees one.
+    for (const domain of DOMAIN_REGISTRY.slice(4)) {
+      const result = domainCoverage(
+        northStar,
+        profileOf(northStar, { [domain.id]: claim("proven") }),
+      );
+      expect(result.ok ? "ok" : result.code, domain.id).toBe("invalid_profile");
+    }
+    for (const status of ["specified", "not_enforced"]) {
+      const some = reportOf(northStar, profileOf(northStar, { "11": claim(status) }));
+      expect(entryOf(some, "11").status).toBe(status);
+    }
+  });
+
+  it("counts every domain exactly once, by status and by priority", () => {
+    for (const ir of [northStar, conditional, labelScopedDeny]) {
+      for (const profile of [undefined, profileOf(ir)]) {
+        const report = reportOf(ir, profile);
+        const counted = Object.values(report.byStatus).reduce((sum, value) => sum + value, 0);
+        expect(counted).toBe(25);
+        for (const status of DOMAIN_STATUSES) {
+          expect(report.byStatus[status]).toBe(
+            report.domains.filter((domain) => domain.status === status).length,
+          );
+        }
+        let perPriority = 0;
+        for (const priority of DOMAIN_PRIORITIES) {
+          const tally = report.byPriority[priority];
+          for (const status of DOMAIN_STATUSES) {
+            expect(tally[status]).toBe(
+              report.domains.filter(
+                (domain) => domain.priority === priority && domain.status === status,
+              ).length,
+            );
+            perPriority += tally[status];
+          }
+        }
+        expect(perPriority).toBe(25);
+        expect(report.invariants.invariants.map((entry) => entry.id)).toEqual([
+          ...CROSS_DOMAIN_INVARIANT_IDS,
+        ]);
+      }
+    }
+  });
+
+  it("is deterministic, frozen and plain", () => {
+    const profile = profileOf(labelScopedDeny);
+    const first = reportOf(labelScopedDeny, profile);
+    const text = canonicalJson(first);
+    for (let round = 0; round < 10; round += 1) {
+      expect(canonicalJson(reportOf(labelScopedDeny, profile))).toBe(text);
+    }
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first.domains)).toBe(true);
+    expect(Object.isFrozen(first.domains[0])).toBe(true);
+    expect(Object.isFrozen(first.invariants.invariants)).toBe(true);
+    expect(JSON.parse(JSON.stringify(first))).toEqual(first);
+  });
+
+  it("carries no word of the IR or of the profile: safe to sign and show", () => {
+    const profile = {
+      version: "profile-v1",
+      irId: contentId("ir", leaky),
+      domains: DOMAIN_REGISTRY.map((domain) => ({
+        domainId: domain.id,
+        schemaVersion: "v1",
+        applicability: "applicable",
+        enforcementTarget: domain.enforcementTarget,
+        verificationMethod: domain.verificationMethod,
+        requirements: [
+          {
+            id: `${domain.slug}-1`,
+            owner: LEAKS.owner,
+            status: "enforced",
+            mandatory: false,
+            traceId: LEAKS.trace,
+          },
+        ],
+        evidenceRefs: [LEAKS.evidence],
+        failureMode: "fail_closed",
+        dependencies: [...domain.dependencies],
+      })),
+    };
+    const report = reportOf(leaky, profile);
+    const text = canonicalJson(report);
+    for (const secret of Object.values(LEAKS)) {
+      expect(text.includes(secret), secret).toBe(false);
+    }
+    const allowed = new Set<string>([
+      ...DOMAIN_REGISTRY.map((domain) => domain.id),
+      ...DOMAIN_REGISTRY.map((domain) => domain.slug),
+      ...DOMAIN_STATUSES,
+      ...DOMAIN_PRIORITIES,
+      ...EVIDENCE_CODES,
+      ...GATE_REASONS,
+      ...CROSS_DOMAIN_INVARIANT_IDS,
+      ...INVARIANT_STATUSES,
+      ...INVARIANT_REASONS,
+      ...PROOF_ASSUMPTIONS,
+      "coverage-v1",
+      "invariants-v1",
+      "proof",
+      "platform",
+      "declaration",
+      "clear",
+      "blocked",
+      REGISTRY_ID,
+      contentId("ir", leaky),
+    ]);
+    const values = (input: unknown): string[] => {
+      if (typeof input === "string") {
+        return [input];
+      }
+      if (Array.isArray(input)) {
+        return input.flatMap((item: unknown) => values(item));
+      }
+      if (typeof input === "object" && input !== null) {
+        return Object.values(input as Record<string, unknown>).flatMap((item) => values(item));
+      }
+      return [];
+    };
+    for (const value of values(report)) {
+      expect(allowed.has(value), value).toBe(true);
+    }
+  });
+
+  it("closes the gate when the proof that would have cleared it did not run", () => {
+    // The prover answers `unknown` on a budget this small. An undecided statement is no better
+    // than a refuted one for a release decision: the gate stays closed either way.
+    const starved = reportOf(northStar, undefined, { proofBudget: 1 });
+    expect(starved.deployGate).toBe("blocked");
+    expect(starved.blockers).toEqual([
+      {
+        reason: "invariant_undecided",
+        invariant: "effective_rights_subset_user",
+        domainIds: ["01", "05", "13"],
+      },
+      {
+        reason: "invariant_undecided",
+        invariant: "forbidden_flow_unreachable",
+        domainIds: ["04", "14", "25"],
+      },
+    ]);
+    expect(entryOf(starved, "01").status).toBe("enforced");
+    expect(entryOf(starved, "04").status).toBe("enforced");
+    // A caller cannot turn a refuted statement into a clear gate by starving the prover.
+    const refuted = reportOf(labelScopedDeny);
+    const starvedRefuted = reportOf(labelScopedDeny, undefined, { proofBudget: 1 });
+    expect(refuted.deployGate).toBe("blocked");
+    expect(starvedRefuted.deployGate).toBe("blocked");
+    // Nothing to prove is not the same as undecided, and does not block.
+    const hoursOnly = irOf(HOURS_ONLY_PROPOSAL, NORTH_STAR_VOCABULARY);
+    const vacuous = reportOf(hoursOnly);
+    expect(
+      vacuous.invariants.invariants.find((entry) => entry.id === "forbidden_flow_unreachable")
+        ?.reason,
+    ).toBe("vacuous");
+    expect(vacuous.deployGate).toBe("clear");
+    // Declaration-backed statements never gate: a silence is not an undecided proof.
+    expect(
+      vacuous.blockers.some(
+        (blocker) => blocker.reason === "invariant_undecided" && "invariant" in blocker,
+      ),
+    ).toBe(false);
+  });
+
+  it("blocks when a built layer cannot be certified, with no profile needed", () => {
+    const report = reportOf(manyLabels);
+    for (const domainId of ["01", "02", "03", "04"]) {
+      expect(entryOf(report, domainId).status, domainId).toBe("not_enforced");
+    }
+    expect(report.deployGate).toBe("blocked");
+    expect(report.blockers.filter((blocker) => blocker.reason === "layer_not_enforced")).toEqual([
+      { reason: "layer_not_enforced", domainId: "01" },
+      { reason: "layer_not_enforced", domainId: "02" },
+      { reason: "layer_not_enforced", domainId: "03" },
+      { reason: "layer_not_enforced", domainId: "04" },
+    ]);
+  });
+
+  it("does not call an empty policy proven: a vacuous projection is no proof", () => {
+    const report = reportOf(emptyRules);
+    for (const domainId of ["01", "02", "03", "04"]) {
+      expect(entryOf(report, domainId).status, domainId).toBe("enforced");
+    }
+    // Only the four built layers are ever derived; every other domain is a declaration.
+    for (const domain of report.domains) {
+      expect(domain.backedBy.includes("cross_layer"), domain.domainId).toBe(
+        FORMALLY_VERIFIABLE_IDS.includes(domain.domainId),
+      );
+    }
+  });
+
+  it("refuses a profile written for another policy", () => {
+    const foreign = profileOf(labelScopedDeny);
+    const result = domainCoverage(northStar, foreign);
+    expect(result.ok ? "ok" : `${result.code} ${result.path}`).toBe("invalid_profile profile.irId");
+    // The same profile, applied to the policy it was written for, is accepted.
+    expect(domainCoverage(labelScopedDeny, foreign).ok).toBe(true);
+    // A swapped profile cannot drop a mandatory requirement of a priority-A domain.
+    const unmet = {
+      requirements: [{ id: "r", status: "not_enforced", mandatory: true, traceId: "t" }],
+    };
+    expect(domainCoverage(northStar, profileOf(labelScopedDeny, { "11": unmet })).ok).toBe(false);
+    expect(reportOf(northStar, profileOf(northStar, { "11": unmet })).deployGate).toBe("blocked");
+  });
+
+  it("refuses an invalid IR, profile or options with a value-free path", () => {
+    const failures = [
+      domainCoverage({ version: "ir-v2" }),
+      domainCoverage(undefined),
+      domainCoverage(northStar, { version: "profile-v1", irId: "nope", domains: [] }),
+      domainCoverage(northStar, undefined, { proofBudget: 0 }),
+      domainCoverage(northStar, undefined, { "SECRET-OPTION": 1 }),
+      domainCoverage(northStar, undefined, "budget"),
+    ];
+    expect(
+      failures.map((failure) => (failure.ok ? "ok" : `${failure.code} ${failure.path}`)),
+    ).toEqual([
+      "invalid_ir ir.version",
+      "invalid_ir ir",
+      "invalid_profile profile.irId",
+      "invalid_options options.proofBudget",
+      "invalid_options options.[key]",
+      "invalid_options options",
+    ]);
+  });
+});
+
+// --- Integration --------------------------------------------------------------------------------
+
+describe("domainCoverage: on the compiled north star", () => {
+  it("agrees with the layer check and the prover run on their own", async () => {
+    const compiled = await createPolicyCompiler(scriptedModel(NORTH_STAR_PROPOSAL)).compile(
+      NORTH_STAR_REQUIREMENT,
+      NORTH_STAR_CONTEXT,
+    );
+    expect(compiled.status).toBe("compiled");
+    const ir = irOf(NORTH_STAR_PROPOSAL, {
+      ...NORTH_STAR_CONTEXT,
+      storage: NORTH_STAR_STORAGE,
+      network: NORTH_STAR_NETWORK,
+    });
+    const cedar = cedarLowering.lower(ir);
+    const database = databaseLowering.lower(ir);
+    const network = networkLowering.lower(ir);
+    const dataFlow = dataFlowLowering.lower(ir);
+    if (!cedar.ok || !database.ok || !network.ok || !dataFlow.ok) {
+      throw new Error("lowering");
+    }
+    const consistency = crossLayerCheck(ir, {
+      cedar: cedar.output,
+      database: database.output,
+      network: network.output,
+      dataFlow: dataFlow.output,
+    });
+    expect(consistency.consistent).toBe(true);
+    expect(consistency.fullyEnforced).toBe(true);
+    const escalation = proveProperties(ir, [{ kind: "no_privilege_escalation" }]);
+    expect(escalation.ok && escalation.report.properties[0]?.status).toBe("proven");
+    // The four layers are exact and both statements hold, so coverage says proven.
+    const report = reportOf(ir);
+    expect(statusMap(report)["01"]).toBe("proven");
+    expect(statusMap(report)["04"]).toBe("proven");
+    expect(report.deployGate).toBe("clear");
+    // The standalone invariant report is the one coverage embedded.
+    const invariants = crossDomainInvariants(ir);
+    expect(invariants.ok && canonicalJson(invariants.report)).toBe(
+      canonicalJson(report.invariants),
+    );
+  });
+
+  it("produces byte-identical reports across runs of the whole pipeline", async () => {
+    const run = async (): Promise<string> => {
+      const compiler = createPolicyCompiler(scriptedModel(NORTH_STAR_PROPOSAL));
+      const compiled = await compiler.compile(NORTH_STAR_REQUIREMENT, NORTH_STAR_CONTEXT);
+      if (compiled.status !== "compiled") {
+        throw new Error(compiled.status);
+      }
+      const ir = irOf(NORTH_STAR_PROPOSAL, NORTH_STAR_FULL_VOCABULARY);
+      return canonicalJson(reportOf(ir, profileOf(ir)));
+    };
+    const first = await run();
+    expect(await run()).toBe(first);
+    expect(await run()).toBe(first);
+  });
+});
