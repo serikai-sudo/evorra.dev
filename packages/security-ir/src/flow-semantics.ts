@@ -41,10 +41,17 @@ export function toolsOf(ir: SecurityPolicyIR): ReadonlyMap<string, ToolDecl> {
   );
 }
 
-/** Rules that can decide a request on the channel (invoke on the tool; read on data). */
-export function coversChannel(rule: IRRule, channel: FlowChannel): boolean {
+/** The action a lattice over the data channel is built for; the flow oracle reads only. */
+export type DataAction = "read" | "write";
+
+/** Rules that can decide a request on the channel (invoke on the tool; `dataAction` on data). */
+export function coversChannel(
+  rule: IRRule,
+  channel: FlowChannel,
+  dataAction: DataAction = "read",
+): boolean {
   if (channel.kind === "data") {
-    return rule.target.kind === "data" && rule.actions.includes("read");
+    return rule.target.kind === "data" && rule.actions.includes(dataAction);
   }
   return (
     rule.actions.includes("invoke") &&
@@ -371,10 +378,18 @@ function argumentCombinations(
   return combos;
 }
 
-/** The complete finite abstraction of requests on a channel (see the module comment). */
-export function requestLattice(ir: SecurityPolicyIR, channel: FlowChannel): Lattice {
+/**
+ * The complete finite abstraction of requests on a channel (see the module comment). On the data
+ * channel the lattice is built for `dataAction` (the oracle's flows read; the proof engine also
+ * proves writes).
+ */
+export function requestLattice(
+  ir: SecurityPolicyIR,
+  channel: FlowChannel,
+  dataAction: DataAction = "read",
+): Lattice {
   const tooLarge: Lattice = { ok: false, reason: "abstraction_too_large" };
-  const relevant = ir.rules.filter((rule) => coversChannel(rule, channel));
+  const relevant = ir.rules.filter((rule) => coversChannel(rule, channel, dataAction));
   const labelSets = unionClosure(relevant.map((rule) => rule.subject.agentLabels));
   // Every role set a rule tests, closed under union, so that each rule's role test can hold or
   // fail independently of the others'; the full set stands in for "has every role".
@@ -428,7 +443,7 @@ export function requestLattice(ir: SecurityPolicyIR, channel: FlowChannel): Latt
               requests.push({
                 agentLabels,
                 ...(actor === undefined ? {} : { actor }),
-                action: channel.kind === "tool" ? "invoke" : "read",
+                action: channel.kind === "tool" ? "invoke" : dataAction,
                 target:
                   channel.kind === "tool" ? { kind: "tool", tool: channel.tool } : { kind: "data" },
                 facts: { targetBranch, targetDataClass, hour },

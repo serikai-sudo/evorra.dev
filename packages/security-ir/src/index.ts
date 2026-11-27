@@ -34,6 +34,25 @@ export { ANY_AGENT_ROLE, databaseLowering, roleIdFor, SESSION_SETTINGS } from ".
 export { dataFlowLowering, FLOW_SINKS } from "./lower-dataflow";
 export { networkLowering } from "./lower-network";
 export {
+  type Counterexample,
+  type LatticePoint,
+  MAX_PROPERTIES,
+  PROOF_ASSUMPTIONS,
+  PROOF_BUDGET,
+  PROOF_SINKS,
+  type ProofAssumption,
+  type ProofErrorCode,
+  type ProofFailure,
+  type ProofProperty,
+  type ProofReport,
+  type ProofResult,
+  type ProofSink,
+  type ProofStatus,
+  type PropertyProof,
+  proveProperties,
+  type UndecidedReason,
+} from "./prove";
+export {
   conditionHolds,
   evaluateIR,
   ruleApplies,
