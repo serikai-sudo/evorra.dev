@@ -16,6 +16,7 @@
   "dependencies": {
     "@mcpshield/pep": "workspace:*",
     "@mcpshield/policy-engine": "workspace:*",
+    "@mcpshield/security-ir": "workspace:*",
     "@modelcontextprotocol/server": "2.4.0",
     "zod": "catalog:"
   },

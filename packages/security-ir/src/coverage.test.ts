@@ -607,3 +607,169 @@ describe("domainCoverage: on the compiled north star", () => {
     expect(await run()).toBe(first);
   });
 });
+
+describe("domainCoverage: tool-manifest attestation (domain 06)", () => {
+  const ATTESTED = { attestations: { toolManifest: { bound: true, verified: true } } };
+
+  function reasonOf(report: CoverageReport, id: string): string | undefined {
+    return report.invariants.invariants.find((outcome) => outcome.id === id)?.reason;
+  }
+
+  it("reads domain 06 as enforced and backed by the signed manifest, with no profile", () => {
+    const report = reportOf(northStar, undefined, ATTESTED);
+    expect(entryOf(report, "06")).toEqual({
+      domainId: "06",
+      slug: "tool-mcp-integrity",
+      priority: "A",
+      status: "enforced",
+      backedBy: ["signed_manifest"],
+    });
+    expect(reasonOf(report, "untrusted_tool_not_executed")).toBe("verified_mechanism");
+    // Only domain 06 moves; the registry's other declared domains are untouched.
+    const plain = reportOf(northStar);
+    expect(entryOf(plain, "06").status).toBe("not_enforced");
+    expect(entryOf(plain, "06").backedBy).toEqual(["none"]);
+    expect(reasonOf(plain, "untrusted_tool_not_executed")).toBe("partial_mechanism");
+    for (const domain of DOMAIN_REGISTRY) {
+      if (domain.id !== "06") {
+        expect(entryOf(report, domain.id), domain.id).toEqual(entryOf(plain, domain.id));
+      }
+    }
+    // Alongside a profile the two sources are both named.
+    const withProfile = reportOf(northStar, profileOf(northStar), ATTESTED);
+    expect(entryOf(withProfile, "06").backedBy).toEqual(["profile", "signed_manifest"]);
+    expect(entryOf(withProfile, "06").status).toBe("enforced");
+    expect(EVIDENCE_CODES).toContain("signed_manifest");
+    expect(INVARIANT_REASONS).toContain("verified_mechanism");
+  });
+
+  it("attests only on a literal true for both halves", () => {
+    for (const attestations of [
+      { toolManifest: { bound: true, verified: false } },
+      { toolManifest: { bound: false, verified: true } },
+      { toolManifest: { bound: false, verified: false } },
+      {},
+      undefined,
+    ]) {
+      const options = attestations === undefined ? undefined : { attestations };
+      const report = reportOf(northStar, undefined, options);
+      expect(entryOf(report, "06").status, JSON.stringify(options)).toBe("not_enforced");
+      expect(entryOf(report, "06").backedBy).toEqual(["none"]);
+      expect(reasonOf(report, "untrusted_tool_not_executed")).toBe("partial_mechanism");
+      expect(report.deployGate).toBe("clear");
+    }
+    // A truthy non-boolean is not an attestation: the schema refuses it outright.
+    for (const bad of ["true", 1, {}, [], null]) {
+      const result = domainCoverage(northStar, undefined, {
+        attestations: { toolManifest: { bound: true, verified: bad } },
+      });
+      expect(result, JSON.stringify(bad)).toEqual({
+        ok: false,
+        code: "invalid_options",
+        path: "options.attestations.toolManifest.verified",
+      });
+    }
+    expect(
+      domainCoverage(northStar, undefined, {
+        attestations: { toolManifest: { bound: true, verified: true }, extra: 1 },
+      }),
+    ).toEqual({ ok: false, code: "invalid_options", path: "options.attestations.[key]" });
+    expect(
+      domainCoverage(northStar, undefined, { attestations: { toolManifest: { bound: true } } }),
+    ).toEqual({
+      ok: false,
+      code: "invalid_options",
+      path: "options.attestations.toolManifest.verified",
+    });
+  });
+
+  it("attests only on own data properties, not getters, prototypes or proxy traps", () => {
+    const attestation = { bound: true, verified: true };
+    /** An object that only inherits its properties: nothing is declared on it. */
+    const inheriting = <T extends object>(proto: T): T => Object.create(proto) as T;
+    const notAttestations: readonly unknown[] = [
+      // Inherited flags: nothing was declared on the object itself.
+      { toolManifest: inheriting(attestation) },
+      inheriting({ toolManifest: attestation }),
+      // A getter or a proxy trap can answer differently on a second read.
+      {
+        toolManifest: {
+          bound: true,
+          get verified(): boolean {
+            return true;
+          },
+        },
+      },
+      {
+        toolManifest: new Proxy(
+          {},
+          {
+            get: () => true,
+            getOwnPropertyDescriptor: () => undefined,
+          },
+        ),
+      },
+    ];
+    for (const attestations of notAttestations) {
+      // `domainCoverage` snapshots and parses, so these reach `isAttestedManifest` as plain data
+      // or not at all; either way domain 06 must not read as attested.
+      const result = domainCoverage(northStar, undefined, { attestations });
+      if (result.ok) {
+        expect(entryOf(result.report, "06").status, JSON.stringify(attestations)).toBe(
+          "not_enforced",
+        );
+      } else {
+        expect(result.code).toBe("invalid_options");
+      }
+    }
+  });
+
+  it("never lifts domain 06 to proven, and clears a mandatory requirement when attested", () => {
+    const mandatory = {
+      requirements: [{ id: "m-1", status: "specified", mandatory: true, traceId: "trace-06" }],
+    };
+    const blocked = reportOf(northStar, profileOf(northStar, { "06": mandatory }));
+    expect(entryOf(blocked, "06").status).toBe("specified");
+    expect(blocked.deployGate).toBe("blocked");
+    expect(blocked.blockers).toEqual([{ reason: "mandatory_requirement_unmet", domainId: "06" }]);
+    const cleared = reportOf(northStar, profileOf(northStar, { "06": mandatory }), ATTESTED);
+    expect(entryOf(cleared, "06").status).toBe("enforced");
+    expect(cleared.deployGate).toBe("clear");
+    expect(cleared.blockers).toEqual([]);
+    // 06 is not formally verifiable, so neither an attestation nor a profile claim reaches proven.
+    expect(FORMALLY_VERIFIABLE_IDS).not.toContain("06");
+    const claimsProven = profileOf(northStar, {
+      "06": {
+        requirements: [{ id: "p-1", status: "enforced", mandatory: true, traceId: "trace-06" }],
+      },
+    });
+    expect(entryOf(reportOf(northStar, claimsProven, ATTESTED), "06").status).toBe("enforced");
+    expect(
+      reportOf(northStar, undefined, ATTESTED).domains.every(
+        (domain) => domain.status !== "proven" || FORMALLY_VERIFIABLE_IDS.includes(domain.domainId),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the embedded invariant report identical to the standalone one", () => {
+    for (const options of [ATTESTED, undefined]) {
+      const embedded = reportOf(northStar, undefined, options).invariants;
+      const standalone = crossDomainInvariants(northStar, undefined, options);
+      if (!standalone.ok) {
+        throw new Error(standalone.code);
+      }
+      expect(canonicalJson(embedded)).toBe(canonicalJson(standalone.report));
+    }
+    // The attestation changes a reason and nothing else about the prover's work.
+    const attested = reportOf(northStar, undefined, ATTESTED).invariants;
+    const plain = reportOf(northStar).invariants;
+    expect(attested.summary).toEqual(plain.summary);
+    expect(attested.assumptions).toEqual(plain.assumptions);
+    // Determinism and freezing survive the new option.
+    const first = canonicalJson(reportOf(northStar, profileOf(northStar), ATTESTED));
+    for (let run = 0; run < 5; run += 1) {
+      expect(canonicalJson(reportOf(northStar, profileOf(northStar), ATTESTED))).toBe(first);
+    }
+    expect(Object.isFrozen(reportOf(northStar, undefined, ATTESTED))).toBe(true);
+  });
+});

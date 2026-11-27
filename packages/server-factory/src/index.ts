@@ -9,6 +9,16 @@ export {
   ServerFactoryError,
   type ServerFactoryConfigField,
 } from "./factory";
+export {
+  MANIFEST_BINDING_CODES,
+  type ManifestBindingCode,
+  type ManifestBindingDetail,
+  type ManifestBindingInput,
+  type ManifestVerifier,
+  type UpstreamBinding,
+  type UpstreamBindings,
+  validateManifestBinding,
+} from "./tool-manifest-binding";
 export type {
   AgentPrincipal,
   AuditEvent,

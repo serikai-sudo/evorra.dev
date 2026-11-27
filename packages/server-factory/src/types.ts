@@ -1,3 +1,6 @@
+import type { SignedToolManifest } from "@mcpshield/security-ir";
+
+import type { ManifestVerifier, UpstreamBindings } from "./tool-manifest-binding";
 import type {
   DataClass,
   PolicyEngine,
@@ -180,6 +183,18 @@ export type PolicyEnforcedServerConfig = {
    * with the fixed check-failed answer and is not audited. Integer, 0..1000000; default 1024.
    */
   readonly maxQueue?: number;
+  /**
+   * Domain 06. A signed tool manifest (`@mcpshield/security-ir`, sealed by `@mcpshield/evidence`)
+   * naming the upstream implementation behind every tool. Optional; when it is given, so are
+   * `manifestVerifier`, `irHash` and `upstreamBindings`, and a manifest that does not bind to this
+   * server stops construction rather than denying calls.
+   */
+  readonly manifest?: SignedToolManifest;
+  readonly manifestVerifier?: ManifestVerifier;
+  /** `contentId("ir", ir)` of the policy this bundle was compiled from. */
+  readonly irHash?: string;
+  /** Which upstream implementation is wired in behind each tool of `vocabulary`. */
+  readonly upstreamBindings?: UpstreamBindings;
   /** `serverInfo.name` of `initialize`. */
   readonly serverName: string;
   /** `serverInfo.version` of `initialize`; SemVer 2.0. */

@@ -27,6 +27,7 @@ export {
   type GateReason,
 } from "./coverage";
 export {
+  type Attestations,
   CROSS_DOMAIN_INVARIANT_IDS,
   CROSS_DOMAIN_INVARIANTS,
   crossDomainInvariants,
@@ -43,7 +44,9 @@ export {
   type InvariantReason,
   type InvariantReport,
   type InvariantResult,
+  type InvariantSettings,
   type InvariantStatus,
+  type ToolManifestAttestation,
 } from "./cross-domain";
 export { CHECK_LATTICE_BUDGET, crossLayerCheck } from "./cross-layer";
 export {
@@ -153,6 +156,34 @@ export {
   UNDECLARED_BRANCH_LABEL,
   UNKNOWN_TOOL_LABEL,
 } from "./shadow";
+export {
+  buildToolManifest,
+  canonicalDigest,
+  compareManifestNames,
+  decodeManifestSignature,
+  isCanonicalManifestSpec,
+  isIsoInstant,
+  MANIFEST_KEY_ID,
+  MANIFEST_LIMITS,
+  MANIFEST_PATH_FIELDS,
+  type ManifestArgument,
+  type ManifestEffect,
+  type ManifestEndpoint,
+  type ManifestErrorCode,
+  type ManifestFailure,
+  type ManifestSignature,
+  manifestRootMessage,
+  manifestSignatureSchema,
+  type ManifestToolEntry,
+  TOOL_MANIFEST_DOMAIN,
+  TOOL_MANIFEST_VERSION,
+  type ToolBinding,
+  type ToolManifestResult,
+  type ToolManifestSpec,
+  toolManifestSpecSchema,
+  type SignedToolManifest,
+  signedToolManifestSchema,
+} from "./tool-manifest";
 export {
   type DatabaseLayer,
   type DataFlowLayer,

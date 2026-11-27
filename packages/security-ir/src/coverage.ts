@@ -6,6 +6,7 @@ import {
   CROSS_DOMAIN_INVARIANTS,
   evaluateInvariants,
   type InvariantReport,
+  type InvariantSettings,
   parseInvariantOptions,
 } from "./cross-domain";
 import { type DomainStatus, profileStatusOf, type SecurityProfile } from "./domain-contract";
@@ -44,6 +45,8 @@ export const EVIDENCE_CODES = [
   "cross_layer",
   "proof_effective_rights_subset_user",
   "proof_forbidden_flow_unreachable",
+  /** A tool manifest the caller reports having bound to this deployment and verified. */
+  "signed_manifest",
   "profile",
   "none",
 ] as const;
@@ -117,6 +120,16 @@ const INVARIANT_GATE: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
   ["04", "forbidden_flow_unreachable"],
 ]);
 
+/**
+ * Which invariant's attested mechanism backs a domain this package cannot derive. Domain 06 is
+ * closed by the server factory plus a signed tool manifest, neither of which lives here, so the
+ * caller that verified the manifest attests to it and the domain reads `enforced` — never
+ * `proven`, which `isFormallyVerifiable` reserves for the four layers.
+ */
+const ATTESTED_BY: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
+  ["06", "untrusted_tool_not_executed"],
+]);
+
 const EVIDENCE_OF: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([
   ["effective_rights_subset_user", "proof_effective_rights_subset_user"],
   ["forbidden_flow_unreachable", "proof_forbidden_flow_unreachable"],
@@ -188,17 +201,44 @@ function deriveLayerDomain(
   return { status: proven ? "proven" : "enforced", backedBy };
 }
 
-function deriveDeclaredDomain(domainId: DomainId, profile: SecurityProfile | undefined): Derived {
+function isAttested(domainId: DomainId, invariants: InvariantReport): boolean {
+  const invariant = ATTESTED_BY.get(domainId);
+  return (
+    invariant !== undefined &&
+    invariants.invariants.some(
+      (outcome) => outcome.id === invariant && outcome.reason === "verified_mechanism",
+    )
+  );
+}
+
+function deriveDeclaredDomain(
+  domainId: DomainId,
+  profile: SecurityProfile | undefined,
+  invariants: InvariantReport,
+): Derived {
   const entry = profile?.domains.find((domain) => domain.domainId === domainId);
+  const attested = isAttested(domainId, invariants);
   if (entry === undefined) {
-    return { status: "not_enforced", backedBy: ["none"] };
+    // An attestation is evidence the caller presents, not a claim the profile makes, so it stands
+    // on its own — and stops at `enforced`, because this package checked nothing itself.
+    return attested
+      ? { status: "enforced", backedBy: ["signed_manifest"] }
+      : { status: "not_enforced", backedBy: ["none"] };
   }
   const claimed = profileStatusOf(entry);
   // Honest status, a second time: `validateProfile` already refuses `proven` outside the formally
   // verifiable domains, and the report that a regulator reads refuses to print it as well.
   const status: DomainStatus =
     claimed === "proven" && !isFormallyVerifiable(domainId) ? "enforced" : claimed;
-  return { status, backedBy: ["profile"] };
+  if (!attested) {
+    return { status, backedBy: ["profile"] };
+  }
+  // Evidence outranks a weaker claim about the same domain, the way a derived layer outranks the
+  // profile entirely; it never outranks `enforced`.
+  return {
+    status: status === "not_enforced" || status === "specified" ? "enforced" : status,
+    backedBy: ["profile", "signed_manifest"],
+  };
 }
 
 function blockersOf(
@@ -280,15 +320,15 @@ function layersOf(ir: SecurityPolicyIR): ConsistencyReport | undefined {
 function build(
   ir: SecurityPolicyIR,
   profile: SecurityProfile | undefined,
-  proofBudget: number,
+  settings: InvariantSettings,
 ): CoverageReport {
   const consistency = layersOf(ir);
-  const invariants = evaluateInvariants(ir, profile, proofBudget);
+  const invariants = evaluateInvariants(ir, profile, settings);
   const domains = DOMAIN_REGISTRY.map((domain): DomainCoverage => {
     const layer = LAYER_OF.get(domain.id);
     const derived =
       layer === undefined
-        ? deriveDeclaredDomain(domain.id, profile)
+        ? deriveDeclaredDomain(domain.id, profile, invariants)
         : deriveLayerDomain(
             domain.id,
             consistency === undefined ? "unsound" : layerVerdict(consistency, layer),
@@ -336,7 +376,7 @@ export function domainCoverage(ir: unknown, profile?: unknown, options?: unknown
       return parsedOptions;
     }
     if (profile === undefined) {
-      return { ok: true, report: build(validated.ir, undefined, parsedOptions.proofBudget) };
+      return { ok: true, report: build(validated.ir, undefined, parsedOptions) };
     }
     const parsedProfile = bindProfile(profile, validated.ir);
     if (!parsedProfile.ok) {
@@ -344,7 +384,7 @@ export function domainCoverage(ir: unknown, profile?: unknown, options?: unknown
     }
     return {
       ok: true,
-      report: build(validated.ir, parsedProfile.profile, parsedOptions.proofBudget),
+      report: build(validated.ir, parsedProfile.profile, parsedOptions),
     };
   } catch {
     return { ok: false, code: "coverage_error", path: "coverage" };

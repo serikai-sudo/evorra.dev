@@ -36,6 +36,17 @@ export {
   EvidenceSignerEnvSchema,
   EvidenceVerifierEnvSchema,
 } from "./signer";
+export {
+  sealToolManifest,
+  type ToolManifestSealErrorCode,
+  type ToolManifestSealResult,
+} from "./tool-manifest-seal";
+export {
+  type ToolManifestFailure,
+  type ToolManifestFailureCode,
+  type ToolManifestVerifyReport,
+  verifyToolManifest,
+} from "./tool-manifest-verify";
 export { verifyPassport } from "./verify";
 export type {
   AttackCategory,

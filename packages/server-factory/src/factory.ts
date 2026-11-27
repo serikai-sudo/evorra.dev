@@ -22,6 +22,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { type ManifestBindingDetail, validateManifestBinding } from "./tool-manifest-binding";
 import type {
   AuditEvent,
   AuditSink,
@@ -131,6 +132,10 @@ export type ServerFactoryConfigField =
   | "maxQueue"
   /** Thrown only by `createHardenedMcpServer` (`./hardened`), never by the factory itself. */
   | "worker"
+  | "manifest"
+  | "manifestVerifier"
+  | "irHash"
+  | "upstreamBindings"
   | "serverName"
   | "serverVersion";
 
@@ -138,12 +143,53 @@ export type ServerFactoryConfigField =
 export class ServerFactoryError extends Error {
   public readonly code = "invalid_config";
   public readonly field: ServerFactoryConfigField;
+  /**
+   * Why a tool manifest did not bind, when that is the reason: a fixed code and a path of schema
+   * field names and indices. It is a property and not part of `message`, so an operator can place
+   * the mismatch in their own manifest while the thrown text still names only the field.
+   */
+  public readonly detail?: ManifestBindingDetail;
 
-  public constructor(field: ServerFactoryConfigField) {
+  public constructor(field: ServerFactoryConfigField, detail?: ManifestBindingDetail) {
     super(`invalid_config: ${field}`);
     this.name = "ServerFactoryError";
     this.field = field;
+    if (detail !== undefined) {
+      this.detail = detail;
+    }
   }
+}
+
+/** A manifest is optional, but a manifest without its three companions enforces nothing. */
+const MANIFEST_FIELDS = [
+  "manifest",
+  "manifestVerifier",
+  "irHash",
+  "upstreamBindings",
+] as const satisfies readonly ServerFactoryConfigField[];
+
+/**
+ * Read once into locals: a config whose `manifest` is a getter must not be able to answer with the
+ * manifest here and with `undefined` at the branch that decides whether to check the binding.
+ */
+function manifestFieldsOf(
+  config: PolicyEnforcedServerConfig,
+): Readonly<Record<(typeof MANIFEST_FIELDS)[number], unknown>> {
+  return {
+    manifest: config.manifest,
+    manifestVerifier: config.manifestVerifier,
+    irHash: config.irHash,
+    upstreamBindings: config.upstreamBindings,
+  };
+}
+
+function missingManifestField(
+  given: Readonly<Record<(typeof MANIFEST_FIELDS)[number], unknown>>,
+): ServerFactoryConfigField | undefined {
+  if (MANIFEST_FIELDS.every((field) => given[field] === undefined)) {
+    return undefined;
+  }
+  return MANIFEST_FIELDS.find((field) => given[field] === undefined);
 }
 
 // --- Schemas ------------------------------------------------------------------------------
@@ -507,6 +553,29 @@ function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
   }
   if (parsePlain(z.object({ valid: z.literal(true) }), validation) === undefined) {
     throw new ServerFactoryError("bundle");
+  }
+
+  // Last, because the manifest binds the bundle this server will enforce and the tools it will
+  // serve: both must already be the validated ones, and a bundle the PDP rejects is no bundle.
+  const manifestFields = manifestFieldsOf(config);
+  const manifestField = missingManifestField(manifestFields);
+  if (manifestField !== undefined) {
+    throw new ServerFactoryError(manifestField);
+  }
+  if (manifestFields.manifest !== undefined) {
+    const mismatch = validateManifestBinding({
+      manifest: manifestFields.manifest,
+      verifier: manifestFields.manifestVerifier,
+      irHash: manifestFields.irHash,
+      bundle,
+      toolArguments: new Map(
+        [...tools].map(([name, prepared]) => [name, prepared.spec.arguments] as const),
+      ),
+      upstreamBindings: manifestFields.upstreamBindings,
+    });
+    if (mismatch !== undefined) {
+      throw new ServerFactoryError("manifest", mismatch);
+    }
   }
 
   return {

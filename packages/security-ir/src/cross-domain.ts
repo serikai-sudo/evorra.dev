@@ -71,6 +71,8 @@ export const INVARIANT_REASONS = [
   "vacuous",
   "no_mechanism",
   "partial_mechanism",
+  /** A mechanism exists and an attested verification of it was presented to this report. */
+  "verified_mechanism",
   "not_declared",
   "prover_unavailable",
 ] as const;
@@ -115,10 +117,41 @@ export type InvariantResult =
 
 // --- Options ------------------------------------------------------------------------------------
 
-const OPTION_FIELDS: ReadonlySet<string> = new Set(["proofBudget"]);
+const OPTION_FIELDS: ReadonlySet<string> = new Set([
+  "proofBudget",
+  "attestations",
+  "toolManifest",
+  "bound",
+  "verified",
+]);
+
+/**
+ * What a caller reports having verified outside this package. An attestation is not evidence this
+ * package can check — it names who did the checking — so it can mark a mechanism as verified and
+ * never promote a domain to `proven`.
+ */
+export type ToolManifestAttestation = {
+  /** The manifest was bound to this deployment's bundle, vocabulary and upstream bindings. */
+  readonly bound: boolean;
+  /** Its signature verified against the operator's key. */
+  readonly verified: boolean;
+};
+
+export type Attestations = { readonly toolManifest?: ToolManifestAttestation | undefined };
+
+/** The settings `evaluateInvariants` runs under; `domainCoverage` passes the same object. */
+export type InvariantSettings = {
+  readonly proofBudget: number;
+  readonly attestations?: Attestations | undefined;
+};
 
 const optionsSchema = z.strictObject({
   proofBudget: z.int().min(1).max(PROOF_BUDGET).optional(),
+  attestations: z
+    .strictObject({
+      toolManifest: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
+    })
+    .optional(),
 });
 
 /** Narrower than `InvariantFailure` so other entry points can return it unchanged. */
@@ -128,8 +161,7 @@ export type OptionsFailure = {
   readonly path: string;
 };
 
-export type InvariantOptionsParse =
-  { readonly ok: true; readonly proofBudget: number } | OptionsFailure;
+export type InvariantOptionsParse = ({ readonly ok: true } & InvariantSettings) | OptionsFailure;
 
 export function parseInvariantOptions(input: unknown): InvariantOptionsParse {
   if (input === undefined) {
@@ -156,7 +188,11 @@ export function parseInvariantOptions(input: unknown): InvariantOptionsParse {
           : safePath("options", [...issue.path, ...tail], OPTION_FIELDS),
     };
   }
-  return { ok: true, proofBudget: parsed.data.proofBudget ?? PROOF_BUDGET };
+  return {
+    ok: true,
+    proofBudget: parsed.data.proofBudget ?? PROOF_BUDGET,
+    ...(parsed.data.attestations === undefined ? {} : { attestations: parsed.data.attestations }),
+  };
 }
 
 // --- Proof-backed invariants ---------------------------------------------------------------------
@@ -204,15 +240,44 @@ function egressProperties(ir: SecurityPolicyIR): readonly ProofProperty[] | unde
   );
 }
 
+/** An own data property whose value is the literal `true`; a getter or a prototype is not one. */
+function isOwnTrue(holder: object, key: string): boolean {
+  return Object.getOwnPropertyDescriptor(holder, key)?.value === true;
+}
+
+/**
+ * Compared with the literal `true`, read only from own data properties: the schema already admits
+ * nothing but booleans, and this holds even for a caller that builds `InvariantSettings` directly.
+ * A truthy object, a getter, a proxy trap, an inherited flag or a non-boolean attests to nothing.
+ */
+function isAttestedManifest(attestations: Attestations | undefined): boolean {
+  if (attestations === undefined) {
+    return false;
+  }
+  const manifest: unknown = Object.getOwnPropertyDescriptor(attestations, "toolManifest")?.value;
+  if (typeof manifest !== "object" || manifest === null) {
+    return false;
+  }
+  return isOwnTrue(manifest, "bound") && isOwnTrue(manifest, "verified");
+}
+
 function declaredBy(
   invariant: CrossDomainInvariantDecl,
   profile: SecurityProfile | undefined,
+  attestations: Attestations | undefined,
 ): Decided {
   if (invariant.method === "platform") {
-    // Closed by a mechanism elsewhere (the server factory answers an unknown tool exactly as it
-    // answers a forbidden one, proven by its own tests); the signed manifest half is absent, and
-    // this package verifies neither — hence `enforced`, never `proven`.
-    return { status: "enforced", reason: "partial_mechanism", checked: 0 };
+    // Closed by a mechanism elsewhere: the server factory answers an unknown tool exactly as it
+    // answers a forbidden one (proven by its own tests), and the signed tool manifest binds the
+    // upstream implementations to the policy (`buildToolManifest`, sealed by evidence, enforced at
+    // construction by server-factory). This package verifies neither, so the caller that ran the
+    // manifest verification says so, and both halves must be literally `true`: a truthy object, a
+    // proxy or a non-boolean is no attestation. Either way `enforced`, never `proven`.
+    return {
+      status: "enforced",
+      reason: isAttestedManifest(attestations) ? "verified_mechanism" : "partial_mechanism",
+      checked: 0,
+    };
   }
   // A declaration has to claim something: an applicable domain with a requirement that states at
   // least `specified`. A domain listed as not applicable, or one whose every requirement reads
@@ -236,12 +301,12 @@ function declaredBy(
 export function evaluateInvariants(
   ir: SecurityPolicyIR,
   profile: SecurityProfile | undefined,
-  proofBudget: number,
+  settings: InvariantSettings,
 ): InvariantReport {
   const egress = egressProperties(ir);
   const escalation: ProofProperty = { kind: "no_privilege_escalation" };
   const properties: readonly ProofProperty[] = [escalation, ...(egress ?? [])];
-  const result = proveProperties(ir, properties, { budget: proofBudget });
+  const result = proveProperties(ir, properties, { budget: settings.proofBudget });
   const unavailable: Decided = { status: "unknown", reason: "prover_unavailable", checked: 0 };
   const rights: Decided = result.ok
     ? fold(result.report.properties.slice(0, 1))
@@ -259,7 +324,8 @@ export function evaluateInvariants(
     ["forbidden_flow_unreachable", flow],
   ]);
   const invariants = CROSS_DOMAIN_INVARIANTS.map((invariant): InvariantOutcome => {
-    const outcome = decided.get(invariant.id) ?? declaredBy(invariant, profile);
+    const outcome =
+      decided.get(invariant.id) ?? declaredBy(invariant, profile, settings.attestations);
     return {
       id: invariant.id,
       domainIds: invariant.domainIds,
@@ -327,7 +393,7 @@ export function crossDomainInvariants(
     if (profile === undefined) {
       return {
         ok: true,
-        report: evaluateInvariants(validated.ir, undefined, parsedOptions.proofBudget),
+        report: evaluateInvariants(validated.ir, undefined, parsedOptions),
       };
     }
     const parsedProfile = bindProfile(profile, validated.ir);
@@ -336,7 +402,7 @@ export function crossDomainInvariants(
     }
     return {
       ok: true,
-      report: evaluateInvariants(validated.ir, parsedProfile.profile, parsedOptions.proofBudget),
+      report: evaluateInvariants(validated.ir, parsedProfile.profile, parsedOptions),
     };
   } catch {
     return { ok: false, code: "invariant_error", path: "invariants" };

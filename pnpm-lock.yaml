@@ -330,6 +330,9 @@ importers:
       '@mcpshield/security-gate':
         specifier: workspace:*
         version: link:../security-gate
+      '@mcpshield/server-factory':
+        specifier: workspace:*
+        version: link:../server-factory
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
@@ -522,6 +525,9 @@ importers:
       '@mcpshield/policy-engine':
         specifier: workspace:*
         version: link:../policy-engine
+      '@mcpshield/security-ir':
+        specifier: workspace:*
+        version: link:../security-ir
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
