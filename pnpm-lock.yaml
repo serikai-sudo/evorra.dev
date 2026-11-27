@@ -297,16 +297,35 @@ importers:
         version: 5.9.3
 
   packages/evidence:
-    devDependencies:
+    dependencies:
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
+      '@mcpshield/security-ir':
+        specifier: workspace:*
+        version: link:../security-ir
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@mcpshield/policy-compiler':
+        specifier: workspace:*
+        version: link:../policy-compiler
+      '@mcpshield/security-gate':
+        specifier: workspace:*
+        version: link:../security-gate
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   packages/identity:
     devDependencies:
