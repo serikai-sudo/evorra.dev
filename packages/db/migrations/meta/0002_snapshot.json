@@ -1,0 +1,304 @@
+{
+  "id": "b1d4ff96-46f3-4ca6-a25c-8510940eff71",
+  "prevId": "adb0db61-c7c9-4602-b5fa-3bc958f0b21f",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.audit_chain_lock": {
+      "name": "audit_chain_lock",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_chain_lock_never_used": {
+          "name": "audit_chain_lock_never_used",
+          "value": "\"audit_chain_lock\".\"id\" = 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_checkpoints": {
+      "name": "audit_checkpoints",
+      "schema": "",
+      "columns": {
+        "sequence_number": {
+          "name": "sequence_number",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature_key_id": {
+          "name": "signature_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature_value": {
+          "name": "signature_value",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_checkpoints_sequence_number_positive": {
+          "name": "audit_checkpoints_sequence_number_positive",
+          "value": "\"audit_checkpoints\".\"sequence_number\" >= 1"
+        },
+        "audit_checkpoints_hash_length": {
+          "name": "audit_checkpoints_hash_length",
+          "value": "octet_length(\"audit_checkpoints\".\"hash\") = 32"
+        },
+        "audit_checkpoints_signature_value_length": {
+          "name": "audit_checkpoints_signature_value_length",
+          "value": "octet_length(\"audit_checkpoints\".\"signature_value\") = 64"
+        },
+        "audit_checkpoints_key_id_hex": {
+          "name": "audit_checkpoints_key_id_hex",
+          "value": "\"audit_checkpoints\".\"signature_key_id\" ~ '^[0-9a-f]{32}$'"
+        },
+        "audit_checkpoints_recorded_at_ms": {
+          "name": "audit_checkpoints_recorded_at_ms",
+          "value": "\"audit_checkpoints\".\"recorded_at\" = date_trunc('milliseconds', \"audit_checkpoints\".\"recorded_at\")"
+        },
+        "audit_checkpoints_created_at_ms": {
+          "name": "audit_checkpoints_created_at_ms",
+          "value": "\"audit_checkpoints\".\"created_at\" = date_trunc('milliseconds', \"audit_checkpoints\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_events": {
+      "name": "audit_events",
+      "schema": "",
+      "columns": {
+        "sequence_number": {
+          "name": "sequence_number",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prev_hash": {
+          "name": "prev_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "audit_events_request_id_idx": {
+          "name": "audit_events_request_id_idx",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_occurred_at_idx": {
+          "name": "audit_events_occurred_at_idx",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_event_type_idx": {
+          "name": "audit_events_event_type_idx",
+          "columns": [
+            {
+              "expression": "event_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_events_sequence_number_positive": {
+          "name": "audit_events_sequence_number_positive",
+          "value": "\"audit_events\".\"sequence_number\" >= 1"
+        },
+        "audit_events_event_type_known": {
+          "name": "audit_events_event_type_known",
+          "value": "\"audit_events\".\"event_type\" IN ('authorize', 'upstream_ok', 'upstream_error', 'deny_response')"
+        },
+        "audit_events_prev_hash_length": {
+          "name": "audit_events_prev_hash_length",
+          "value": "octet_length(\"audit_events\".\"prev_hash\") = 32"
+        },
+        "audit_events_hash_length": {
+          "name": "audit_events_hash_length",
+          "value": "octet_length(\"audit_events\".\"hash\") = 32"
+        },
+        "audit_events_occurred_at_ms": {
+          "name": "audit_events_occurred_at_ms",
+          "value": "\"audit_events\".\"occurred_at\" = date_trunc('milliseconds', \"audit_events\".\"occurred_at\")"
+        },
+        "audit_events_recorded_at_ms": {
+          "name": "audit_events_recorded_at_ms",
+          "value": "\"audit_events\".\"recorded_at\" = date_trunc('milliseconds', \"audit_events\".\"recorded_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "organizations_slug_unique": {
+          "name": "organizations_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

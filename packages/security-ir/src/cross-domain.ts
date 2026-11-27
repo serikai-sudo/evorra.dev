@@ -32,6 +32,7 @@ export const CROSS_DOMAIN_INVARIANT_IDS = [
   "approval_matches_action",
   "untrusted_tool_not_executed",
   "tenant_isolation_preserved",
+  "audit_trail_integrity",
 ] as const;
 
 export type CrossDomainInvariantId = (typeof CROSS_DOMAIN_INVARIANT_IDS)[number];
@@ -58,6 +59,7 @@ export const CROSS_DOMAIN_INVARIANTS: readonly CrossDomainInvariantDecl[] = deep
   { id: "approval_matches_action", domainIds: ["16"], method: "declaration" },
   { id: "untrusted_tool_not_executed", domainIds: ["06"], method: "platform" },
   { id: "tenant_isolation_preserved", domainIds: ["19"], method: "declaration" },
+  { id: "audit_trail_integrity", domainIds: ["22"], method: "platform" },
 ]);
 
 export const INVARIANT_STATUSES = ["proven", "refuted", "enforced", "declared", "unknown"] as const;
@@ -121,6 +123,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set([
   "proofBudget",
   "attestations",
   "toolManifest",
+  "auditIntegrity",
   "bound",
   "verified",
 ]);
@@ -137,7 +140,23 @@ export type ToolManifestAttestation = {
   readonly verified: boolean;
 };
 
-export type Attestations = { readonly toolManifest?: ToolManifestAttestation | undefined };
+/** Signed checkpoints of the audit chain (domain 22). Same two halves, same literal-`true` rule. */
+export type AuditIntegrityAttestation = {
+  /** Checkpoints were compared against this deployment's chain (`expectedCheckpoints`). */
+  readonly bound: boolean;
+  /** Their signatures verified against the operator's key. */
+  readonly verified: boolean;
+};
+
+/**
+ * One key per attested mechanism. Each `platform` invariant reads **only its own** key: an
+ * attestation about tool manifests must never make the audit trail read as verified, or the second
+ * mechanism would inherit the first one's evidence.
+ */
+export type Attestations = {
+  readonly toolManifest?: ToolManifestAttestation | undefined;
+  readonly auditIntegrity?: AuditIntegrityAttestation | undefined;
+};
 
 /** The settings `evaluateInvariants` runs under; `domainCoverage` passes the same object. */
 export type InvariantSettings = {
@@ -150,6 +169,7 @@ const optionsSchema = z.strictObject({
   attestations: z
     .strictObject({
       toolManifest: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
+      auditIntegrity: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
     })
     .optional(),
 });
@@ -245,20 +265,26 @@ function isOwnTrue(holder: object, key: string): boolean {
   return Object.getOwnPropertyDescriptor(holder, key)?.value === true;
 }
 
+/** Which attestation key backs each `platform` invariant. One key, one mechanism, no sharing. */
+const ATTESTATION_KEY: ReadonlyMap<CrossDomainInvariantId, keyof Attestations> = new Map([
+  ["untrusted_tool_not_executed", "toolManifest"],
+  ["audit_trail_integrity", "auditIntegrity"],
+]);
+
 /**
  * Compared with the literal `true`, read only from own data properties: the schema already admits
  * nothing but booleans, and this holds even for a caller that builds `InvariantSettings` directly.
  * A truthy object, a getter, a proxy trap, an inherited flag or a non-boolean attests to nothing.
  */
-function isAttestedManifest(attestations: Attestations | undefined): boolean {
+function isAttestedFlag(attestations: Attestations | undefined, key: keyof Attestations): boolean {
   if (attestations === undefined) {
     return false;
   }
-  const manifest: unknown = Object.getOwnPropertyDescriptor(attestations, "toolManifest")?.value;
-  if (typeof manifest !== "object" || manifest === null) {
+  const attestation: unknown = Object.getOwnPropertyDescriptor(attestations, key)?.value;
+  if (typeof attestation !== "object" || attestation === null) {
     return false;
   }
-  return isOwnTrue(manifest, "bound") && isOwnTrue(manifest, "verified");
+  return isOwnTrue(attestation, "bound") && isOwnTrue(attestation, "verified");
 }
 
 function declaredBy(
@@ -271,11 +297,15 @@ function declaredBy(
     // answers a forbidden one (proven by its own tests), and the signed tool manifest binds the
     // upstream implementations to the policy (`buildToolManifest`, sealed by evidence, enforced at
     // construction by server-factory). This package verifies neither, so the caller that ran the
-    // manifest verification says so, and both halves must be literally `true`: a truthy object, a
-    // proxy or a non-boolean is no attestation. Either way `enforced`, never `proven`.
+    // manifest verification says so, through that invariant's **own** attestation key — and both
+    // halves must be literally `true`: a truthy object, a proxy or a non-boolean is no
+    // attestation. Domain 22 is the same shape: an append-only hash chain plus signed checkpoints,
+    // verified by the caller. Either way `enforced`, never `proven`.
+    const key = ATTESTATION_KEY.get(invariant.id);
+    const attested = key !== undefined && isAttestedFlag(attestations, key);
     return {
       status: "enforced",
-      reason: isAttestedManifest(attestations) ? "verified_mechanism" : "partial_mechanism",
+      reason: attested ? "verified_mechanism" : "partial_mechanism",
       checked: 0,
     };
   }

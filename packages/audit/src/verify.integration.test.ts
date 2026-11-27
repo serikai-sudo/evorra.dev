@@ -74,6 +74,7 @@ describe("verifyAuditChain", () => {
     const hashes = await storedHashes(database);
     expect(await verifyAuditChain({ db: database.db, batchSize: 7 })).toEqual({
       valid: true,
+      anchored: false,
       checked: 100,
       head: { sequenceNumber: 100n, hash: hashes[99] },
     });
@@ -100,6 +101,7 @@ describe("verifyAuditChain", () => {
     );
     expect(await verifyAuditChain({ db: database.db, batchSize: 30 })).toEqual({
       valid: false,
+      anchored: false,
       checked: 49,
       firstBreakAt: {
         sequenceNumber: 50n,
@@ -176,7 +178,11 @@ describe("verifyAuditChain", () => {
 
   it("an empty table: valid, nothing checked", async () => {
     const database = await withEvents("empty", []);
-    expect(await verifyAuditChain({ db: database.db })).toEqual({ valid: true, checked: 0 });
+    expect(await verifyAuditChain({ db: database.db })).toEqual({
+      valid: true,
+      anchored: false,
+      checked: 0,
+    });
   });
 
   it("a rewritten recorded_at: column_mismatch", async () => {
@@ -295,6 +301,7 @@ describe("verifyAuditChain", () => {
     await insertChain(database, rows);
     expect(await verifyAuditChain({ db: database.db, batchSize: 100 })).toEqual({
       valid: true,
+      anchored: false,
       checked: 10_000,
       head: { sequenceNumber: 10_000n, hash: toHex(rows[9_999]?.hash ?? new Uint8Array()) },
     });
@@ -307,10 +314,12 @@ describe("verifyAuditChain", () => {
     ).toMatchObject({ valid: true, checked: 21, head: { sequenceNumber: 60n } });
     expect(await verifyAuditChain({ db: database.db, fromSequence: 101n })).toEqual({
       valid: true,
+      anchored: false,
       checked: 0,
     });
     expect(await verifyAuditChain({ db: database.db, fromSequence: 200n })).toEqual({
       valid: false,
+      anchored: false,
       checked: 0,
       firstBreakAt: { sequenceNumber: 199n, reason: "gap", expected: "199" },
     });

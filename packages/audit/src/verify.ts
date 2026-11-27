@@ -2,6 +2,13 @@ import { auditEvents } from "@mcpshield/db";
 import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import {
+  canonicalCheckpointRoot,
+  decodeCheckpointSignature,
+  signedCheckpointSchema,
+  type CheckpointVerifier,
+  type SignedCheckpoint,
+} from "./checkpoints";
 import { AuditError } from "./errors";
 import { MAX_PAYLOAD_BYTES } from "./event";
 import { computeEventHash, equalBytes, genesisHash, toHex } from "./hash";
@@ -142,6 +149,8 @@ export function checkChainSegment(rows: readonly ChainRow[], start: ChainAnchor)
   return result();
 }
 
+const MAX_CHECKPOINTS = 4_096;
+
 const configSchema = z.object({
   fromSequence: z.bigint().min(1n),
   toSequence: z.bigint().min(1n).optional(),
@@ -153,9 +162,68 @@ const configSchema = z.object({
       hash: z.string().regex(/^[0-9a-f]{64}$/),
     })
     .optional(),
+  expectedCheckpoints: z.array(z.unknown()).max(MAX_CHECKPOINTS).optional(),
 });
 
+/** See `checkpoints.ts`: an unobserved rejected promise would exit the process, not fail closed. */
+function drainThenable(answer: unknown): void {
+  if (typeof answer !== "object" || answer === null) {
+    return;
+  }
+  const then: unknown = Reflect.get(answer, "then");
+  if (typeof then === "function") {
+    void Promise.resolve(answer).catch(() => undefined);
+  }
+}
+
+/**
+ * Each supplied checkpoint, shape-checked and signature-checked, or the first one that is not.
+ * A checkpoint that fails either is never used as an anchor: an unverifiable anchor is no anchor.
+ * Only the literal `true` counts as a verified signature — a verifier backed by a key service may
+ * answer with a promise or throw, and neither is an acceptance.
+ */
+function checkCheckpoints(
+  supplied: readonly unknown[],
+  verifier: CheckpointVerifier,
+): { readonly anchors: readonly SignedCheckpoint[] } | { readonly broken: VerifyBreak } {
+  const anchors: SignedCheckpoint[] = [];
+  for (const [index, candidate] of supplied.entries()) {
+    const parsed = signedCheckpointSchema.safeParse(candidate);
+    const bytes = parsed.success
+      ? decodeCheckpointSignature(parsed.data.signature.value)
+      : undefined;
+    let answer: unknown = false;
+    if (parsed.success && bytes !== undefined) {
+      try {
+        if (parsed.data.signature.keyId === verifier.keyId) {
+          answer = verifier.verify(canonicalCheckpointRoot(parsed.data.checkpoint), bytes);
+        }
+      } catch {
+        answer = false;
+      }
+    }
+    drainThenable(answer);
+    if (!parsed.success || answer !== true) {
+      return {
+        broken: {
+          sequenceNumber: parsed.success ? BigInt(parsed.data.checkpoint.sequenceNumber) : 0n,
+          reason: "checkpoint_bad_signature",
+          checkpointIndex: index,
+        },
+      };
+    }
+    anchors.push(parsed.data);
+  }
+  return { anchors };
+}
+
 /** Parsed once from the stored text: drizzle's jsonb mapping would re-parse a jsonb string. */
+function hasVerifier(port: unknown): port is CheckpointVerifier {
+  return (
+    typeof port === "object" && port !== null && typeof Reflect.get(port, "verify") === "function"
+  );
+}
+
 function parsePayload(text: string | null): unknown {
   if (text === null) {
     return undefined;
@@ -197,11 +265,45 @@ export async function verifyAuditChain(config: VerifyConfig): Promise<VerifyRepo
     batchSize: config.batchSize ?? 1_000,
     timeoutMs: config.timeoutMs ?? 30_000,
     expectedHead: config.expectedHead,
+    expectedCheckpoints: config.expectedCheckpoints,
   });
   if (!parsed.success) {
     throw new AuditError("invalid_argument");
   }
   const { fromSequence, toSequence, batchSize, timeoutMs, expectedHead } = parsed.data;
+  const supplied = parsed.data.expectedCheckpoints ?? [];
+  // Checkpoints are signed, so a caller who supplies them must supply the key as well. A missing
+  // port is the caller's mistake, not a finding about the chain.
+  if (supplied.length > 0 && !hasVerifier(config.checkpointVerifier)) {
+    throw new AuditError("invalid_argument");
+  }
+  let checked0:
+    { readonly anchors: readonly SignedCheckpoint[] } | { readonly broken: VerifyBreak };
+  try {
+    checked0 = hasVerifier(config.checkpointVerifier)
+      ? checkCheckpoints(supplied, config.checkpointVerifier)
+      : { anchors: [] as readonly SignedCheckpoint[] };
+  } catch {
+    // A hostile element (a throwing getter or proxy trap) is not a usable anchor, and the package
+    // contract is that only `AuditError` leaves here.
+    checked0 = {
+      broken: { sequenceNumber: 0n, reason: "checkpoint_bad_signature", checkpointIndex: 0 },
+    };
+  }
+  // An unverifiable anchor stops the run before the database is touched: nothing can be said about
+  // anchoring, and `valid` must not read `true` on the strength of a broken checkpoint.
+  if ("broken" in checked0) {
+    return { valid: false, anchored: false, checked: 0, firstBreakAt: checked0.broken };
+  }
+  // A checkpoint outside the range being verified can never be matched against a row, so it must
+  // not anchor the run and must not be reported as a missing one either. `expectedHead` is range-
+  // checked above by rejecting the call; a whole array is filtered instead.
+  const anchors = checked0.anchors.filter(
+    (anchor) =>
+      BigInt(anchor.checkpoint.sequenceNumber) >= fromSequence &&
+      (toSequence === undefined || BigInt(anchor.checkpoint.sequenceNumber) <= toSequence),
+  );
+  const anchored = anchors.length > 0 || expectedHead !== undefined;
   if (
     (toSequence !== undefined && toSequence < fromSequence) ||
     (expectedHead !== undefined &&
@@ -227,6 +329,7 @@ export async function verifyAuditChain(config: VerifyConfig): Promise<VerifyRepo
           if (previous === undefined) {
             return {
               valid: false,
+              anchored,
               checked: 0,
               firstBreakAt: {
                 sequenceNumber: fromSequence - 1n,
@@ -247,8 +350,10 @@ export async function verifyAuditChain(config: VerifyConfig): Promise<VerifyRepo
         let timeAnomaly: VerifyBreak | undefined;
         let head: VerifyReport["head"];
         let anchorSeen = false;
+        const seen = new Set<number>();
         const report = (firstBreakAt?: VerifyBreak): VerifyReport => ({
           valid: firstBreakAt === undefined,
+          anchored,
           checked,
           ...(firstBreakAt === undefined ? {} : { firstBreakAt }),
           ...(timeAnomaly === undefined ? {} : { firstTimeAnomalyAt: timeAnomaly }),
@@ -280,6 +385,24 @@ export async function verifyAuditChain(config: VerifyConfig): Promise<VerifyRepo
               hash: toHex(segment.anchor.prevHash),
             };
           }
+          // Checkpoints first: a signed anchor outranks the unsigned `expectedHead`. Only rows
+          // that passed every hard check can confirm one, as for `expectedHead` below.
+          const verified = rows.slice(0, segment.checked);
+          for (const [index, pin] of anchors.entries()) {
+            const { sequenceNumber, hash } = pin.checkpoint;
+            const pinnedRow = verified.find((row) => row.sequenceNumber === BigInt(sequenceNumber));
+            if (pinnedRow === undefined) {
+              continue;
+            }
+            seen.add(index);
+            if (toHex(pinnedRow.hash) !== hash) {
+              return report({
+                sequenceNumber: BigInt(sequenceNumber),
+                reason: "checkpoint_mismatch",
+                checkpointIndex: index,
+              });
+            }
+          }
           if (expectedHead !== undefined) {
             const pinned = rows
               .slice(0, segment.checked)
@@ -305,6 +428,19 @@ export async function verifyAuditChain(config: VerifyConfig): Promise<VerifyRepo
             break;
           }
           cursor = last.sequenceNumber + 1n;
+        }
+        // A checkpoint whose row never appeared: the tail was cut, the table emptied, or the
+        // chain rebuilt from a different point. The signature proves the row once existed.
+        const missing = anchors.findIndex((_, index) => !seen.has(index));
+        if (missing >= 0) {
+          const pin = anchors[missing];
+          if (pin !== undefined) {
+            return report({
+              sequenceNumber: BigInt(pin.checkpoint.sequenceNumber),
+              reason: "checkpoint_truncated",
+              checkpointIndex: missing,
+            });
+          }
         }
         if (expectedHead !== undefined && !anchorSeen) {
           return report({

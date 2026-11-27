@@ -28,6 +28,7 @@ export {
 } from "./coverage";
 export {
   type Attestations,
+  type AuditIntegrityAttestation,
   CROSS_DOMAIN_INVARIANT_IDS,
   CROSS_DOMAIN_INVARIANTS,
   crossDomainInvariants,

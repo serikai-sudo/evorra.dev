@@ -1,5 +1,7 @@
 import type { Database } from "@mcpshield/db";
 
+import type { CheckpointVerifier } from "./checkpoints";
+
 /**
  * Public contract of the audit log. `AuditEvent` and `AuditSink` mirror the port declared by
  * @mcpshield/server-factory (the consumer owns the port); `types.test.ts` proves both shapes are
@@ -75,11 +77,22 @@ export type VerifyBreakReason =
   | "wrong_hash"
   | "column_mismatch"
   | "anchor_mismatch"
+  /** A signed checkpoint pins this sequence number to a different hash. */
+  | "checkpoint_mismatch"
+  /** The row a signed checkpoint pins is not in the chain: a truncated tail or an emptied table. */
+  | "checkpoint_truncated"
+  /**
+   * A supplied checkpoint is not usable as an anchor: malformed, hostile, or not signed by the
+   * given key. One reason for all three, because none of them is an anchor.
+   */
+  | "checkpoint_bad_signature"
   | "non_monotonic_time";
 
 export type VerifyBreak = {
   readonly sequenceNumber: bigint;
   readonly reason: VerifyBreakReason;
+  /** Which of `expectedCheckpoints` is at fault; only on the `checkpoint_*` reasons. */
+  readonly checkpointIndex?: number;
   /**
    * Hashes as lowercase hex; for `gap` the sequence numbers in decimal; for
    * `non_monotonic_time` ISO timestamps. Absent for `column_mismatch` (no row values echoed).
@@ -91,6 +104,12 @@ export type VerifyBreak = {
 export type VerifyReport = {
   /** No hard break (every reason except `non_monotonic_time`) in the range. */
   readonly valid: boolean;
+  /**
+   * Whether this run was anchored outside the database, by a signed checkpoint or `expectedHead`.
+   * Unanchored, `valid: true` cannot tell a genuine chain from a truncated or rebuilt one: a hash
+   * chain holds no secret, so whoever can write to the table can also recompute it.
+   */
+  readonly anchored: boolean;
   /** Rows that passed every hard check. */
   readonly checked: number;
   /** The first hard break; checking stops there. */
@@ -116,6 +135,16 @@ export type VerifyConfig = {
    * recomputed chain cannot be told from a genuine one.
    */
   readonly expectedHead?: { readonly sequenceNumber: bigint; readonly hash: string };
+  /**
+   * Signed checkpoints of this chain, kept outside the database (files, an external store, and
+   * from step 5.1 the Evidence Passport). Each must be well-formed, signed by `checkpointVerifier`
+   * and consistent with the row it pins, otherwise the report carries a `checkpoint_*` break. The
+   * highest valid one anchors the run exactly as `expectedHead` does, and because the signature
+   * cannot be forged by whoever holds the database, this is the anchor a regulator can rely on.
+   */
+  readonly expectedCheckpoints?: readonly unknown[];
+  /** Required when `expectedCheckpoints` is non-empty: checkpoints are signed, so they need a key. */
+  readonly checkpointVerifier?: CheckpointVerifier;
   /** `statement_timeout` of each read, ms. Integer 1000..300000, default 30000. */
   readonly timeoutMs?: number;
 };

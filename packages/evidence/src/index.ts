@@ -16,6 +16,18 @@ export {
   projectAttacks,
   type CorpusEntry,
 } from "./attacks";
+export {
+  sealCheckpoint,
+  type CheckpointInput,
+  type CheckpointSealErrorCode,
+  type CheckpointSealResult,
+} from "./checkpoint-seal";
+export {
+  type CheckpointFailure,
+  type CheckpointFailureCode,
+  type CheckpointVerifyReport,
+  verifyCheckpoint,
+} from "./checkpoint-verify";
 export { exportPassport, MAX_PASSPORT_BYTES, parsePassport, SECTION_ORDER } from "./passport-file";
 export {
   LAYER_KEYS,

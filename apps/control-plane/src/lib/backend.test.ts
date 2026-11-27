@@ -134,7 +134,12 @@ describe("audit head", () => {
     const backend = createBackend({
       database: DATABASE,
       openAuditStore: () =>
-        storeWith({ valid: true, checked: 3, head: { sequenceNumber: 14_392n, hash: "ab" } }),
+        storeWith({
+          valid: true,
+          anchored: false,
+          checked: 3,
+          head: { sequenceNumber: 14_392n, hash: "ab" },
+        }),
     });
     expect(await backend.auditHead()).toEqual({
       source: "live",
@@ -149,6 +154,7 @@ describe("audit head", () => {
       openAuditStore: () =>
         storeWith({
           valid: false,
+          anchored: false,
           checked: 41,
           firstBreakAt: { sequenceNumber: 1_042n, reason: "wrong_hash" },
         }),
@@ -161,7 +167,7 @@ describe("audit verification edge cases", () => {
   it("an empty chain is not reported as verified", async () => {
     const backend = createBackend({
       database: DATABASE,
-      openAuditStore: () => storeWith({ valid: true, checked: 0 }),
+      openAuditStore: () => storeWith({ valid: true, anchored: false, checked: 0 }),
     });
     expect(await backend.verifyAudit()).toEqual({ status: "empty" });
   });
@@ -169,7 +175,7 @@ describe("audit verification edge cases", () => {
   it("a break without a location is tampered, without an invented entry number", async () => {
     const backend = createBackend({
       database: DATABASE,
-      openAuditStore: () => storeWith({ valid: false, checked: 0 }),
+      openAuditStore: () => storeWith({ valid: false, anchored: false, checked: 0 }),
     });
     expect(await backend.verifyAudit()).toEqual({ status: "tampered" });
   });
@@ -191,7 +197,7 @@ describe("audit verification edge cases", () => {
     });
     const first = backend.verifyAudit();
     const second = backend.verifyAudit();
-    finish({ valid: true, checked: 1, head: { sequenceNumber: 1n, hash: "ab" } });
+    finish({ valid: true, anchored: false, checked: 1, head: { sequenceNumber: 1n, hash: "ab" } });
     expect(await Promise.all([first, second])).toEqual([
       { status: "verified", entries: "1" },
       { status: "verified", entries: "1" },
@@ -199,7 +205,7 @@ describe("audit verification edge cases", () => {
     expect(scans).toBe(1);
     // A later request runs a fresh verification.
     const third = backend.verifyAudit();
-    finish({ valid: true, checked: 1, head: { sequenceNumber: 1n, hash: "ab" } });
+    finish({ valid: true, anchored: false, checked: 1, head: { sequenceNumber: 1n, hash: "ab" } });
     await third;
     expect(scans).toBe(2);
   });

@@ -47,6 +47,8 @@ export const EVIDENCE_CODES = [
   "proof_forbidden_flow_unreachable",
   /** A tool manifest the caller reports having bound to this deployment and verified. */
   "signed_manifest",
+  /** Signed audit checkpoints the caller reports having compared against this chain. */
+  "signed_checkpoints",
   "profile",
   "none",
 ] as const;
@@ -128,6 +130,13 @@ const INVARIANT_GATE: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
  */
 const ATTESTED_BY: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
   ["06", "untrusted_tool_not_executed"],
+  ["22", "audit_trail_integrity"],
+]);
+
+/** Each attested domain names its own evidence, so two mechanisms never share one code. */
+const ATTESTED_EVIDENCE: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([
+  ["untrusted_tool_not_executed", "signed_manifest"],
+  ["audit_trail_integrity", "signed_checkpoints"],
 ]);
 
 const EVIDENCE_OF: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([
@@ -201,14 +210,19 @@ function deriveLayerDomain(
   return { status: proven ? "proven" : "enforced", backedBy };
 }
 
-function isAttested(domainId: DomainId, invariants: InvariantReport): boolean {
+/** The evidence code of a domain's attested mechanism, when the invariant reports it verified. */
+function attestedEvidence(
+  domainId: DomainId,
+  invariants: InvariantReport,
+): EvidenceCode | undefined {
   const invariant = ATTESTED_BY.get(domainId);
-  return (
-    invariant !== undefined &&
-    invariants.invariants.some(
-      (outcome) => outcome.id === invariant && outcome.reason === "verified_mechanism",
-    )
+  if (invariant === undefined) {
+    return undefined;
+  }
+  const verified = invariants.invariants.some(
+    (outcome) => outcome.id === invariant && outcome.reason === "verified_mechanism",
   );
+  return verified ? ATTESTED_EVIDENCE.get(invariant) : undefined;
 }
 
 function deriveDeclaredDomain(
@@ -217,27 +231,27 @@ function deriveDeclaredDomain(
   invariants: InvariantReport,
 ): Derived {
   const entry = profile?.domains.find((domain) => domain.domainId === domainId);
-  const attested = isAttested(domainId, invariants);
+  const evidence = attestedEvidence(domainId, invariants);
   if (entry === undefined) {
     // An attestation is evidence the caller presents, not a claim the profile makes, so it stands
     // on its own — and stops at `enforced`, because this package checked nothing itself.
-    return attested
-      ? { status: "enforced", backedBy: ["signed_manifest"] }
-      : { status: "not_enforced", backedBy: ["none"] };
+    return evidence === undefined
+      ? { status: "not_enforced", backedBy: ["none"] }
+      : { status: "enforced", backedBy: [evidence] };
   }
   const claimed = profileStatusOf(entry);
   // Honest status, a second time: `validateProfile` already refuses `proven` outside the formally
   // verifiable domains, and the report that a regulator reads refuses to print it as well.
   const status: DomainStatus =
     claimed === "proven" && !isFormallyVerifiable(domainId) ? "enforced" : claimed;
-  if (!attested) {
+  if (evidence === undefined) {
     return { status, backedBy: ["profile"] };
   }
   // Evidence outranks a weaker claim about the same domain, the way a derived layer outranks the
   // profile entirely; it never outranks `enforced`.
   return {
     status: status === "not_enforced" || status === "specified" ? "enforced" : status,
-    backedBy: ["profile", "signed_manifest"],
+    backedBy: ["profile", evidence],
   };
 }
 

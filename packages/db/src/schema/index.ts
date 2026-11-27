@@ -1,4 +1,9 @@
 export {
+  auditCheckpoints,
+  type AuditCheckpointRow,
+  type NewAuditCheckpointRow,
+} from "./audit-checkpoints";
+export {
   auditChainLock,
   auditEvents,
   type AuditEventRow,

@@ -773,3 +773,166 @@ describe("domainCoverage: tool-manifest attestation (domain 06)", () => {
     expect(Object.isFrozen(reportOf(northStar, undefined, ATTESTED))).toBe(true);
   });
 });
+
+describe("domainCoverage: audit-integrity attestation (domain 22)", () => {
+  const ATTESTED = { attestations: { auditIntegrity: { bound: true, verified: true } } };
+  const MANIFEST_ATTESTED = { attestations: { toolManifest: { bound: true, verified: true } } };
+
+  function reasonOf(report: CoverageReport, id: string): string | undefined {
+    return report.invariants.invariants.find((outcome) => outcome.id === id)?.reason;
+  }
+
+  it("reads domain 22 as enforced and backed by signed checkpoints, with no profile", () => {
+    const report = reportOf(northStar, undefined, ATTESTED);
+    expect(entryOf(report, "22")).toEqual({
+      domainId: "22",
+      slug: "audit-evidence-integrity",
+      priority: "A",
+      status: "enforced",
+      backedBy: ["signed_checkpoints"],
+    });
+    expect(reasonOf(report, "audit_trail_integrity")).toBe("verified_mechanism");
+    // Only domain 22 moves.
+    const plain = reportOf(northStar);
+    expect(entryOf(plain, "22").status).toBe("not_enforced");
+    expect(entryOf(plain, "22").backedBy).toEqual(["none"]);
+    expect(reasonOf(plain, "audit_trail_integrity")).toBe("partial_mechanism");
+    for (const domain of DOMAIN_REGISTRY) {
+      if (domain.id !== "22") {
+        expect(entryOf(report, domain.id), domain.id).toEqual(entryOf(plain, domain.id));
+      }
+    }
+    const withProfile = reportOf(northStar, profileOf(northStar), ATTESTED);
+    expect(entryOf(withProfile, "22").backedBy).toEqual(["profile", "signed_checkpoints"]);
+    expect(entryOf(withProfile, "22").status).toBe("enforced");
+    expect(EVIDENCE_CODES).toContain("signed_checkpoints");
+    expect(CROSS_DOMAIN_INVARIANT_IDS).toContain("audit_trail_integrity");
+  });
+
+  it("never lets one mechanism's attestation vouch for another", () => {
+    // Both invariants are `platform`, so a shared flag would have made either attestation attest
+    // both domains. Each reads only its own key.
+    const manifestOnly = reportOf(northStar, undefined, MANIFEST_ATTESTED);
+    expect(entryOf(manifestOnly, "06").status).toBe("enforced");
+    expect(entryOf(manifestOnly, "06").backedBy).toEqual(["signed_manifest"]);
+    expect(entryOf(manifestOnly, "22").status).toBe("not_enforced");
+    expect(reasonOf(manifestOnly, "audit_trail_integrity")).toBe("partial_mechanism");
+
+    const auditOnly = reportOf(northStar, undefined, ATTESTED);
+    expect(entryOf(auditOnly, "22").status).toBe("enforced");
+    expect(entryOf(auditOnly, "22").backedBy).toEqual(["signed_checkpoints"]);
+    expect(entryOf(auditOnly, "06").status).toBe("not_enforced");
+    expect(reasonOf(auditOnly, "untrusted_tool_not_executed")).toBe("partial_mechanism");
+
+    // Both together: two mechanisms, two distinct evidence codes.
+    const both = reportOf(northStar, undefined, {
+      attestations: {
+        toolManifest: { bound: true, verified: true },
+        auditIntegrity: { bound: true, verified: true },
+      },
+    });
+    expect(entryOf(both, "06").backedBy).toEqual(["signed_manifest"]);
+    expect(entryOf(both, "22").backedBy).toEqual(["signed_checkpoints"]);
+    expect(reasonOf(both, "untrusted_tool_not_executed")).toBe("verified_mechanism");
+    expect(reasonOf(both, "audit_trail_integrity")).toBe("verified_mechanism");
+  });
+
+  it("attests only on a literal true for both halves", () => {
+    for (const auditIntegrity of [
+      { bound: true, verified: false },
+      { bound: false, verified: true },
+      { bound: false, verified: false },
+    ]) {
+      const report = reportOf(northStar, undefined, { attestations: { auditIntegrity } });
+      expect(entryOf(report, "22").status, JSON.stringify(auditIntegrity)).toBe("not_enforced");
+      expect(reasonOf(report, "audit_trail_integrity")).toBe("partial_mechanism");
+      expect(report.deployGate).toBe("clear");
+    }
+    for (const bad of ["true", 1, {}, [], null]) {
+      expect(
+        domainCoverage(northStar, undefined, {
+          attestations: { auditIntegrity: { bound: true, verified: bad } },
+        }),
+        JSON.stringify(bad),
+      ).toEqual({
+        ok: false,
+        code: "invalid_options",
+        path: "options.attestations.auditIntegrity.verified",
+      });
+    }
+    expect(
+      domainCoverage(northStar, undefined, { attestations: { auditIntegrity: { bound: true } } }),
+    ).toEqual({
+      ok: false,
+      code: "invalid_options",
+      path: "options.attestations.auditIntegrity.verified",
+    });
+  });
+
+  it("attests only on own data properties, not getters, prototypes or proxy traps", () => {
+    const attestation = { bound: true, verified: true };
+    const inheriting = <T extends object>(proto: T): T => Object.create(proto) as T;
+    const notAttestations: readonly unknown[] = [
+      { auditIntegrity: inheriting(attestation) },
+      inheriting({ auditIntegrity: attestation }),
+      {
+        auditIntegrity: {
+          bound: true,
+          get verified(): boolean {
+            return true;
+          },
+        },
+      },
+      {
+        auditIntegrity: new Proxy(
+          {},
+          { get: () => true, getOwnPropertyDescriptor: () => undefined },
+        ),
+      },
+    ];
+    for (const [index, attestations] of notAttestations.entries()) {
+      const result = domainCoverage(northStar, undefined, { attestations });
+      if (result.ok) {
+        expect(entryOf(result.report, "22").status, String(index)).toBe("not_enforced");
+      } else {
+        expect(result.code, String(index)).toBe("invalid_options");
+      }
+    }
+  });
+
+  it("never lifts domain 22 to proven, and clears a mandatory requirement when attested", () => {
+    const mandatory = {
+      requirements: [{ id: "m-22", status: "specified", mandatory: true, traceId: "trace-22" }],
+    };
+    const blocked = reportOf(northStar, profileOf(northStar, { "22": mandatory }));
+    expect(entryOf(blocked, "22").status).toBe("specified");
+    expect(blocked.deployGate).toBe("blocked");
+    expect(blocked.blockers).toEqual([{ reason: "mandatory_requirement_unmet", domainId: "22" }]);
+    const cleared = reportOf(northStar, profileOf(northStar, { "22": mandatory }), ATTESTED);
+    expect(entryOf(cleared, "22").status).toBe("enforced");
+    expect(cleared.deployGate).toBe("clear");
+    // A platform invariant never gates on its own: only `proof` invariants do.
+    expect(reportOf(northStar, undefined, ATTESTED).blockers).toEqual([]);
+    // 22 is not formally verifiable, so nothing reaches proven.
+    expect(FORMALLY_VERIFIABLE_IDS).not.toContain("22");
+    const claimsProven = profileOf(northStar, {
+      "22": {
+        requirements: [{ id: "p-22", status: "enforced", mandatory: true, traceId: "trace-22" }],
+      },
+    });
+    expect(entryOf(reportOf(northStar, claimsProven, ATTESTED), "22").status).toBe("enforced");
+    expect(
+      reportOf(northStar, undefined, ATTESTED).domains.every(
+        (domain) => domain.status !== "proven" || FORMALLY_VERIFIABLE_IDS.includes(domain.domainId),
+      ),
+    ).toBe(true);
+    // The embedded invariant report still matches the standalone one with the same options.
+    const standalone = crossDomainInvariants(northStar, undefined, ATTESTED);
+    if (!standalone.ok) {
+      throw new Error(standalone.code);
+    }
+    expect(canonicalJson(reportOf(northStar, undefined, ATTESTED).invariants)).toBe(
+      canonicalJson(standalone.report),
+    );
+  });
+});

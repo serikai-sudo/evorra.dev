@@ -314,6 +314,9 @@ importers:
 
   packages/evidence:
     dependencies:
+      '@mcpshield/audit':
+        specifier: workspace:*
+        version: link:../audit
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
