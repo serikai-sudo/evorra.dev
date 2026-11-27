@@ -6,6 +6,7 @@
   "description": "Policy Enforcement Point: the Cedar PDP isolated in a worker thread (deadline, crash-safety), isolated for a future Go rewrite",
   "exports": {
     ".": "./src/index.ts",
+    "./primitives": "./src/primitives.ts",
     "./worker": "./dist/worker.mjs"
   },
   "scripts": {

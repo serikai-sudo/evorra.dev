@@ -78,13 +78,19 @@ export type ResolvedPrincipal = {
 
 /**
  * Identifies the caller from transport-authenticated data. Its output is snapshotted and
- * parsed: invalid output is a deny. It has no deadline: a hanging resolver holds the request,
- * which never reaches the upstream.
+ * parsed: invalid output is a deny. A resolver that does not answer within `resolverTimeoutMs`
+ * is treated exactly like one that failed: the request is denied before it reaches the PDP.
  */
 export type PrincipalResolver = {
   resolve(input: {
     /** The request context the MCP SDK hands to the handler (`ServerContext`). */
     readonly transportContext: unknown;
+    /**
+     * Aborted when `resolverTimeoutMs` elapses and, like the upstream's signal, once the call has
+     * settled; a late answer is ignored. Abort listeners must not throw (Node reports a throwing
+     * listener as an uncaught exception).
+     */
+    readonly signal: AbortSignal;
   }): Promise<ResolvedPrincipal>;
 };
 
@@ -142,9 +148,9 @@ export type AuditEvent =
     };
 
 /**
- * A rejected or thrown `record` turns the request into a deny. Events arrive frozen. No
- * deadline: a hanging sink holds the request; the upstream is never reached before the
- * `authorize` record is accepted.
+ * A rejected or thrown `record` turns the request into a deny, and so does a `record` that does
+ * not settle within `sinkTimeoutMs`. Events arrive frozen. The upstream is never reached before
+ * the `authorize` record is accepted.
  */
 export type AuditSink = {
   record(event: AuditEvent): Promise<void>;
@@ -163,6 +169,17 @@ export type PolicyEnforcedServerConfig = {
   readonly audit: AuditSink;
   /** Integer, 1000..300000; default 30000. */
   readonly upstreamTimeoutMs?: number;
+  /** Deadline of one `principalResolver.resolve` call. Integer, 100..300000; default 30000. */
+  readonly resolverTimeoutMs?: number;
+  /** Deadline of one `audit.record` call. Integer, 100..300000; default 30000. */
+  readonly sinkTimeoutMs?: number;
+  /** Requests served at once (`tools/call` and `tools/list`). Integer, 1..100000; default 256. */
+  readonly maxInFlight?: number;
+  /**
+   * Requests waiting for a slot, in arrival order; beyond it a request is turned away at once
+   * with the fixed check-failed answer and is not audited. Integer, 0..1000000; default 1024.
+   */
+  readonly maxQueue?: number;
   /** `serverInfo.name` of `initialize`. */
   readonly serverName: string;
   /** `serverInfo.version` of `initialize`; SemVer 2.0. */

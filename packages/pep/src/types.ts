@@ -51,7 +51,10 @@ export type EnforcementPdp = PolicyEngine & {
 
 export type PepErrorCode = "invalid_config" | "worker_unavailable";
 
-/** Thrown only by `createEnforcementPdp`; the message carries the code and a field name at most. */
+/**
+ * Thrown only at construction time (`createEnforcementPdp`, `createConcurrencyLimiter`); the
+ * message carries the code and a field name at most.
+ */
 export class PepError extends Error {
   readonly code: PepErrorCode;
 

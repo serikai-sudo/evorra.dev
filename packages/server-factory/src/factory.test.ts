@@ -141,14 +141,45 @@ type Fakes = {
 type FakeOptions = {
   readonly decide?: (request: AuthzRequest) => AuthzDecision;
   readonly respond?: (input: UpstreamInput) => Promise<UpstreamToolResult>;
-  readonly resolve?: () => Promise<ResolvedPrincipal>;
+  readonly resolve?: (input: { readonly signal: AbortSignal }) => Promise<ResolvedPrincipal>;
   readonly auditFails?: (event: AuditEvent) => boolean;
+  /** The fake sink never settles for these events. */
+  readonly auditHangs?: (event: AuditEvent) => boolean;
   /** Called after an event is accepted by the fake sink. */
   readonly onEvent?: (event: AuditEvent) => void;
+  /** Called when the fake sink starts hanging on an event. */
+  readonly onHang?: (event: AuditEvent) => void;
   readonly policies?: PolicySet;
   readonly vocabulary?: ToolVocabulary;
   readonly upstreamTimeoutMs?: number;
+  readonly resolverTimeoutMs?: number;
+  readonly sinkTimeoutMs?: number;
+  readonly maxInFlight?: number;
+  readonly maxQueue?: number;
 };
+
+type Bounds = Pick<
+  PolicyEnforcedServerConfig,
+  "upstreamTimeoutMs" | "resolverTimeoutMs" | "sinkTimeoutMs" | "maxInFlight" | "maxQueue"
+>;
+
+/** Only the bounds a test sets reach the config; the others take the factory's defaults. */
+function boundsOf(options: FakeOptions): Bounds {
+  const bounds: { -readonly [K in keyof Bounds]?: number } = {};
+  for (const key of [
+    "upstreamTimeoutMs",
+    "resolverTimeoutMs",
+    "sinkTimeoutMs",
+    "maxInFlight",
+    "maxQueue",
+  ] as const) {
+    const value = options[key];
+    if (value !== undefined) {
+      bounds[key] = value;
+    }
+  }
+  return bounds;
+}
 
 function describeEvent(event: AuditEvent): string {
   const detail = event.kind === "authorize" ? `:${event.decision}` : "";
@@ -165,6 +196,7 @@ function fakes(options: FakeOptions = {}): Fakes {
   const respond = options.respond ?? (() => Promise.resolve(OK_RESULT));
   const resolve = options.resolve ?? (() => Promise.resolve(PRINCIPAL));
   const auditFails = options.auditFails ?? (() => false);
+  const auditHangs = options.auditHangs ?? (() => false);
 
   const pdp: PolicyEngine = {
     info: { backend: "cedar", backendVersion: "fake", languageVersion: "fake" },
@@ -185,6 +217,10 @@ function fakes(options: FakeOptions = {}): Fakes {
   };
   const audit: AuditSink = {
     record: (event) => {
+      if (auditHangs(event)) {
+        options.onHang?.(event);
+        return new Promise<never>(() => undefined);
+      }
       if (auditFails(event)) {
         return Promise.reject(new Error("sink down: secret-sink-detail"));
       }
@@ -195,9 +231,9 @@ function fakes(options: FakeOptions = {}): Fakes {
     },
   };
   const principalResolver: PrincipalResolver = {
-    resolve: ({ transportContext }) => {
+    resolve: ({ transportContext, signal }) => {
       contexts.push(transportContext);
-      return resolve();
+      return resolve({ signal });
     },
   };
 
@@ -216,9 +252,7 @@ function fakes(options: FakeOptions = {}): Fakes {
       audit,
       serverName: "evorra-test",
       serverVersion: "1.2.3",
-      ...(options.upstreamTimeoutMs === undefined
-        ? {}
-        : { upstreamTimeoutMs: options.upstreamTimeoutMs }),
+      ...boundsOf(options),
     },
   };
 }
@@ -313,6 +347,14 @@ describe("initialize and config", () => {
     ["upstreamTimeoutMs", 999],
     ["upstreamTimeoutMs", 300_001],
     ["upstreamTimeoutMs", 1_500.5],
+    ["resolverTimeoutMs", 99],
+    ["resolverTimeoutMs", 300_001],
+    ["sinkTimeoutMs", 99],
+    ["sinkTimeoutMs", 1_000.5],
+    ["maxInFlight", 0],
+    ["maxInFlight", 100_001],
+    ["maxQueue", -1],
+    ["maxQueue", 0.5],
   ] as const)("rejects an invalid %s (%s)", (field, value) => {
     const { config } = fakes();
     const attempt = () => createPolicyEnforcedMcpServer({ ...config, [field]: broken(value) });
@@ -1145,6 +1187,263 @@ describe("tools/call", () => {
     for (const id of ids) {
       expect(id).toMatch(UUID_V4);
     }
+  });
+});
+
+// --- Port deadlines and admission bounds --------------------------------------------------
+
+describe("port deadlines and admission bounds", () => {
+  const fakeTimers = (): void => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  };
+
+  function hold(): { readonly promise: Promise<void>; readonly release: () => void } {
+    let release: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  /** Audit events without the per-request fields, for comparing two runs byte for byte. */
+  function shapeOf(events: readonly AuditEvent[]): Record<string, unknown>[] {
+    return events.map((event) => {
+      const { requestId, ...rest } = withoutTimestamp(event);
+      expect(typeof requestId).toBe("string");
+      return rest;
+    });
+  }
+
+  it("a resolver that misses its deadline is denied exactly like a resolver that fails", async () => {
+    fakeTimers();
+    const failing = await harness({
+      resolve: () => Promise.reject(new Error("token expired")),
+    });
+    const reference = await failing.client.callTool("credit-dossier-read", DOSSIER_ARGS);
+
+    const started = hold();
+    let signal: AbortSignal | undefined;
+    let answerLate: (principal: ResolvedPrincipal) => void = () => undefined;
+    const hanging = await harness({
+      resolverTimeoutMs: 1_000,
+      resolve: (input) => {
+        signal = input.signal;
+        started.release();
+        return new Promise<ResolvedPrincipal>((resolve) => {
+          answerLate = resolve;
+        });
+      },
+    });
+    const pending = hanging.client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await pending;
+    expect(signal?.aborted).toBe(true);
+    expect(result).toEqual(CHECK_FAILED_RESULT);
+    expect(JSON.stringify(result)).toBe(JSON.stringify(reference));
+    expect(hanging.pdpCalls).toEqual([]);
+    expect(hanging.upstreamCalls).toEqual([]);
+    expect(shapeOf(hanging.events)).toEqual(shapeOf(failing.events));
+    expect(shapeOf(hanging.events)).toEqual([
+      { kind: "upstream_error", toolName: "credit-dossier-read", code: "principal_resolve_failed" },
+      { kind: "deny_response", toolName: "credit-dossier-read" },
+    ]);
+    // A principal that arrives after the deadline is ignored: no PDP call, no further events.
+    answerLate(PRINCIPAL);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hanging.pdpCalls).toEqual([]);
+    expect(hanging.events).toHaveLength(2);
+  });
+
+  it("a sink that hangs at authorize is denied at sinkTimeoutMs with the same fallback line as a failing sink", async () => {
+    fakeTimers();
+    const spy = stderrSpy();
+    const hung = hold();
+    const { client, upstreamCalls, events } = await harness({
+      sinkTimeoutMs: 1_000,
+      auditHangs: (event) => event.kind === "authorize",
+      onHang: hung.release,
+    });
+    const pending = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await hung.promise;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await pending).toEqual(DENIED_RESULT);
+    expect(upstreamCalls).toEqual([]);
+    expect(stderrLines(spy)).toEqual([
+      {
+        audit_fallback: true,
+        kind: "authorize",
+        requestId: expect.stringMatching(UUID_V4) as unknown,
+        toolName: "credit-dossier-read",
+        decision: "allow",
+        reasons: ["permit-0001"],
+        ...WHO,
+        argumentsDigest: DOSSIER_DIGEST,
+        timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown,
+      },
+    ]);
+    expect(events.map((event) => event.kind)).toEqual(["deny_response"]);
+  });
+
+  it("a sink that hangs at upstream_ok withholds the content", async () => {
+    fakeTimers();
+    const spy = stderrSpy();
+    const hung = hold();
+    const { client, upstreamCalls } = await harness({
+      sinkTimeoutMs: 1_000,
+      auditHangs: (event) => event.kind === "upstream_ok",
+      onHang: hung.release,
+    });
+    const pending = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await hung.promise;
+    await vi.advanceTimersByTimeAsync(1_000);
+    const result = await pending;
+    expect(result).toEqual(DENIED_RESULT);
+    expect(JSON.stringify(result)).not.toContain("dossier c-001");
+    expect(upstreamCalls).toHaveLength(1);
+    expect(stderrLines(spy)).toMatchObject([{ audit_fallback: true, kind: "upstream_ok" }]);
+  });
+
+  it("a sink that hangs on every event costs a request two deadlines, then denies", async () => {
+    fakeTimers();
+    const spy = stderrSpy();
+    const hung = hold();
+    const { client } = await harness({
+      sinkTimeoutMs: 1_000,
+      auditHangs: () => true,
+      onHang: hung.release,
+    });
+    let settled = false;
+    const pending = client.callTool("credit-dossier-read", DOSSIER_ARGS).then((result) => {
+      settled = true;
+      return result;
+    });
+    await hung.promise;
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The authorize record timed out; the deny_response record is now the one hanging.
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await pending).toEqual(DENIED_RESULT);
+    expect(stderrLines(spy)).toMatchObject([
+      { audit_fallback: true, kind: "authorize" },
+      { audit_fallback: true, kind: "deny_response" },
+    ]);
+  });
+
+  it("beyond maxInFlight and maxQueue a call is turned away at once: check-failed, unaudited", async () => {
+    const gate = hold();
+    const { client, contexts, pdpCalls, events } = await harness({
+      maxInFlight: 1,
+      maxQueue: 0,
+      resolve: async () => {
+        await gate.promise;
+        return PRINCIPAL;
+      },
+    });
+    const first = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await vi.waitFor(() => {
+      expect(contexts).toHaveLength(1);
+    });
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(CHECK_FAILED_RESULT);
+    expect(contexts).toHaveLength(1);
+    expect(pdpCalls).toEqual([]);
+    expect(events).toEqual([]);
+    gate.release();
+    expect(await first).toEqual({ content: OK_RESULT.content });
+    expect(events.map((event) => event.kind)).toEqual(["authorize", "upstream_ok"]);
+  });
+
+  it("a queued call waits for a slot and is served in arrival order; the queue itself is bounded", async () => {
+    const gate = hold();
+    let calls = 0;
+    const { client, contexts, events, log } = await harness({
+      maxInFlight: 1,
+      maxQueue: 1,
+      resolve: async () => {
+        calls += 1;
+        if (calls === 1) {
+          await gate.promise;
+        }
+        return PRINCIPAL;
+      },
+    });
+    const first = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await vi.waitFor(() => {
+      expect(contexts).toHaveLength(1);
+    });
+    const second = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    expect(await client.callTool("credit-dossier-read", DOSSIER_ARGS)).toEqual(CHECK_FAILED_RESULT);
+    expect(contexts).toHaveLength(1);
+    gate.release();
+    expect(await first).toEqual({ content: OK_RESULT.content });
+    expect(await second).toEqual({ content: OK_RESULT.content });
+    expect(contexts).toHaveLength(2);
+    expect(events.map((event) => event.kind)).toEqual([
+      "authorize",
+      "upstream_ok",
+      "authorize",
+      "upstream_ok",
+    ]);
+    expect(at(events, 0).requestId).toBe(at(events, 1).requestId);
+    expect(at(events, 2).requestId).toBe(at(events, 3).requestId);
+    // The first request's upstream ran before the second request reached the PDP.
+    expect(log.indexOf(`execute:${at(events, 0).requestId}`)).toBeLessThan(
+      log.lastIndexOf("pdp:allow"),
+    );
+  });
+
+  it("a request cancelled while waiting in the queue is never admitted", async () => {
+    const gate = hold();
+    const { client, contexts, events } = await harness({
+      maxInFlight: 1,
+      maxQueue: 1,
+      resolve: async () => {
+        await gate.promise;
+        return PRINCIPAL;
+      },
+    });
+    const first = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await vi.waitFor(() => {
+      expect(contexts).toHaveLength(1);
+    });
+    const { id } = await client.start("tools/call", {
+      name: "credit-dossier-read",
+      arguments: DOSSIER_ARGS,
+    });
+    await client.notify("notifications/cancelled", { requestId: id });
+    gate.release();
+    expect(await first).toEqual({ content: OK_RESULT.content });
+    await vi.waitFor(() => {
+      expect(events).toHaveLength(2);
+    });
+    // The freed slot is handed over on the microtask queue; drain two macrotask turns on top.
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(contexts).toHaveLength(1);
+    expect(events.map((event) => event.kind)).toEqual(["authorize", "upstream_ok"]);
+  });
+
+  it("tools/list shares the admission bound and answers an empty list when turned away", async () => {
+    const gate = hold();
+    const { client, contexts } = await harness({
+      maxInFlight: 1,
+      maxQueue: 0,
+      resolve: async () => {
+        await gate.promise;
+        return PRINCIPAL;
+      },
+    });
+    const first = client.callTool("credit-dossier-read", DOSSIER_ARGS);
+    await vi.waitFor(() => {
+      expect(contexts).toHaveLength(1);
+    });
+    expect(await client.listToolNames()).toEqual([]);
+    expect(contexts).toHaveLength(1);
+    gate.release();
+    expect(await first).toEqual({ content: OK_RESULT.content });
+    expect(await client.listToolNames()).toContain("credit-dossier-read");
   });
 });
 

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { createConcurrencyLimiter, withDeadline } from "@mcpshield/pep/primitives";
 import {
   buildAuthzSchemaV1,
   snapshotPlainData,
@@ -65,6 +66,16 @@ const LIMITS = Object.freeze({
 } as const);
 
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30_000;
+/**
+ * Port deadlines and admission bounds. The defaults are finite but far beyond what a legitimate
+ * deployment reaches: a hanging resolver or sink becomes the ordinary failure of that port, and
+ * a flood is turned away instead of consuming memory.
+ */
+const DEFAULT_RESOLVER_TIMEOUT_MS = 30_000;
+const DEFAULT_SINK_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_IN_FLIGHT = 256;
+const DEFAULT_MAX_QUEUE = 1_024;
+const portTimeoutSchema = z.int().min(100).max(300_000);
 
 /** MCP tool-name rule; also keeps names safe as Cedar literals and in audit records. */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -114,6 +125,10 @@ export type ServerFactoryConfigField =
   | "principalResolver"
   | "audit"
   | "upstreamTimeoutMs"
+  | "resolverTimeoutMs"
+  | "sinkTimeoutMs"
+  | "maxInFlight"
+  | "maxQueue"
   | "serverName"
   | "serverVersion";
 
@@ -377,9 +392,27 @@ type ValidatedConfig = {
   readonly principalResolver: PrincipalResolver;
   readonly audit: AuditSink;
   readonly upstreamTimeoutMs: number;
+  readonly resolverTimeoutMs: number;
+  readonly sinkTimeoutMs: number;
+  readonly maxInFlight: number;
+  readonly maxQueue: number;
   readonly serverName: string;
   readonly serverVersion: string;
 };
+
+/** `undefined` takes the default; anything else must satisfy the schema. */
+function parseBound(
+  schema: z.ZodType<number>,
+  value: unknown,
+  fallback: number,
+  field: ServerFactoryConfigField,
+): number {
+  const bound = value === undefined ? fallback : parsePlain(schema, value);
+  if (bound === undefined) {
+    throw new ServerFactoryError(field);
+  }
+  return bound;
+}
 
 function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
   const raw: unknown = config;
@@ -420,6 +453,30 @@ function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
   if (upstreamTimeoutMs === undefined) {
     throw new ServerFactoryError("upstreamTimeoutMs");
   }
+  const resolverTimeoutMs = parseBound(
+    portTimeoutSchema,
+    config.resolverTimeoutMs,
+    DEFAULT_RESOLVER_TIMEOUT_MS,
+    "resolverTimeoutMs",
+  );
+  const sinkTimeoutMs = parseBound(
+    portTimeoutSchema,
+    config.sinkTimeoutMs,
+    DEFAULT_SINK_TIMEOUT_MS,
+    "sinkTimeoutMs",
+  );
+  const maxInFlight = parseBound(
+    z.int().min(1).max(100_000),
+    config.maxInFlight,
+    DEFAULT_MAX_IN_FLIGHT,
+    "maxInFlight",
+  );
+  const maxQueue = parseBound(
+    z.int().min(0).max(1_000_000),
+    config.maxQueue,
+    DEFAULT_MAX_QUEUE,
+    "maxQueue",
+  );
 
   const vocabulary = parsePlain(vocabularySchema, config.vocabulary);
   if (vocabulary === undefined) {
@@ -458,6 +515,10 @@ function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
     principalResolver: config.principalResolver,
     audit: config.audit,
     upstreamTimeoutMs,
+    resolverTimeoutMs,
+    sinkTimeoutMs,
+    maxInFlight,
+    maxQueue,
     serverName,
     serverVersion,
   };
@@ -482,27 +543,36 @@ function createHandlers(config: ValidatedConfig) {
   const { audit, pdp, upstream, principalResolver, tools, bundle } = config;
   const visibleTo = buildToolVisibility(bundle.policies, [...tools.keys()]);
 
+  /**
+   * A sink that rejects, throws or does not settle within `sinkTimeoutMs` fails the record the
+   * same way: the request ends in a deny and the event goes to the stderr fallback line.
+   */
   async function record(scope: RequestScope, event: AuditEvent): Promise<boolean> {
     deepFreeze(event);
-    try {
-      await audit.record(event);
+    const outcome = await withDeadline(() => audit.record(event), {
+      timeoutMs: config.sinkTimeoutMs,
+    });
+    if (outcome.ok) {
       return true;
-    } catch {
-      scope.auditFailed = true;
-      writeAuditFallback(event);
-      return false;
     }
+    scope.auditFailed = true;
+    writeAuditFallback(event);
+    return false;
   }
 
+  /** A resolver that fails, answers badly or misses `resolverTimeoutMs` yields no principal. */
   async function resolvePrincipal(
     transportContext: unknown,
   ): Promise<ResolvedPrincipal | undefined> {
-    try {
-      const resolved: unknown = await principalResolver.resolve({ transportContext });
-      return parsePlain(principalSchema, resolved);
-    } catch {
+    const outcome = await withDeadline(
+      (signal) => principalResolver.resolve({ transportContext, signal }),
+      { timeoutMs: config.resolverTimeoutMs },
+    );
+    if (!outcome.ok) {
       return undefined;
     }
+    const resolved: unknown = outcome.value;
+    return parsePlain(principalSchema, resolved);
   }
 
   /** Every denial is recorded as `deny_response`; an audit failure always ends in `denied`. */
@@ -787,11 +857,27 @@ export function createPolicyEnforcedMcpServer(config: PolicyEnforcedServerConfig
   const validated = validateConfig(config);
   const { callTool, listTools } = createHandlers(validated);
 
+  // One admission bound per server: `maxInFlight` requests run, `maxQueue` wait in arrival
+  // order, the rest are turned away at once. A request turned away, or cancelled by its client
+  // while waiting, was never admitted: no request id, no resolver, no PDP, no audit record.
+  const limiter = createConcurrencyLimiter({
+    maxInFlight: validated.maxInFlight,
+    maxQueue: validated.maxQueue,
+  });
+
   const mcp = new McpServer({ name: validated.serverName, version: validated.serverVersion });
   mcp.server.registerCapabilities({ tools: {} });
-  mcp.server.setRequestHandler("tools/list", (_request, ctx) => listTools(ctx));
-  mcp.server.setRequestHandler("tools/call", (request, ctx) =>
-    callTool(request.params.name, request.params.arguments, ctx, ctx.mcpReq.signal),
-  );
+  mcp.server.setRequestHandler("tools/list", async (_request, ctx) => {
+    const admitted = await limiter.run(() => listTools(ctx));
+    return admitted.ok ? admitted.value : { tools: [] };
+  });
+  mcp.server.setRequestHandler("tools/call", async (request, ctx) => {
+    const admitted = await limiter.run(() =>
+      ctx.mcpReq.signal.aborted
+        ? failure(RESPONSE_TEXT.denied)
+        : callTool(request.params.name, request.params.arguments, ctx, ctx.mcpReq.signal),
+    );
+    return admitted.ok ? admitted.value : failure(RESPONSE_TEXT.checkFailed);
+  });
   return mcp;
 }
