@@ -3,17 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Identity provider integration and principals (stub, step 0)",
+  "description": "Identity and delegation: Ed25519 identity tokens and a trusted principal resolver that refuses token passthrough",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/config": "workspace:*",
+    "@mcpshield/security-ir": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
-    "@mcpshield/config": "workspace:*",
+    "@mcpshield/server-factory": "workspace:*",
+    "@types/node": "catalog:",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
