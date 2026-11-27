@@ -340,16 +340,35 @@ importers:
         version: 5.9.3
 
   packages/pep:
+    dependencies:
+      '@cedar-policy/cedar-wasm':
+        specifier: 4.15.0
+        version: 4.15.0
+      '@mcpshield/policy-engine':
+        specifier: workspace:*
+        version: link:../policy-engine
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   packages/policy-compiler:
     dependencies:

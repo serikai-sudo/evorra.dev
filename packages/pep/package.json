@@ -3,17 +3,28 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Policy Enforcement Point, isolated for a future Go rewrite (stub, step 0)",
+  "description": "Policy Enforcement Point: the Cedar PDP isolated in a worker thread (deadline, crash-safety), isolated for a future Go rewrite",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./worker": "./dist/worker.mjs"
   },
   "scripts": {
+    "build": "node src/build-worker.ts",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.15.0",
+    "@mcpshield/policy-engine": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
+    "@types/node": "catalog:",
+    "esbuild": "0.28.2",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
