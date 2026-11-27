@@ -1,4 +1,7 @@
 {
   "extends": "@mcpshield/config/tsconfig.base.json",
-  "include": ["src"]
+  "include": ["src", "*.config.ts"],
+  "compilerOptions": {
+    "types": ["node"]
+  }
 }

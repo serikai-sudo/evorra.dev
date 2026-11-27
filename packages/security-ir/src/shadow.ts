@@ -270,7 +270,8 @@ function parseToolArguments(
 
 type ParsedCall = z.infer<typeof shadowCallSchema>;
 
-type ParsedRecord =
+/** A parsed resolver record: the shell, plus the arguments judged separately (shared with the twin). */
+export type ParsedShadowCall =
   | {
       readonly ok: true;
       readonly call: ParsedCall;
@@ -302,7 +303,7 @@ function shellOf(record: object): Record<string, unknown> | undefined {
  * as the factory would (its own snapshot of `requestedArguments` fails the same way), while a
  * shell the resolver schema rejects is skipped with a value-free path.
  */
-function parseRecord(record: unknown): ParsedRecord {
+export function parseShadowCall(record: unknown): ParsedShadowCall {
   try {
     if (typeof record !== "object" || record === null || Array.isArray(record)) {
       return { ok: false, path: "record" };
@@ -344,7 +345,8 @@ function parseRecord(record: unknown): ParsedRecord {
   }
 }
 
-type ParsedLog = { readonly ok: true; readonly records: readonly ParsedRecord[] } | ShadowFailure;
+type ParsedLog =
+  { readonly ok: true; readonly records: readonly ParsedShadowCall[] } | ShadowFailure;
 
 function parseLog(log: unknown, maxRecords: number): ParsedLog {
   const invalid: ParsedLog = { ok: false, code: "invalid_log", path: "log" };
@@ -352,13 +354,13 @@ function parseLog(log: unknown, maxRecords: number): ParsedLog {
     if (!Array.isArray(log) || log.length > maxRecords) {
       return invalid;
     }
-    const records: ParsedRecord[] = [];
+    const records: ParsedShadowCall[] = [];
     for (let index = 0; index < log.length; index += 1) {
       // Holes and accessors are not records.
       const descriptor = Object.getOwnPropertyDescriptor(log, String(index));
       records.push(
         descriptor !== undefined && "value" in descriptor
-          ? parseRecord(descriptor.value)
+          ? parseShadowCall(descriptor.value)
           : { ok: false, path: "record" },
       );
     }
@@ -409,13 +411,14 @@ function parseIr(
 
 // --- Replay -------------------------------------------------------------------------------------
 
-type Policy = {
+/** An IR with its tools and branches indexed for replay (shared with the twin). */
+export type ShadowPolicy = {
   readonly ir: SecurityPolicyIR;
   readonly tools: ReadonlyMap<string, ToolDecl>;
   readonly branches: ReadonlySet<string>;
 };
 
-function policyOf(ir: SecurityPolicyIR): Policy {
+export function policyOf(ir: SecurityPolicyIR): ShadowPolicy {
   return {
     ir,
     tools: new Map(
@@ -428,53 +431,80 @@ function policyOf(ir: SecurityPolicyIR): Policy {
 }
 
 /** Names a report may echo: declared in some policy under consideration; everything else is a placeholder. */
-type Declared = {
+export type Declared = {
   readonly tools: ReadonlySet<string>;
   readonly branches: ReadonlySet<string>;
 };
 
-function declaredOf(...policies: readonly Policy[]): Declared {
+export function declaredOf(...policies: readonly ShadowPolicy[]): Declared {
   return {
     tools: new Set(policies.flatMap((policy) => [...policy.tools.keys()])),
     branches: new Set(policies.flatMap((policy) => [...policy.branches])),
   };
 }
 
-function toolLabel(requested: unknown, declared: Declared): string {
+export function toolLabel(requested: unknown, declared: Declared): string {
   return typeof requested === "string" && declared.tools.has(requested)
     ? requested
     : UNKNOWN_TOOL_LABEL;
 }
 
-/** The factory's order: unknown tool (a non-string name included), then arguments, then the policy. */
-function replayCall(policy: Policy, record: Extract<ParsedRecord, { ok: true }>): CallVerdict {
+/** The steps before the policy, in the factory's order; `ready` carries the request the PDP judges. */
+export type PreparedCall =
+  | { readonly kind: "unknown_tool" }
+  | { readonly kind: "invalid_arguments"; readonly tool: ToolDecl }
+  | { readonly kind: "ready"; readonly tool: ToolDecl; readonly request: IRRequest };
+
+/** The factory's order: unknown tool (a non-string name included), then arguments; then the policy may run. */
+export function prepareCall(
+  policy: ShadowPolicy,
+  record: Extract<ParsedShadowCall, { ok: true }>,
+): PreparedCall {
   const requested: unknown = record.call.tool;
   const tool = typeof requested === "string" ? policy.tools.get(requested) : undefined;
   if (tool === undefined) {
-    return { verdict: "would_deny", reason: "unknown_tool" };
+    return { kind: "unknown_tool" };
   }
   const args = record.arguments.ok ? parseToolArguments(record.arguments.value, tool) : undefined;
   if (args === undefined) {
-    return { verdict: "would_deny", reason: "invalid_arguments" };
+    return { kind: "invalid_arguments", tool };
   }
   const { principal, context } = record.call;
-  const request: IRRequest = {
-    agentLabels: principal.agentLabels,
-    ...(principal.actor === undefined
-      ? {}
-      : { actor: { roles: principal.actor.roles, branch: principal.actor.branch } }),
-    action: "invoke",
-    target: { kind: "tool", tool: tool.id },
-    facts: { targetBranch: context.branch, targetDataClass: context.dataClass, hour: context.hour },
-    arguments: args,
+  return {
+    kind: "ready",
+    tool,
+    request: {
+      agentLabels: principal.agentLabels,
+      ...(principal.actor === undefined
+        ? {}
+        : { actor: { roles: principal.actor.roles, branch: principal.actor.branch } }),
+      action: "invoke",
+      target: { kind: "tool", tool: tool.id },
+      facts: {
+        targetBranch: context.branch,
+        targetDataClass: context.dataClass,
+        hour: context.hour,
+      },
+      arguments: args,
+    },
   };
-  const decision = evaluateIR(policy.ir, request);
+}
+
+function replayCall(
+  policy: ShadowPolicy,
+  record: Extract<ParsedShadowCall, { ok: true }>,
+): CallVerdict {
+  const prepared = prepareCall(policy, record);
+  if (prepared.kind !== "ready") {
+    return { verdict: "would_deny", reason: prepared.kind };
+  }
+  const decision = evaluateIR(policy.ir, prepared.request);
   return decision.decision === "allow"
     ? { verdict: "would_allow", rules: decision.rules }
     : { verdict: "would_deny", reason: "policy", rules: decision.rules };
 }
 
-function contextOf(call: ParsedCall, declared: Declared): ShadowCallContext {
+export function contextOf(call: ParsedCall, declared: Declared): ShadowCallContext {
   return {
     branch: declared.branches.has(call.context.branch)
       ? call.context.branch

@@ -85,6 +85,21 @@ export {
   UNKNOWN_TOOL_LABEL,
 } from "./shadow";
 export {
+  type DatabaseLayer,
+  type DataFlowLayer,
+  type LayerStatus,
+  type NetworkLayer,
+  type PolicyLayer,
+  type ReachedSink,
+  type RuleEnforcementRow,
+  type Scenario,
+  simulateScenario,
+  type SimulationResult,
+  type TwinErrorCode,
+  type TwinFailure,
+  type TwinReport,
+} from "./twin";
+export {
   buildRule,
   hostSchema,
   type IRValidation,
