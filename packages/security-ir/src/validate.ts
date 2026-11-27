@@ -72,7 +72,7 @@ const IPV4_PATTERN = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d
 const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
 
 /** The eight 16-bit groups of an IPv6 literal (no embedded IPv4, no zone index), or undefined. */
-function parseIpv6(host: string): number[] | undefined {
+export function parseIpv6(host: string): number[] | undefined {
   if (!host.includes(":") || host.length > 39) {
     return undefined;
   }

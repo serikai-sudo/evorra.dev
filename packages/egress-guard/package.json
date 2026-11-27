@@ -3,17 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Outbound network control for generated servers (stub, step 0)",
+  "description": "Outbound network control for generated servers: deny-by-default egress decisions over a NetworkPolicySpec",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/security-ir": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
+    "@mcpshield/policy-compiler": "workspace:*",
+    "@types/node": "catalog:",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

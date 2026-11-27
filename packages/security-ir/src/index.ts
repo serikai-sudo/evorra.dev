@@ -5,7 +5,13 @@
  * Nothing here throws to the caller: every entry point returns a result with fixed codes and no
  * policy or data literals.
  */
-export { canonicalJson, contentId } from "./canonical";
+export {
+  canonicalJson,
+  contentId,
+  isSafeText,
+  type PlainSnapshot,
+  snapshotPlain,
+} from "./canonical";
 export { CHECK_LATTICE_BUDGET, crossLayerCheck } from "./cross-layer";
 export {
   classesRestrictedByDeny,
@@ -35,7 +41,19 @@ export {
   type IRDecision,
   type IRRequest,
 } from "./semantics";
-export { buildRule, validateIR, type IRValidation, type RuleContent } from "./validate";
+export {
+  buildRule,
+  hostSchema,
+  type IRValidation,
+  isLoopbackHost,
+  isValidHost,
+  parseIpv6,
+  portSchema,
+  protocolSchema,
+  type RuleContent,
+  validateIR,
+  zoneSchema,
+} from "./validate";
 export type {
   ArgumentDecl,
   ArgumentTest,
