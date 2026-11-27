@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./primitives": "./src/primitives.ts",
+    "./testing": "./src/testing/index.ts",
     "./worker": "./dist/worker.mjs"
   },
   "scripts": {

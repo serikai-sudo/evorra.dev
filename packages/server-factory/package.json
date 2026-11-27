@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Policy-enforced MCP servers: every tool call passes the PDP and the audit sink first",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./hardened": "./src/hardened.ts"
   },
   "scripts": {
     "lint": "eslint .",

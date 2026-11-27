@@ -129,6 +129,8 @@ export type ServerFactoryConfigField =
   | "sinkTimeoutMs"
   | "maxInFlight"
   | "maxQueue"
+  /** Thrown only by `createHardenedMcpServer` (`./hardened`), never by the factory itself. */
+  | "worker"
   | "serverName"
   | "serverVersion";
 
