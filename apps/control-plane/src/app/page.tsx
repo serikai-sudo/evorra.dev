@@ -13,9 +13,6 @@ import { BrandMark } from "@/components/nav-icons";
  * deployment: the verify slab below carries example output and says so on its own face. A page
  * that printed a real verdict for a visitor with no account would be printing it for a server
  * they cannot check.
- *
- * The calls to action point at the console. They become "Sign in" when the sign in page exists,
- * which is the next step; linking to a page that is not there yet would be worse than waiting.
  */
 
 const STEPS: readonly { readonly n: string; readonly title: string; readonly body: string }[] = [
@@ -91,10 +88,10 @@ export default function LandingPage(): JSX.Element {
             Docs
           </Link>
           <Link
-            href="/policies"
+            href="/signin"
             className="rounded-lg bg-accent px-4 py-2 font-medium text-beige-surface hover:bg-accent-strong"
           >
-            Open the console
+            Sign in
           </Link>
         </nav>
       </header>
@@ -111,10 +108,10 @@ export default function LandingPage(): JSX.Element {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
-              href="/policies"
+              href="/signin"
               className="rounded-lg bg-accent px-5 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong"
             >
-              Open the console
+              Sign in
             </Link>
             <Link
               href="/docs"
@@ -177,8 +174,8 @@ export default function LandingPage(): JSX.Element {
       <footer className="border-t border-beige-line px-10 py-7 text-[13px] text-ink-soft">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <span>evorra · self-hosted policy to MCP security platform</span>
-          <Link href="/policies" className="font-medium text-accent">
-            Open the console
+          <Link href="/signin" className="font-medium text-accent">
+            Sign in
           </Link>
         </div>
       </footer>

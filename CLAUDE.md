@@ -87,7 +87,8 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 - **`any` запрещён**: `no-explicit-any` + все `no-unsafe-*` = error (`typescript-eslint` `strictTypeChecked`). Неизвестные данные — `unknown` + zod.
 - **Только named exports.** Default export разрешён исключительно там, где его требует фреймворк/инструмент (список в `packages/config/eslint/base.js` → `frameworkDefaultExportFiles`):
   - Next.js special files: `src/app/**/{page,layout,loading,error,not-found,template,default,global-error}.tsx`;
-  - конфиги инструментов: `*.config.{ts,js,mjs}`, `eslint.config.js`, `packages/config/prettier/index.js`.
+  - конфиги инструментов: `*.config.{ts,js,mjs}`, `eslint.config.js`, `packages/config/prettier/index.js`;
+  - `e2e/global-setup.ts`: Playwright загружает его по пути и вызывает default export.
     Расширять список можно только с обоснованием здесь.
 - **kebab-case** для файлов и папок (`eslint-plugin-check-file`). Средние расширения допустимы: `health.controller.ts`, `slug.test.ts`.
   Исключение — папки `apps/control-plane/src/app/**`: там пресет `NEXT_JS_APP_ROUTER_CASE` (динамические сегменты `[id]`, группы, private folders), потому что имена задаёт роутер Next. Остальные папки `src` и `e2e` — kebab-case.

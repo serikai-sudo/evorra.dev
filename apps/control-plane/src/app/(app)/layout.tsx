@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
 import { AppShell, type NavEntry, type ShellOperator } from "@/components/app-shell";
@@ -12,8 +13,9 @@ import type { OperatorRoleName } from "@mcpshield/ui/components/role-chip";
  * Server Component on Node, and every screen under this group passes through it, so it is a real
  * choke point rather than a convenience.
  *
- * Step 2 adds the redirect to the sign in page. Until that page exists, an unauthenticated
- * visitor sees the screens with no operator in the footer, which is what they see today.
+ * A visitor with no valid session goes to the sign in page, and so does one whose deployment
+ * cannot authenticate anybody: that page carries the reason, and a screen that rendered the
+ * reason itself would be a protected screen served to someone who never signed in.
  */
 
 /** Every item, with the weakest role that may use it. */
@@ -31,16 +33,18 @@ export default async function AppLayout({
   children,
 }: Readonly<{ children: ReactNode }>): Promise<JSX.Element> {
   const state = await readSession();
-  const session = state.kind === "signed_in" ? state.session : undefined;
+  if (state.kind !== "signed_in") {
+    redirect("/signin");
+  }
+  const session = state.session;
 
-  // No session yet means the reviewer view: the least a signed-in person could see. It never
-  // shows more than a real role would, and step 2 replaces it with a redirect.
-  const nav = NAV.filter((item) =>
-    session === undefined ? item.needs === "reviewer" : hasRole(session, item.needs),
-  ).map(({ id, label, href }) => ({ id, label, href }));
+  const nav = NAV.filter((item) => hasRole(session, item.needs)).map(({ id, label, href }) => ({
+    id,
+    label,
+    href,
+  }));
 
-  const operator: ShellOperator | undefined =
-    session === undefined ? undefined : { email: session.email, role: session.role };
+  const operator: ShellOperator = { email: session.email, role: session.role };
 
   return (
     <AppShell nav={nav} operator={operator}>

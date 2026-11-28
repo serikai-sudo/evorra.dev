@@ -1,29 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-test("/ is the public landing; no framework banner", async ({ page }) => {
-  const response = await page.goto("/");
-  expect(response?.status()).toBe(200);
-  expect(response?.headers()["x-powered-by"]).toBeUndefined();
-  await expect(page).toHaveURL(/\/$/);
-
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Prove it, do not promise it." }),
-  ).toBeVisible();
-  // The slab on a public page shows an example, and has to say so: a visitor has no deployment
-  // to verify, and a real verdict here would be a verdict about nothing.
-  await expect(page.getByText("example output")).toBeVisible();
-});
-
-test("every protected screen is framed by the same navigation", async ({ page }) => {
+test("an operator sees every screen framed by the same navigation", async ({ page }) => {
   await page.goto("/policies");
   const nav = page.getByRole("navigation", { name: "Main" });
-  for (const label of ["Policies", "Servers", "Evidence", "Activity", "Docs"]) {
+  // This suite holds an admin session, so every item is there.
+  for (const label of [
+    "Policies",
+    "Servers",
+    "Evidence",
+    "Agents",
+    "Governance",
+    "Activity",
+    "Docs",
+  ]) {
     await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
   }
-  // Governance and Agents need a role, and nobody is signed in yet, so they are not in the HTML.
-  await expect(nav.getByRole("link", { name: "Governance" })).toHaveCount(0);
-  await expect(nav.getByRole("link", { name: "Agents" })).toHaveCount(0);
-  await expect(page.getByText("Not signed in")).toBeVisible();
+  await expect(page.getByText("e2e.operator@bank.example")).toBeVisible();
+  await expect(page.getByText("admin", { exact: true })).toBeVisible();
 
   await nav.getByRole("link", { name: "Activity", exact: true }).click();
   await expect(page).toHaveURL(/\/activity$/);

@@ -17,6 +17,8 @@ export const frameworkDefaultExportFiles = [
   "**/*.config.{js,mjs,cjs,ts,mts}",
   "**/prettier/index.js",
   "**/src/app/**/{page,layout,loading,error,not-found,template,default,global-error}.tsx",
+  // Playwright loads `globalSetup` by path and calls its default export.
+  "**/e2e/global-setup.ts",
 ];
 
 export const ignoredPaths = [

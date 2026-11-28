@@ -9,6 +9,7 @@ import { usePathname } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
 import { BrandMark, NavIcon, type NavIconName } from "./nav-icons";
+import { SignOutButton } from "./sign-out-button";
 
 /**
  * The frame every protected screen sits in: navigation on the left, the screen on the right.
@@ -84,9 +85,9 @@ export function AppShell({
 
         <div className="border-t border-beige-line px-5 py-4">
           {operator === undefined ? (
-            // Nobody can sign in until the next step, so the footer states the fact rather than
-            // offering a link to a page that is not there.
-            <span className="text-[12.5px] text-ink-soft">Not signed in</span>
+            <Link href="/signin" className="text-[13px] font-medium text-accent">
+              Sign in
+            </Link>
           ) : (
             <>
               <div className="flex items-center gap-2.5">
@@ -102,9 +103,7 @@ export function AppShell({
               </div>
               <div className="mt-2.5 flex items-center justify-between">
                 <RoleChip role={operator.role} />
-                <Link href="/signout" className="text-[12px] text-ink-soft hover:text-ink">
-                  Sign out
-                </Link>
+                <SignOutButton />
               </div>
             </>
           )}

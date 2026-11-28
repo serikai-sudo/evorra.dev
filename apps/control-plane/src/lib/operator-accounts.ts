@@ -1,0 +1,73 @@
+import { operatorAccounts, type Database } from "@mcpshield/db";
+import { eq } from "drizzle-orm";
+
+/**
+ * Reads of `operator_accounts`. The password hash and the wrapped TOTP seed leave this module
+ * only towards the two functions in `@mcpshield/identity` that consume them, and never towards a
+ * page, a log or a response body.
+ */
+
+export type OperatorAccount = {
+  readonly sub: string;
+  readonly email: string;
+  readonly passwordHash: string;
+  readonly totpSecret: Uint8Array;
+  readonly roles: readonly string[];
+  readonly active: boolean;
+};
+
+/**
+ * One identity, one spelling. The register stores the address lower case and NFC composed, and
+ * the token schema refuses any other form, because four eyes is decided by comparing two of these
+ * strings: `a@bank.example` and `A@bank.example` would be two accounts for one person, and that
+ * person could approve their own change while the record claimed there were two.
+ *
+ * Normalising the submitted address rather than rejecting it is right here: a person typing their
+ * own address in a form is not an attack, and the value is only ever used to look a row up.
+ */
+export function canonicalSubject(raw: unknown): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const canonical = raw.trim().toLowerCase().normalize("NFC");
+  if (canonical.length === 0 || canonical.length > 256 || !canonical.includes("@")) {
+    return undefined;
+  }
+  // No control characters, no bidi marks: this string reaches the audit trail an operator reads.
+  if (/[\p{Cc}\p{Cf}]/u.test(canonical)) {
+    return undefined;
+  }
+  return canonical;
+}
+
+export async function findOperatorAccount(
+  db: Database,
+  sub: string,
+): Promise<OperatorAccount | undefined> {
+  const rows = await db
+    .select({
+      sub: operatorAccounts.sub,
+      email: operatorAccounts.email,
+      passwordHash: operatorAccounts.passwordHash,
+      totpSecret: operatorAccounts.totpSecret,
+      roles: operatorAccounts.roles,
+      active: operatorAccounts.active,
+    })
+    .from(operatorAccounts)
+    .where(eq(operatorAccounts.sub, sub))
+    .limit(1);
+  const row = rows[0];
+  if (row === undefined) {
+    return undefined;
+  }
+  return {
+    sub: row.sub,
+    email: row.email,
+    passwordHash: row.passwordHash,
+    totpSecret: row.totpSecret,
+    roles: Array.isArray(row.roles)
+      ? row.roles.filter((r): r is string => typeof r === "string")
+      : [],
+    active: row.active,
+  };
+}
