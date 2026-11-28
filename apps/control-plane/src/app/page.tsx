@@ -1,5 +1,187 @@
-import { redirect } from "next/navigation";
+import { Card } from "@mcpshield/ui/components/card";
+import { CosmosPanel } from "@mcpshield/ui/components/cosmos-panel";
+import { MonoLabel } from "@mcpshield/ui/components/mono-label";
+import { StatusPill } from "@mcpshield/ui/components/status-pill";
+import { VerifySlab, type VerifyLine } from "@mcpshield/ui/components/verify-slab";
+import Link from "next/link";
+import type { JSX } from "react";
 
-export default function HomePage(): never {
-  redirect("/policies");
+import { BrandMark } from "@/components/nav-icons";
+
+/**
+ * The public page. Everything on it is a claim about the product, so nothing on it reads a live
+ * deployment: the verify slab below carries example output and says so on its own face. A page
+ * that printed a real verdict for a visitor with no account would be printing it for a server
+ * they cannot check.
+ *
+ * The calls to action point at the console. They become "Sign in" when the sign in page exists,
+ * which is the next step; linking to a page that is not there yet would be worse than waiting.
+ */
+
+const STEPS: readonly { readonly n: string; readonly title: string; readonly body: string }[] = [
+  {
+    n: "01",
+    title: "Write the rule",
+    body: "One sentence from your security team, in the words they already use.",
+  },
+  {
+    n: "02",
+    title: "Compile to Cedar",
+    body: "A model proposes; the compiler verifies and rejects anything it cannot prove.",
+  },
+  {
+    n: "03",
+    title: "Lower to four layers",
+    body: "Policy, database, network and data flow, all derived from one representation.",
+  },
+  {
+    n: "04",
+    title: "Attack it",
+    body: "Twenty attacks run against the real server before it may be deployed.",
+  },
+  {
+    n: "05",
+    title: "Sign the evidence",
+    body: "A passport a regulator checks offline, without trusting the system that made it.",
+  },
+];
+
+const DEMO_LINES: readonly VerifyLine[] = [
+  { label: "signature", status: "ok", detail: "ed25519 · key 8f2c41ab" },
+  { label: "ir address", status: "ok", detail: "ir-4d9e07c1" },
+  { label: "four layers", status: "ok", detail: "cedar · db · network · flow" },
+  { label: "cross-layer", status: "ok", detail: "consistent · fully enforced" },
+  { label: "20 attacks", status: "ok", detail: "20/20 defeated · 0 vacuous" },
+  { label: "nested sigs", status: "ok", detail: "tool-manifest · checkpoint" },
+  { label: "coverage map", status: "ok", detail: "4 proven · 4 enforced · 17 open" },
+  { label: "honest-status", status: "ok", detail: 'no false "proven"' },
+];
+
+const PROOFS: readonly { readonly title: string; readonly body: string }[] = [
+  {
+    title: "Deny by default",
+    body: "No rule permits it, so it does not happen. There is no mode where that is relaxed.",
+  },
+  {
+    title: "Every call is in one chain",
+    body: "An agent's tool call and an operator's approval sit in the same log, in order.",
+  },
+  {
+    title: "Four eyes in the schema",
+    body: "The database refuses a policy version whose author approved it. Not a convention.",
+  },
+  {
+    title: "Proven means proven",
+    body: "Only domains with a method a prover can exhaust may say so. The rest say what they are.",
+  },
+];
+
+export default function LandingPage(): JSX.Element {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="flex items-center justify-between px-10 py-6">
+        <div className="flex items-center gap-2.5 text-accent">
+          <BrandMark size={24} />
+          <span className="font-display text-[20px] font-bold tracking-[-0.02em] text-ink-strong">
+            evorra
+          </span>
+        </div>
+        <nav aria-label="Main" className="flex items-center gap-7 text-[13.5px] text-ink-muted">
+          <Link href="/docs" className="hover:text-ink">
+            Docs
+          </Link>
+          <Link
+            href="/policies"
+            className="rounded-lg bg-accent px-4 py-2 font-medium text-beige-surface hover:bg-accent-strong"
+          >
+            Open the console
+          </Link>
+        </nav>
+      </header>
+
+      <main className="flex-1 px-10 pb-16">
+        <CosmosPanel className="px-10 py-16 md:px-16 md:py-20">
+          <MonoLabel tone="cosmos">self-hosted · air-gapped</MonoLabel>
+          <h1 className="mt-5 max-w-[17ch] font-display text-[48px] leading-[1.04] font-bold tracking-[-0.025em] md:text-[64px]">
+            Prove it, do not promise it.
+          </h1>
+          <p className="mt-6 max-w-[58ch] text-[17px] leading-relaxed text-cosmos-text-muted">
+            Turn a security rule written in plain language into an MCP server that cannot break it,
+            then hand your regulator a signed file they can check without trusting you.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link
+              href="/policies"
+              className="rounded-lg bg-accent px-5 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong"
+            >
+              Open the console
+            </Link>
+            <Link
+              href="/docs"
+              className="rounded-lg border border-cosmos-line-strong px-5 py-2.5 text-[14px] font-medium text-cosmos-text hover:border-cosmos-star"
+            >
+              Read the docs
+            </Link>
+          </div>
+        </CosmosPanel>
+
+        <section className="mt-16">
+          <MonoLabel>from a sentence to a server</MonoLabel>
+          <div className="mt-5 grid gap-4 md:grid-cols-5">
+            {STEPS.map((step) => (
+              <Card key={step.n} className="px-5 py-5">
+                <div className="font-mono text-[12px] tracking-[0.06em] text-accent">{step.n}</div>
+                <h3 className="mt-2.5 font-display text-[16px] font-semibold text-ink-strong">
+                  {step.title}
+                </h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{step.body}</p>
+              </Card>
+            ))}
+          </div>
+        </section>
+
+        <section className="mt-16 grid gap-8 lg:grid-cols-[1fr_1.1fr]">
+          <div>
+            <MonoLabel>evidence passport</MonoLabel>
+            <h2 className="mt-4 max-w-[18ch] font-display text-[40px] leading-[1.08] font-bold text-ink-strong">
+              One file, checked offline
+            </h2>
+            <p className="mt-4 max-w-[54ch] text-[15px] leading-relaxed text-ink-muted">
+              The passport carries the rule, the compiled policy, the four layers, the attack run
+              and the coverage map. A verifier rebuilds all of it from the file and compares, so a
+              passport that was edited does not merely disagree with itself, it fails its signature.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <StatusPill tone="ok">signature verified</StatusPill>
+              <StatusPill tone="accent">4 signed artifacts</StatusPill>
+            </div>
+          </div>
+          <VerifySlab lines={DEMO_LINES} verdict="VALID" mode="demo" />
+        </section>
+
+        <section className="mt-16">
+          <MonoLabel>what holds</MonoLabel>
+          <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {PROOFS.map((proof) => (
+              <Card key={proof.title} className="px-5 py-5">
+                <h3 className="font-display text-[16px] font-semibold text-ink-strong">
+                  {proof.title}
+                </h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{proof.body}</p>
+              </Card>
+            ))}
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-beige-line px-10 py-7 text-[13px] text-ink-soft">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <span>evorra · self-hosted policy to MCP security platform</span>
+          <Link href="/policies" className="font-medium text-accent">
+            Open the console
+          </Link>
+        </div>
+      </footer>
+    </div>
+  );
 }

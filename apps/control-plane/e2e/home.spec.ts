@@ -1,13 +1,32 @@
 import { expect, test } from "@playwright/test";
 
-test("/ redirects to the policy list; no framework banner", async ({ page }) => {
+test("/ is the public landing; no framework banner", async ({ page }) => {
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
   expect(response?.headers()["x-powered-by"]).toBeUndefined();
-  await expect(page).toHaveURL(/\/policies$/);
+  await expect(page).toHaveURL(/\/$/);
 
-  const redirect = await page.request.get("/", { maxRedirects: 0 });
-  expect(redirect.status()).toBe(307);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Prove it, do not promise it." }),
+  ).toBeVisible();
+  // The slab on a public page shows an example, and has to say so: a visitor has no deployment
+  // to verify, and a real verdict here would be a verdict about nothing.
+  await expect(page.getByText("example output")).toBeVisible();
+});
+
+test("every protected screen is framed by the same navigation", async ({ page }) => {
+  await page.goto("/policies");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  for (const label of ["Policies", "Servers", "Evidence", "Activity", "Docs"]) {
+    await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
+  }
+  // Governance and Agents need a role, and nobody is signed in yet, so they are not in the HTML.
+  await expect(nav.getByRole("link", { name: "Governance" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Agents" })).toHaveCount(0);
+  await expect(page.getByText("Not signed in")).toBeVisible();
+
+  await nav.getByRole("link", { name: "Activity", exact: true }).click();
+  await expect(page).toHaveURL(/\/activity$/);
 });
 
 test("policies: title, four policy cards, demo notice and a healthy API", async ({ page }) => {

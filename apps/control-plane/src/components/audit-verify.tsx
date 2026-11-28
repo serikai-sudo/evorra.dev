@@ -3,7 +3,7 @@
 import { useActionState, type JSX } from "react";
 import { useFormStatus } from "react-dom";
 
-import { verifyAuditLog } from "@/app/servers/[id]/actions";
+import { verifyAuditLog } from "@/app/(app)/servers/[id]/actions";
 import type { AuditVerifyState } from "@/lib/backend";
 
 const IDLE: AuditVerifyState = { status: "idle" };

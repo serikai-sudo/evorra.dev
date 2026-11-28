@@ -16,7 +16,7 @@ import {
 import { PageFooter } from "@/components/page-footer";
 import { CardLabel } from "@/components/section-heading";
 import { StatusChip } from "@/components/status-chip";
-import { Breadcrumb, TopBar } from "@/components/top-bar";
+import { Breadcrumb } from "@/components/top-bar";
 import { getBackend, showsDemoData } from "@/lib/backend";
 import type { EvidenceIcon } from "@/lib/fixtures";
 
@@ -70,8 +70,7 @@ export default async function EvidencePage({
 
   return (
     <>
-      <TopBar active="reports" />
-      <main className="flex-1">
+      <div className="flex-1">
         <Breadcrumb parent="Reports" href="/evidence/credit-dossier" current={pack.policyTitle} />
 
         <div className="max-w-[860px] px-12 pt-4 pb-8">
@@ -218,7 +217,7 @@ export default async function EvidencePage({
             </div>
           </aside>
         </div>
-      </main>
+      </div>
       <PageFooter demo={showsDemoData(loaded)} />
     </>
   );

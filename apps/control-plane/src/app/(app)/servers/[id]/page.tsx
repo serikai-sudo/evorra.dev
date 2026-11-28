@@ -11,7 +11,7 @@ import { PageFooter } from "@/components/page-footer";
 import { RichText } from "@/components/rich-text";
 import { CardLabel, SectionHeading } from "@/components/section-heading";
 import { StatusChip } from "@/components/status-chip";
-import { Breadcrumb, TopBar } from "@/components/top-bar";
+import { Breadcrumb } from "@/components/top-bar";
 import { getBackend, showsDemoData, type LiveAuditHead, type Sourced } from "@/lib/backend";
 import { AUDIT_DEMO_FACTS } from "@/lib/fixtures";
 import { formatCount } from "@/lib/format";
@@ -93,8 +93,7 @@ export default async function ServerPage({
 
   return (
     <>
-      <TopBar active="servers" />
-      <main className="flex-1">
+      <div className="flex-1">
         <Breadcrumb
           parent="Live servers"
           href="/servers/credit-dossier"
@@ -240,7 +239,7 @@ export default async function ServerPage({
             </div>
           </aside>
         </div>
-      </main>
+      </div>
       <PageFooter demo={showsDemoData(loaded, audit)} />
     </>
   );

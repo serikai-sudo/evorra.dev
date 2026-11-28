@@ -6,7 +6,6 @@ import type { JSX } from "react";
 import { IconPlus } from "@/components/icons";
 import { PageFooter } from "@/components/page-footer";
 import { PolicyCard } from "@/components/policy-card";
-import { TopBar } from "@/components/top-bar";
 import { getBackend, showsDemoData } from "@/lib/backend";
 
 export const metadata: Metadata = { title: "Policies" };
@@ -20,8 +19,7 @@ export default function PoliciesPage(): JSX.Element {
 
   return (
     <>
-      <TopBar active="policies" />
-      <main className="flex-1">
+      <div className="flex-1">
         <div className="flex items-end justify-between gap-12 px-12 pt-[52px] pb-7">
           <div className="max-w-[640px]">
             <h1 className="font-serif text-[60px] leading-none font-normal tracking-[-1.2px] text-ink-900">
@@ -66,7 +64,7 @@ export default function PoliciesPage(): JSX.Element {
             <PolicyCard key={policy.id} policy={policy} />
           ))}
         </div>
-      </main>
+      </div>
       <PageFooter demo={showsDemoData(loaded)} />
     </>
   );

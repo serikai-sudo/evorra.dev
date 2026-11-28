@@ -4,7 +4,7 @@ import { cn } from "@mcpshield/ui/lib/utils";
 import { useActionState, useEffect, useState, type JSX } from "react";
 import { useFormStatus } from "react-dom";
 
-import { compileRequirement, deployPolicy } from "@/app/policies/new/actions";
+import { compileRequirement, deployPolicy } from "@/app/(app)/policies/new/actions";
 import type { CheckState, DeployState, GateSummary } from "@/lib/compile";
 import type { PlainRule } from "@/lib/explain";
 

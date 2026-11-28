@@ -5,7 +5,7 @@ import type { JSX } from "react";
 import { PageFooter } from "@/components/page-footer";
 import { PolicyComposer } from "@/components/policy-composer";
 import { CardLabel } from "@/components/section-heading";
-import { Breadcrumb, TopBar } from "@/components/top-bar";
+import { Breadcrumb } from "@/components/top-bar";
 import { getBackend, showsDemoData } from "@/lib/backend";
 import { MAX_REQUIREMENT_LENGTH } from "@/lib/compile";
 import { SAMPLE_REQUIREMENT } from "@/lib/fixtures";
@@ -40,8 +40,7 @@ export default function NewPolicyPage(): JSX.Element {
 
   return (
     <>
-      <TopBar active="policies" />
-      <main className="flex-1">
+      <div className="flex-1">
         <Breadcrumb parent="Policies" href="/policies" current="New policy" />
         <div className="flex items-start gap-8 px-12 pt-4 pb-12">
           <div className="flex min-w-0 flex-[1_1_820px] flex-col gap-6">
@@ -130,7 +129,7 @@ export default function NewPolicyPage(): JSX.Element {
             </div>
           </aside>
         </div>
-      </main>
+      </div>
       <PageFooter demo={showsDemoData(loaded)} />
     </>
   );
