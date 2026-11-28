@@ -1,0 +1,338 @@
+import type {
+  AuditEvent as FactoryAuditEvent,
+  AuditSink as FactoryAuditSink,
+} from "@mcpshield/server-factory";
+import { describe, expect, it } from "vitest";
+
+import { AuditError } from "./errors";
+import { prepareEvent, storedPayload } from "./event";
+import { computeEventHash, genesisHash } from "./hash";
+import { buildOperatorEvent, operatorRequestId, recordOperatorAction } from "./operator-events";
+import type { AuditEvent, AuditRecord, AuditSink, OperatorEvent } from "./types";
+import { checkChainSegment, type ChainRow } from "./verify";
+
+/** Mutual assignability, as in `types.test.ts`: a drift is a type error, not a failing test. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/**
+ * The agent-facing port must not learn about operator events. `AuditEvent` and `AuditSink` still
+ * mirror @mcpshield/server-factory exactly, and the operator variants live in `OperatorEvent`,
+ * which the union `AuditRecord` joins for the writer alone.
+ */
+const agentEventStillMirrors: Same<AuditEvent, FactoryAuditEvent> = true;
+const agentSinkStillMirrors: Same<AuditSink, FactoryAuditSink> = true;
+
+const SUB = "aigerim@bank.example";
+const FIXED = Date.UTC(2026, 10, 28, 9, 15, 0);
+
+type ActionInput = {
+  readonly kind: string;
+  readonly operatorSub: unknown;
+  readonly outcome: string;
+  readonly versionNumber?: number;
+  readonly irHash?: string;
+  readonly now?: () => number;
+};
+
+function operatorEvent(overrides: Partial<ActionInput> = {}) {
+  return buildOperatorEvent({
+    kind: "policy_approved",
+    operatorSub: SUB,
+    outcome: "success",
+    versionNumber: 7,
+    irHash: "a".repeat(32),
+    now: () => FIXED,
+    ...overrides,
+  });
+}
+
+describe("operator events: the agent port is untouched", () => {
+  it("keeps AuditEvent and AuditSink identical to the factory's", () => {
+    expect([agentEventStillMirrors, agentSinkStillMirrors]).toEqual([true, true]);
+    // An operator event is assignable to the union and not to the agent type.
+    const record: AuditRecord = operatorEvent();
+    expect(record.kind).toBe("policy_approved");
+  });
+});
+
+describe("operator events: shape", () => {
+  it("builds a record with an op- request id and no tool", () => {
+    const event = operatorEvent();
+    expect(event.requestId).toMatch(
+      /^op-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect({ ...event, requestId: "<op-id>" }).toEqual({
+      kind: "policy_approved",
+      requestId: "<op-id>",
+      operatorSub: SUB,
+      outcome: "success",
+      versionNumber: 7,
+      irHash: "a".repeat(32),
+      timestamp: new Date(FIXED),
+    });
+    expect(Object.hasOwn(event, "toolName")).toBe(false);
+    expect(operatorRequestId()).not.toBe(operatorRequestId());
+  });
+
+  it("canonicalizes and hashes like any other event, with a null tool column", () => {
+    const prepared = prepareEvent(operatorEvent());
+    expect(prepared.columns.toolName).toBeNull();
+    expect(prepared.columns.eventType).toBe("policy_approved");
+    expect(prepared.columns.requestId.startsWith("op-")).toBe(true);
+    // The payload is the event with the instant in ISO form, exactly as for an agent event.
+    expect(JSON.parse(prepared.canonical)).toEqual({
+      irHash: "a".repeat(32),
+      kind: "policy_approved",
+      operatorSub: SUB,
+      outcome: "success",
+      requestId: prepared.columns.requestId,
+      timestamp: new Date(FIXED).toISOString(),
+      versionNumber: 7,
+    });
+    const stored = storedPayload(prepared, new Date(FIXED + 5));
+    expect(computeEventHash(genesisHash(), stored.payload)).toHaveLength(32);
+  });
+
+  it.each(["policy_proposed", "policy_approved", "policy_deployed"] as const)(
+    "accepts the %s kind, which names the version it concerns",
+    (kind) => {
+      const prepared = prepareEvent(operatorEvent({ kind }));
+      expect(prepared.columns.eventType).toBe(kind);
+    },
+  );
+
+  it("accepts the operator_login kind, which names no version", () => {
+    const prepared = prepareEvent(
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: SUB,
+        outcome: "success",
+        now: () => FIXED,
+      }),
+    );
+    expect(prepared.columns.eventType).toBe("operator_login");
+  });
+
+  it("omits the optional fields when the action names none", () => {
+    // A login names no version and no policy, so those fields are simply not passed.
+    const login = buildOperatorEvent({
+      kind: "operator_login",
+      operatorSub: SUB,
+      outcome: "invalid_totp",
+      now: () => FIXED,
+    });
+    expect(Object.keys(login).sort()).toEqual([
+      "kind",
+      "operatorSub",
+      "outcome",
+      "requestId",
+      "timestamp",
+    ]);
+    expect(prepareEvent(login).columns.toolName).toBeNull();
+  });
+});
+
+describe("operator events: refusals", () => {
+  it.each([
+    ["an unknown kind", { kind: "policy_deleted" }],
+    ["an unknown outcome", { outcome: "maybe" }],
+    ["an empty subject", { operatorSub: "" }],
+    ["a subject that is not a string", { operatorSub: 42 }],
+  ])("refuses %s", (_label, overrides) => {
+    expect(() => operatorEvent(overrides as never)).toThrow("invalid_event");
+  });
+
+  it("refuses an unusable or throwing clock", () => {
+    for (const now of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(() => operatorEvent({ now: () => now }), String(now)).toThrow("invalid_event");
+    }
+    expect(() =>
+      operatorEvent({
+        now: () => {
+          throw new Error("no clock");
+        },
+      }),
+    ).toThrow("invalid_event");
+  });
+
+  it("refuses free text where a closed set is expected", () => {
+    // There is no field for prose: `outcome` is the only thing an operator record says about how
+    // an attempt ended, and the schema refuses anything outside the set.
+    expect(() => prepareEvent({ ...operatorEvent(), detail: "wrong password byte 3" })).toThrow(
+      "invalid_event",
+    );
+    expect(() => prepareEvent({ ...operatorEvent(), toolName: "credit-dossier-read" })).toThrow(
+      "invalid_event",
+    );
+    expect(() => prepareEvent({ ...operatorEvent(), requestId: "not-an-op-id" })).toThrow(
+      "invalid_event",
+    );
+    expect(() => prepareEvent({ ...operatorEvent(), irHash: "ZZ" })).toThrow("invalid_event");
+  });
+});
+
+describe("operator events: in the chain beside agent events", () => {
+  it("links into one chain with agent events, in the order they happened", () => {
+    const agent: AuditEvent = {
+      kind: "authorize",
+      requestId: "11111111-2222-4333-8444-555555555555",
+      toolName: "credit-dossier-read",
+      decision: "allow",
+      reasons: ["permit-0001"],
+      agentId: "credit-bot",
+      timestamp: new Date(FIXED + 1_000),
+    };
+    const mixed: readonly AuditRecord[] = [
+      operatorEvent({ kind: "policy_proposed", versionNumber: 7 }),
+      operatorEvent({ kind: "policy_approved", versionNumber: 7 }),
+      agent,
+      operatorEvent({ kind: "policy_deployed", versionNumber: 7, now: () => FIXED + 2_000 }),
+    ];
+
+    // Build the chain exactly as the writer would, then verify it with the production checker.
+    const rows: ChainRow[] = [];
+    let prevHash = genesisHash();
+    let sequenceNumber = 0n;
+    for (const record of mixed) {
+      const prepared = prepareEvent(record);
+      const recordedAt = new Date(prepared.columns.occurredAt.getTime() + 1);
+      const stored = storedPayload(prepared, recordedAt);
+      const hash = computeEventHash(prevHash, stored.payload);
+      sequenceNumber += 1n;
+      rows.push({
+        sequenceNumber,
+        requestId: prepared.columns.requestId,
+        eventType: prepared.columns.eventType,
+        toolName: prepared.columns.toolName,
+        occurredAt: prepared.columns.occurredAt,
+        recordedAt,
+        payload: JSON.parse(stored.canonical) as unknown,
+        prevHash,
+        hash,
+      });
+      prevHash = hash;
+    }
+
+    const segment = checkChainSegment(rows, { nextSequence: 1n, prevHash: genesisHash() });
+    expect(segment.hardBreak).toBeUndefined();
+    expect(segment.checked).toBe(4);
+    // Three operator rows carry no tool; the agent row does.
+    expect(rows.map((row) => row.toolName)).toEqual([null, null, "credit-dossier-read", null]);
+  });
+
+  it("catches a tool name added to an operator row after the fact", () => {
+    const prepared = prepareEvent(operatorEvent());
+    const recordedAt = new Date(FIXED + 1);
+    const stored = storedPayload(prepared, recordedAt);
+    const hash = computeEventHash(genesisHash(), stored.payload);
+    const tampered: ChainRow = {
+      sequenceNumber: 1n,
+      requestId: prepared.columns.requestId,
+      eventType: prepared.columns.eventType,
+      // Someone fills in the column that the payload says is absent.
+      toolName: "credit-dossier-read",
+      occurredAt: prepared.columns.occurredAt,
+      recordedAt,
+      payload: JSON.parse(stored.canonical) as unknown,
+      prevHash: genesisHash(),
+      hash,
+    };
+    const segment = checkChainSegment([tampered], { nextSequence: 1n, prevHash: genesisHash() });
+    expect(segment.hardBreak?.reason).toBe("column_mismatch");
+  });
+});
+
+describe("recordOperatorAction", () => {
+  it("builds and writes in one call, returning the record it wrote", async () => {
+    const written: OperatorEvent[] = [];
+    const event = await recordOperatorAction(
+      {
+        record: (value) => {
+          written.push(value);
+          return Promise.resolve();
+        },
+      },
+      { kind: "operator_login", operatorSub: SUB, outcome: "success", now: () => FIXED },
+    );
+    expect(written).toEqual([event]);
+    expect(event.kind).toBe("operator_login");
+  });
+
+  it("does not write at all when the record would be invalid", async () => {
+    const written: OperatorEvent[] = [];
+    await expect(
+      recordOperatorAction(
+        {
+          record: (value) => {
+            written.push(value);
+            return Promise.resolve();
+          },
+        },
+        { kind: "operator_login", operatorSub: "", outcome: "success" },
+      ),
+    ).rejects.toThrow("invalid_event");
+    expect(written).toEqual([]);
+  });
+
+  it("never lets a secret reach a record", async () => {
+    const written: OperatorEvent[] = [];
+    await recordOperatorAction(
+      {
+        record: (value) => {
+          written.push(value);
+          return Promise.resolve();
+        },
+      },
+      { kind: "operator_login", operatorSub: SUB, outcome: "invalid_credentials" },
+    );
+    const serialized = JSON.stringify(written);
+    // The email identifies the action; nothing else about the operator is there.
+    expect(serialized).toContain(SUB);
+    for (const secret of ["password", "scrypt", "totp", "GEZDGNBV", "signature"]) {
+      expect(serialized.toLowerCase()).not.toContain(secret.toLowerCase());
+    }
+  });
+});
+
+/**
+ * What the security review of step 20a found, kept as regressions: records that were accepted
+ * although they made no sense, a subject the trail could not be read against, and an agent-facing
+ * port that would have accepted an operator's record.
+ */
+describe("findings of the step 20a review", () => {
+  it("refuses a login that names a version and a policy action that names none", () => {
+    // An approval of nothing, and a login that claims a version, are incoherent records, and a
+    // reader of the trail cannot tell an incoherent record from a true one.
+    for (const bad of [
+      { kind: "operator_login", operatorSub: SUB, outcome: "success", versionNumber: 7 },
+      { kind: "operator_login", operatorSub: SUB, outcome: "success", irHash: "a".repeat(32) },
+      { kind: "policy_approved", operatorSub: SUB, outcome: "success" },
+      { kind: "policy_approved", operatorSub: SUB, outcome: "success", versionNumber: 7 },
+      { kind: "policy_proposed", operatorSub: SUB, outcome: "success", irHash: "a".repeat(32) },
+    ]) {
+      expect(() => buildOperatorEvent({ ...bad, now: () => FIXED }), JSON.stringify(bad)).toThrow(
+        AuditError,
+      );
+    }
+  });
+
+  it.each([
+    ["an uppercase variant", "Aigerim@bank.example"],
+    ["a decomposed spelling", "cafe\u0301@bank.example"],
+    ["a bidi override", "aigerim\u202e@bank.example"],
+    ["a zero-width space", "aigerim\u200b@bank.example"],
+    ["no domain dot", "aigerim@bank"],
+    ["4096 characters", `${"a".repeat(4_080)}@bank.example`],
+  ])("refuses %s as the subject of a record", (_label, operatorSub) => {
+    // A failed login carries an attacker-chosen subject, so this is where the trail is kept
+    // readable: one spelling per identity, bounded, and free of characters that render as
+    // something other than what they are.
+    expect(() => prepareEvent(operatorEvent({ operatorSub }))).toThrow(AuditError);
+  });
+
+  it("accepts the canonical spelling of an accented address", () => {
+    const prepared = prepareEvent(operatorEvent({ operatorSub: "caf\u00e9@bank.example" }));
+    expect(prepared.columns.eventType).toBe("policy_approved");
+    expect(prepared.columns.toolName).toBeNull();
+  });
+});

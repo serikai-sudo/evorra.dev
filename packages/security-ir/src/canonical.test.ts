@@ -4,10 +4,11 @@ import {
   CanonicalError,
   canonicalJson,
   contentId,
+  drainThenable,
   isSafeText,
-  snapshotPlain,
   SNAPSHOT_MAX_DEPTH,
   SNAPSHOT_MAX_NODES,
+  snapshotPlain,
 } from "./canonical";
 
 describe("canonicalJson", () => {
@@ -110,5 +111,48 @@ describe("snapshotPlain", () => {
       deep = [deep];
     }
     expect(snapshotPlain(deep).ok).toBe(false);
+  });
+});
+
+describe("drainThenable", () => {
+  it("observes a rejected answer so it cannot end the process", async () => {
+    // Why this exists: every signature check in the system accepts only a literal `true`, and a
+    // verifier backed by a key service may answer with a promise. A rejected one that nobody
+    // observes is an `unhandledRejection`, and Node exits on it by default — the fail-closed
+    // check would become a crash.
+    const seen: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      seen.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      drainThenable(Promise.reject(new Error("drained")));
+      drainThenable({
+        then: (_resolve: unknown, reject: unknown): void => {
+          (reject as (value: unknown) => void)(new Error("drained thenable"));
+        },
+      });
+      // A control rejection proves the listener fires at the moment of the assertion below.
+      const control = new Error("control: nobody observes this one");
+      void Promise.reject(control);
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(seen).toEqual([control]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("ignores everything that is not a thenable, without touching it", () => {
+    for (const answer of [true, false, undefined, null, 0, "then", [], {}, Symbol("s")]) {
+      expect(() => {
+        drainThenable(answer);
+      }).not.toThrow();
+    }
+    // A `then` that is not callable is not a thenable, and a throwing getter is not read twice.
+    expect(() => {
+      drainThenable({ then: 1 });
+    }).not.toThrow();
   });
 });

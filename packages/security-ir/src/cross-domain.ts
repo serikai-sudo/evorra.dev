@@ -34,6 +34,7 @@ export const CROSS_DOMAIN_INVARIANT_IDS = [
   "tenant_isolation_preserved",
   "audit_trail_integrity",
   "resource_resilience_enforced",
+  "control_plane_integrity",
 ] as const;
 
 export type CrossDomainInvariantId = (typeof CROSS_DOMAIN_INVARIANT_IDS)[number];
@@ -62,6 +63,7 @@ export const CROSS_DOMAIN_INVARIANTS: readonly CrossDomainInvariantDecl[] = deep
   { id: "tenant_isolation_preserved", domainIds: ["19"], method: "declaration" },
   { id: "audit_trail_integrity", domainIds: ["22"], method: "platform" },
   { id: "resource_resilience_enforced", domainIds: ["15"], method: "platform" },
+  { id: "control_plane_integrity", domainIds: ["20"], method: "platform" },
 ]);
 
 export const INVARIANT_STATUSES = ["proven", "refuted", "enforced", "declared", "unknown"] as const;
@@ -127,6 +129,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set([
   "toolManifest",
   "auditIntegrity",
   "resourceResilience",
+  "controlPlaneIntegrity",
   "bound",
   "verified",
 ]);
@@ -154,6 +157,18 @@ export type ResourceResilienceAttestation = {
   readonly verified: boolean;
 };
 
+/**
+ * Operator identity, role checks and signed policy versions (domain 20). Same two halves, same
+ * literal-`true` rule.
+ */
+export type ControlPlaneIntegrityAttestation = {
+  /** Operator login, the role checks and the signed version register are wired into this
+   * deployment's control plane. */
+  readonly bound: boolean;
+  /** Their behaviour was exercised: a forged role fails, four eyes holds, versions verify. */
+  readonly verified: boolean;
+};
+
 /** Signed checkpoints of the audit chain (domain 22). Same two halves, same literal-`true` rule. */
 export type AuditIntegrityAttestation = {
   /** Checkpoints were compared against this deployment's chain (`expectedCheckpoints`). */
@@ -171,6 +186,7 @@ export type Attestations = {
   readonly toolManifest?: ToolManifestAttestation | undefined;
   readonly auditIntegrity?: AuditIntegrityAttestation | undefined;
   readonly resourceResilience?: ResourceResilienceAttestation | undefined;
+  readonly controlPlaneIntegrity?: ControlPlaneIntegrityAttestation | undefined;
 };
 
 /** The settings `evaluateInvariants` runs under; `domainCoverage` passes the same object. */
@@ -186,6 +202,9 @@ const optionsSchema = z.strictObject({
       toolManifest: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
       auditIntegrity: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
       resourceResilience: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
+      controlPlaneIntegrity: z
+        .strictObject({ bound: z.boolean(), verified: z.boolean() })
+        .optional(),
     })
     .optional(),
 });
@@ -286,6 +305,7 @@ const ATTESTATION_KEY: ReadonlyMap<CrossDomainInvariantId, keyof Attestations> =
   ["untrusted_tool_not_executed", "toolManifest"],
   ["audit_trail_integrity", "auditIntegrity"],
   ["resource_resilience_enforced", "resourceResilience"],
+  ["control_plane_integrity", "controlPlaneIntegrity"],
 ]);
 
 /**

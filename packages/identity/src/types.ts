@@ -82,6 +82,8 @@ export const IDENTITY_ERROR_CODES = [
   "cancelled",
   "resolver_error",
   "invalid_config",
+  /** The operator is authentic but does not hold the role the action requires. */
+  "insufficient_role",
 ] as const;
 
 export type IdentityErrorCode = (typeof IDENTITY_ERROR_CODES)[number];
@@ -116,6 +118,13 @@ export type IdentityVerifierResult =
 
 export type IdentityEnvErrorCode =
   | IdentityKeyErrorCode
+  | "missing_operator_audience"
+  | "invalid_operator_audience"
+  | "missing_operator_trusted_issuers"
+  | "invalid_operator_trusted_issuers"
+  | "invalid_operator_max_ttl_ms"
+  | "missing_operator_totp_key"
+  | "invalid_operator_totp_key"
   | "missing_audience"
   | "invalid_audience"
   | "missing_trusted_issuers"

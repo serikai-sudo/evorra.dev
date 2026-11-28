@@ -4,6 +4,7 @@ import {
   canonicalJson,
   compareManifestNames,
   decodeManifestSignature,
+  drainThenable,
   isCanonicalManifestSpec,
   MANIFEST_KEY_ID,
   MANIFEST_PATH_FIELDS,
@@ -203,6 +204,7 @@ export function validateManifestBinding(
     } catch {
       answer = false;
     }
+    drainThenable(answer);
     if (answer !== true) {
       return detail("manifest_unverified", ["signature"]);
     }

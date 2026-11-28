@@ -89,3 +89,15 @@ export type {
   VerifierResult,
   VerifyReport,
 } from "./types";
+export {
+  sealPolicyVersion,
+  type PolicyVersionInput,
+  type PolicyVersionSealErrorCode,
+  type PolicyVersionSealResult,
+} from "./policy-version-seal";
+export {
+  POLICY_VERSION_FAILURES,
+  verifyPolicyVersion,
+  type PolicyVersionFailure,
+  type PolicyVersionVerifyReport,
+} from "./policy-version-verify";

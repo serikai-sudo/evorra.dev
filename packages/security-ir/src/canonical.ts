@@ -254,3 +254,19 @@ export function snapshotPlain(input: unknown): PlainSnapshot {
     return { ok: false, path: [] };
   }
 }
+
+/**
+ * Observes a thenable answer and discards it. A verifier backed by a key service may answer with
+ * a promise; a *rejected* one that nobody observes is an `unhandledRejection`, which by default
+ * exits the process — a deny would turn into a crash, so the fail-closed check would fail open.
+ * Callers still accept only a literal `true`; this merely keeps the discarded answer harmless.
+ */
+export function drainThenable(answer: unknown): void {
+  if (typeof answer !== "object" || answer === null) {
+    return;
+  }
+  const then: unknown = Reflect.get(answer, "then");
+  if (typeof then === "function") {
+    void Promise.resolve(answer).catch(() => undefined);
+  }
+}

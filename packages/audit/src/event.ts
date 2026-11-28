@@ -2,7 +2,15 @@ import { z } from "zod";
 
 import { AuditError } from "./errors";
 import { canonicalize } from "./hash";
-import type { AuditEvent, AuthorizeDenyCode, UpstreamErrorCode } from "./types";
+import {
+  OPERATOR_EVENT_KINDS,
+  POLICY_EVENT_KINDS,
+  OPERATOR_OUTCOMES,
+  type AuditRecord,
+  type AuthorizeDenyCode,
+  type OperatorEventKind,
+  type UpstreamErrorCode,
+} from "./types";
 
 /**
  * Untrusted event -> strictly validated, canonical payload. The stored payload is the whole event
@@ -34,10 +42,26 @@ const UPSTREAM_ERROR_CODES = [
   "internal_error",
 ] as const satisfies readonly UpstreamErrorCode[];
 
+/** `op-` plus a uuid; an operator action is not a tool call and carries no call id. */
+const OPERATOR_REQUEST_ID_PATTERN =
+  /^op-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const IR_HASH_PATTERN = /^[0-9a-f]{32}$/;
+
 /** Compile-time completeness: every union member has a literal above. */
 type MissingDenyCode = Exclude<AuthorizeDenyCode, (typeof AUTHORIZE_DENY_CODES)[number]>;
 type MissingUpstreamCode = Exclude<UpstreamErrorCode, (typeof UPSTREAM_ERROR_CODES)[number]>;
-export const EVENT_CODES_COMPLETE: [MissingDenyCode, MissingUpstreamCode] extends [never, never]
+type MissingOperatorKind = Exclude<OperatorEventKind, (typeof OPERATOR_EVENT_KINDS)[number]>;
+/** The policy kinds are the operator kinds minus the login, and the schema covers both halves. */
+type MissingPolicyKind = Exclude<
+  OperatorEventKind,
+  "operator_login" | (typeof POLICY_EVENT_KINDS)[number]
+>;
+export const EVENT_CODES_COMPLETE: [
+  MissingDenyCode,
+  MissingUpstreamCode,
+  MissingOperatorKind,
+  MissingPolicyKind,
+] extends [never, never, never, never]
   ? true
   : never = true;
 
@@ -49,6 +73,49 @@ const MIN_TIME = Date.UTC(1970, 0, 1);
 const MAX_TIME = Date.UTC(10_000, 0, 1) - 1;
 
 const text = z.string().min(1).max(4_096);
+
+/**
+ * An operator's identity, in the one spelling the whole system uses: an email address, already
+ * lowercase and NFC-composed, free of controls, bidi marks and invisibles. The rule is the
+ * operator token's and `operator_accounts`'s, written out here because this package must not
+ * depend on @mcpshield/identity or @mcpshield/security-ir — it writes rows, and pulling Cedar in
+ * behind a predicate would be the wrong edge. A failed login carries an attacker-chosen subject,
+ * so bounding it is what keeps the trail readable.
+ */
+const OPERATOR_SUBJECT = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** Ranges of invisibles and bidi controls, written out by code point rather than as a class. */
+const UNSAFE_RANGES: readonly (readonly [number, number])[] = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x061c, 0x061c],
+  [0x200b, 0x200f],
+  [0x202a, 0x202e],
+  [0x2060, 0x2069],
+  [0xfeff, 0xfeff],
+];
+
+function hasUnsafeCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (UNSAFE_RANGES.some(([from, to]) => code >= from && code <= to)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const operatorSubject = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) =>
+      OPERATOR_SUBJECT.test(value) &&
+      value === value.toLowerCase() &&
+      value === value.normalize("NFC") &&
+      !hasUnsafeCharacter(value),
+  );
 const requestId = z.string().min(1).max(128);
 const toolName = z.string().regex(TOOL_NAME_PATTERN);
 const timestamp = z
@@ -77,7 +144,29 @@ const eventSchema = z.discriminatedUnion("kind", [
     timestamp,
   }),
   z.strictObject({ kind: z.literal("deny_response"), requestId, toolName, timestamp }),
-]) satisfies z.ZodType<AuditEvent>;
+  // Operator actions (domain 20). No tool: an operator changes policy, they do not invoke one.
+  // `outcome` is a closed set, so a record says that a login failed and nothing more. A login
+  // names no version and a policy action always names one: an approval of nothing is not a
+  // record this chain accepts.
+  z.strictObject({
+    kind: z.literal("operator_login"),
+    requestId: z.string().regex(OPERATOR_REQUEST_ID_PATTERN),
+    operatorSub: operatorSubject,
+    outcome: z.enum(OPERATOR_OUTCOMES),
+    timestamp,
+  }),
+  ...POLICY_EVENT_KINDS.map((kind) =>
+    z.strictObject({
+      kind: z.literal(kind),
+      requestId: z.string().regex(OPERATOR_REQUEST_ID_PATTERN),
+      operatorSub: operatorSubject,
+      outcome: z.enum(OPERATOR_OUTCOMES),
+      versionNumber: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      irHash: z.string().regex(IR_HASH_PATTERN),
+      timestamp,
+    }),
+  ),
+]) satisfies z.ZodType<AuditRecord>;
 
 export type PreparedEvent = {
   /** JSON value stored in `payload` and hashed. */
@@ -86,14 +175,15 @@ export type PreparedEvent = {
   readonly canonical: string;
   readonly columns: {
     readonly requestId: string;
-    readonly eventType: AuditEvent["kind"];
-    readonly toolName: string;
+    readonly eventType: AuditRecord["kind"];
+    /** NULL for an operator action; the column is nullable since migration 0004. */
+    readonly toolName: string | null;
     readonly occurredAt: Date;
   };
 };
 
 /** zod parse that never lets a caller's own error out (throwing getters, Proxy traps). */
-function parseEvent(input: unknown): AuditEvent {
+function parseEvent(input: unknown): AuditRecord {
   let result: ReturnType<typeof eventSchema.safeParse>;
   try {
     result = eventSchema.safeParse(input);
@@ -128,7 +218,7 @@ export function prepareEvent(input: unknown): PreparedEvent {
     columns: {
       requestId: event.requestId,
       eventType: event.kind,
-      toolName: event.toolName,
+      toolName: "toolName" in event ? event.toolName : null,
       occurredAt,
     },
   };

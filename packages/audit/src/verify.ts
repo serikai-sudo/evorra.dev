@@ -19,7 +19,8 @@ export type ChainRow = {
   readonly sequenceNumber: bigint;
   readonly requestId: string;
   readonly eventType: string;
-  readonly toolName: string;
+  /** NULL for an operator action, which names no tool (migration 0004). */
+  readonly toolName: string | null;
   readonly occurredAt: Date;
   readonly recordedAt: Date;
   /** The parsed payload; `undefined` when the stored text is too large or not JSON. */
@@ -45,7 +46,8 @@ export type SegmentResult = {
 const payloadColumnsSchema = z.object({
   kind: z.string(),
   requestId: z.string(),
-  toolName: z.string(),
+  /** Absent for an operator action; the column must then be NULL. */
+  toolName: z.string().optional(),
   timestamp: z.string(),
   recordedAt: z.string(),
 });
@@ -65,7 +67,9 @@ function columnsMatch(row: ChainRow): boolean {
   return (
     kind === row.eventType &&
     requestId === row.requestId &&
-    toolName === row.toolName &&
+    // An event without a tool in its payload must have NULL in the column, and the other way
+    // round: a column filled in for an operator action is a mismatch, not a detail.
+    (toolName ?? null) === row.toolName &&
     sameInstant(timestamp, row.occurredAt) &&
     sameInstant(recordedAt, row.recordedAt)
   );

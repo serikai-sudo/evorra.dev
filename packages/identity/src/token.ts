@@ -1,4 +1,4 @@
-import { canonicalJson, isSafeText, snapshotPlain } from "@mcpshield/security-ir";
+import { canonicalJson, drainThenable, isSafeText, snapshotPlain } from "@mcpshield/security-ir";
 import { z } from "zod";
 
 import type { IdentityErrorCode, IdentitySigner, IdentityVerifier } from "./types";
@@ -205,6 +205,9 @@ export function verifyToken(token: unknown, verifier: IdentityVerifier, now: num
     } catch {
       return { ok: false, code: "bad_signature" };
     }
+    // A rejected promise nobody observes exits the process, which would turn this deny into a
+    // crash; the answer is discarded either way, since only a literal `true` is an acceptance.
+    drainThenable(verified);
     if (verified !== true) {
       return { ok: false, code: "bad_signature" };
     }

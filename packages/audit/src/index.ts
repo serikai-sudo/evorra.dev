@@ -33,7 +33,15 @@ export {
 export { AuditError } from "./errors";
 export { MAX_PAYLOAD_BYTES, prepareEvent, storedPayload, type PreparedEvent } from "./event";
 export { canonicalize, computeEventHash, GENESIS_HASH, genesisHash } from "./hash";
-export { createPostgresAuditSink } from "./postgres-sink";
+export {
+  buildOperatorEvent,
+  createOperatorAuditWriter,
+  operatorRequestId,
+  recordOperatorAction,
+  type OperatorActionInput,
+  type OperatorAuditWriter,
+} from "./operator-events";
+export { createAuditAppender, createPostgresAuditSink } from "./postgres-sink";
 export {
   checkChainSegment,
   verifyAuditChain,
@@ -41,12 +49,17 @@ export {
   type ChainRow,
   type SegmentResult,
 } from "./verify";
+export { OPERATOR_EVENT_KINDS, OPERATOR_OUTCOMES, POLICY_EVENT_KINDS } from "./types";
 export type {
   AuditErrorCode,
   AuditEvent,
+  AuditRecord,
   AuditSink,
   AuditSinkConfig,
   AuthorizeDenyCode,
+  OperatorEvent,
+  OperatorEventKind,
+  OperatorOutcome,
   UpstreamErrorCode,
   VerifyBreak,
   VerifyBreakReason,

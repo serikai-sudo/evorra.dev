@@ -57,6 +57,75 @@ export type AuditEvent =
       readonly timestamp: Date;
     };
 
+/**
+ * What an operator did to the policy (domain 20, step 20a). A separate type from `AuditEvent`
+ * **on purpose**: that one mirrors the port of @mcpshield/server-factory byte for byte, and the
+ * factory must not start declaring events it never emits. Both go into the same table and the
+ * same hash chain, so one `verifyAuditChain` and one set of checkpoints covers an operator's
+ * decisions and an agent's calls together, in the order they happened.
+ *
+ * There is no tool here — an operator changes policy, they do not invoke a tool — so `tool_name`
+ * is NULL (migration 0004) and `requestId` is an `op-` identifier rather than a call id.
+ */
+export const OPERATOR_EVENT_KINDS = [
+  "operator_login",
+  "policy_proposed",
+  "policy_approved",
+  "policy_deployed",
+] as const;
+
+export type OperatorEventKind = (typeof OPERATOR_EVENT_KINDS)[number];
+
+/**
+ * How an attempt ended. A closed set of codes, never free text: an audit record says that a
+ * login failed, not which byte of the password was wrong.
+ */
+export const OPERATOR_OUTCOMES = [
+  "success",
+  "invalid_credentials",
+  "invalid_totp",
+  "rate_limited",
+  "insufficient_role",
+] as const;
+
+export type OperatorOutcome = (typeof OPERATOR_OUTCOMES)[number];
+
+/** The three kinds that are about one policy version, as opposed to a login. */
+export const POLICY_EVENT_KINDS = [
+  "policy_proposed",
+  "policy_approved",
+  "policy_deployed",
+] as const;
+
+export type PolicyEventKind = (typeof POLICY_EVENT_KINDS)[number];
+
+type OperatorEventBase = {
+  /** `op-<uuid>`: an operator action is not a tool call and has no call id. */
+  readonly requestId: string;
+  /** Who acted. The email identifies the action; the password and the TOTP seed never appear. */
+  readonly operatorSub: string;
+  readonly outcome: OperatorOutcome;
+  readonly timestamp: Date;
+};
+
+/**
+ * An operator action, as two shapes rather than one with optional fields: an approval that names
+ * no version, or a login that names one, is an incoherent record, and a reader of the trail
+ * cannot tell an incoherent record from a true one. The discriminant decides which fields exist.
+ */
+export type OperatorEvent =
+  | ({ readonly kind: "operator_login" } & OperatorEventBase)
+  | ({
+      readonly kind: PolicyEventKind;
+      /** The policy version the action concerns. */
+      readonly versionNumber: number;
+      /** `contentId("ir", ir)` of that version, without the `ir-` prefix. */
+      readonly irHash: string;
+    } & OperatorEventBase);
+
+/** Everything the chain carries. The sink port stays agent-only; the writer accepts both. */
+export type AuditRecord = AuditEvent | OperatorEvent;
+
 /** Rejects (throws `AuditError`) on every failure; never retries. A rejection is a deny upstream. */
 export type AuditSink = {
   record(event: AuditEvent): Promise<void>;

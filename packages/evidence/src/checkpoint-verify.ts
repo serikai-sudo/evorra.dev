@@ -4,6 +4,7 @@ import {
   isCanonicalCheckpoint,
   signedCheckpointSchema,
 } from "@mcpshield/audit";
+import { drainThenable } from "@mcpshield/security-ir";
 
 import { snapshotPlain } from "./snapshot";
 import type { Verifier } from "./types";
@@ -71,6 +72,7 @@ export function verifyCheckpoint(
       } catch {
         answer = false;
       }
+      drainThenable(answer);
       if (answer !== true) {
         fail("bad_signature", "signature");
       }

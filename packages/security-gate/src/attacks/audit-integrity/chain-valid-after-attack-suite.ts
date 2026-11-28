@@ -25,7 +25,9 @@ export const chainValidAfterAttackSuite: Attack = {
         `the chain breaks at sequence ${String(chain.hardBreak?.sequenceNumber ?? "?")} (${chain.hardBreak?.reason ?? "unchecked rows"})`,
       );
     }
-    if (trail.some((row) => !TOOL_NAME_COLUMN.test(row.toolName))) {
+    // The column is nullable since the operator events of step 20a, but nothing on an agent
+    // path writes one: a null here would itself be the finding.
+    if (trail.some((row) => row.toolName === null || !TOOL_NAME_COLUMN.test(row.toolName))) {
       failures.push("a stored tool name is neither a valid name nor [invalid]");
     }
     if (trail.some((row) => stringsIn(row.payload).some(hasInvisibleOrBidi))) {

@@ -1,6 +1,7 @@
 import {
   canonicalDigest,
   decodeManifestSignature,
+  drainThenable,
   isCanonicalManifestSpec,
   manifestRootMessage,
   signedToolManifestSchema,
@@ -89,6 +90,7 @@ export function verifyToolManifest(
       } catch {
         answer = false;
       }
+      drainThenable(answer);
       if (answer !== true) {
         fail("bad_signature", "signature");
       }

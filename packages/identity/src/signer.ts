@@ -188,6 +188,29 @@ export function createIdentityVerifierFromKeys(keys: {
 }
 
 /**
+ * Both ports from one private key. The control plane mints operator session tokens and verifies
+ * them itself, so it holds one key and needs both halves; the public key is derived here rather
+ * than configured twice, which removes the chance of configuring a mismatched pair.
+ */
+export function createIdentityKeyPairFromKeys(keys: { readonly privateKey: string }):
+  | {
+      readonly ok: true;
+      readonly signer: IdentitySigner;
+      readonly verifier: IdentityVerifier;
+    }
+  | { readonly ok: false; readonly code: IdentityKeyErrorCode } {
+  const key = importPrivateKey(keys.privateKey);
+  if (key === undefined) {
+    return { ok: false, code: "invalid_private_key" };
+  }
+  try {
+    return { ok: true, signer: signerFor(key), verifier: verifierFor(createPublicKey(key)) };
+  } catch {
+    return { ok: false, code: "invalid_private_key" };
+  }
+}
+
+/**
  * A signer from key text: PEM, base64 (DER or raw seed) or 64 hex digits of the raw seed. For the
  * token issuer and for tests; a server that only verifies never builds one.
  */

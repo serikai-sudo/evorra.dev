@@ -596,3 +596,40 @@ describe("tool manifest binding", () => {
     expect(() => createPolicyEnforcedMcpServer(bound())).not.toThrow();
   });
 });
+
+/**
+ * A finding of the step 20a review, which applies to every signature check in the system: a
+ * verifier backed by a key service may answer with a rejected promise. The `!== true` check
+ * refuses it correctly, but an unobserved rejection is an `unhandledRejection`, and Node exits
+ * the process on it — the fail-closed refusal would become a crash, which also takes down a
+ * server whose other requests were being served correctly.
+ */
+describe("a manifest verifier that answers with a rejected promise", () => {
+  it("refuses the manifest without ending the process", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      expect(
+        codeOf({
+          manifestVerifier: broken({
+            algorithm: "ed25519",
+            keyId: keys.verifier.keyId,
+            verify: () => Promise.reject(new Error("key service down")),
+          }),
+        }),
+      ).toEqual({ code: "manifest_unverified", path: "manifest.signature" });
+      // A control rejection proves the listener fires at the moment of the assertion.
+      const control = new Error("control: nobody observes this one");
+      void Promise.reject(control);
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(unhandled).toEqual([control]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});

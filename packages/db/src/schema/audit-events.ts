@@ -32,7 +32,11 @@ export const auditEvents = pgTable(
     sequenceNumber: bigint("sequence_number", { mode: "bigint" }).primaryKey(),
     requestId: text("request_id").notNull(),
     eventType: text("event_type").notNull(),
-    toolName: text("tool_name").notNull(),
+    /**
+     * The tool a call named, or NULL for an operator action: an operator changes policy, they do
+     * not invoke a tool. Nullable since migration 0004 (step 20a).
+     */
+    toolName: text("tool_name"),
     occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).notNull(),
     recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" })
       .notNull()
@@ -48,7 +52,18 @@ export const auditEvents = pgTable(
     check("audit_events_sequence_number_positive", sql`${table.sequenceNumber} >= 1`),
     check(
       "audit_events_event_type_known",
-      sql`${table.eventType} IN ('authorize', 'upstream_ok', 'upstream_error', 'deny_response')`,
+      sql`${table.eventType} IN (
+        'authorize', 'upstream_ok', 'upstream_error', 'deny_response',
+        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed'
+      )`,
+    ),
+    // NULL exactly for the four operator kinds. Without this, an agent row could be written with
+    // no tool name and only `verifyAuditChain` would notice; the column and the payload are meant
+    // to agree, and the database can say so itself.
+    check(
+      "audit_events_tool_name_presence",
+      sql`(${table.eventType} IN ('operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed'))
+        = (${table.toolName} IS NULL)`,
     ),
     check("audit_events_prev_hash_length", sql`octet_length(${table.prevHash}) = 32`),
     check("audit_events_hash_length", sql`octet_length(${table.hash}) = 32`),

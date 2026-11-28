@@ -8,6 +8,7 @@
 export {
   canonicalJson,
   contentId,
+  drainThenable,
   isSafeText,
   type PlainSnapshot,
   snapshotPlain,
@@ -29,6 +30,7 @@ export {
 export {
   type Attestations,
   type AuditIntegrityAttestation,
+  type ControlPlaneIntegrityAttestation,
   CROSS_DOMAIN_INVARIANT_IDS,
   CROSS_DOMAIN_INVARIANTS,
   crossDomainInvariants,
@@ -51,6 +53,20 @@ export {
   type ToolManifestAttestation,
 } from "./cross-domain";
 export { CHECK_LATTICE_BUDGET, crossLayerCheck } from "./cross-layer";
+export {
+  decodePolicyVersionSignature,
+  isCanonicalPolicyVersion,
+  POLICY_VERSION_DOMAIN,
+  POLICY_VERSION_LIMITS,
+  POLICY_VERSION_VERSION,
+  policyVersionRecordSchema,
+  policyVersionRootMessage,
+  policyVersionSignatureSchema,
+  signedPolicyVersionSchema,
+  type PolicyVersionRecord,
+  type PolicyVersionSignature,
+  type SignedPolicyVersion,
+} from "./policy-version";
 export {
   APPLICABILITIES,
   type Applicability,

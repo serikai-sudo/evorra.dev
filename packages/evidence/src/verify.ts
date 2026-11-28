@@ -1,4 +1,4 @@
-import { contentId, crossLayerCheck, validateIR } from "@mcpshield/security-ir";
+import { contentId, crossLayerCheck, drainThenable, validateIR } from "@mcpshield/security-ir";
 import { z } from "zod";
 
 import {
@@ -117,6 +117,9 @@ export function verifyPassport(
         signature !== undefined && passport.signature.keyId === deps.verifier.keyId
           ? deps.verifier.verify(message, signature)
           : false;
+      // A rejected promise nobody observes exits the process, which would turn a deny into a
+      // crash; the answer is discarded either way, since only a literal `true` is an acceptance.
+      drainThenable(answer);
       if (answer !== true) {
         fail("bad_signature", "signature");
       }

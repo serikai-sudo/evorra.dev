@@ -1085,3 +1085,159 @@ describe("domainCoverage: resource-resilience attestation (domain 15)", () => {
     }
   });
 });
+
+describe("domainCoverage: control-plane integrity attestation (domain 20)", () => {
+  const ATTESTED = { attestations: { controlPlaneIntegrity: { bound: true, verified: true } } };
+
+  function reasonOf(report: CoverageReport, id: string): string | undefined {
+    return report.invariants.invariants.find((outcome) => outcome.id === id)?.reason;
+  }
+
+  it("reads domain 20 as enforced and backed by signed governance, with no profile", () => {
+    const report = reportOf(northStar, undefined, ATTESTED);
+    expect(entryOf(report, "20")).toEqual({
+      domainId: "20",
+      slug: "control-plane-policy-integrity",
+      priority: "A",
+      status: "enforced",
+      backedBy: ["signed_governance"],
+    });
+    expect(reasonOf(report, "control_plane_integrity")).toBe("verified_mechanism");
+
+    // Only domain 20 moves: operator identity says nothing about any other domain.
+    const plain = reportOf(northStar);
+    expect(entryOf(plain, "20").status).toBe("not_enforced");
+    expect(entryOf(plain, "20").backedBy).toEqual(["none"]);
+    expect(reasonOf(plain, "control_plane_integrity")).toBe("partial_mechanism");
+    for (const domain of DOMAIN_REGISTRY) {
+      if (domain.id !== "20") {
+        expect(entryOf(report, domain.id), domain.id).toEqual(entryOf(plain, domain.id));
+      }
+    }
+    const withProfile = reportOf(northStar, profileOf(northStar), ATTESTED);
+    expect(entryOf(withProfile, "20").backedBy).toEqual(["profile", "signed_governance"]);
+    expect(EVIDENCE_CODES).toContain("signed_governance");
+    expect(CROSS_DOMAIN_INVARIANT_IDS).toContain("control_plane_integrity");
+  });
+
+  it("keeps the four attested mechanisms apart, in every direction", () => {
+    const flag = { bound: true, verified: true };
+    const keys = [
+      ["toolManifest", "06", "signed_manifest"],
+      ["resourceResilience", "15", "signed_resilience"],
+      ["controlPlaneIntegrity", "20", "signed_governance"],
+      ["auditIntegrity", "22", "signed_checkpoints"],
+    ] as const;
+
+    // Each attestation lifts its own domain and no other.
+    for (const [key, domainId, evidence] of keys) {
+      const report = reportOf(northStar, undefined, { attestations: { [key]: flag } });
+      expect(entryOf(report, domainId).status, key).toBe("enforced");
+      expect(entryOf(report, domainId).backedBy, key).toEqual([evidence]);
+      for (const [, otherDomain] of keys.filter((entry) => entry[1] !== domainId)) {
+        expect(entryOf(report, otherDomain).status, `${key} -> ${otherDomain}`).toBe(
+          "not_enforced",
+        );
+      }
+    }
+
+    // All four together: four mechanisms, four distinct evidence codes.
+    const all = reportOf(northStar, undefined, {
+      attestations: {
+        toolManifest: flag,
+        resourceResilience: flag,
+        controlPlaneIntegrity: flag,
+        auditIntegrity: flag,
+      },
+    });
+    expect(keys.map(([, domainId]) => entryOf(all, domainId).backedBy)).toEqual([
+      ["signed_manifest"],
+      ["signed_resilience"],
+      ["signed_governance"],
+      ["signed_checkpoints"],
+    ]);
+  });
+
+  it("attests only on a literal true, read from own data properties", () => {
+    for (const controlPlaneIntegrity of [
+      { bound: true, verified: false },
+      { bound: false, verified: true },
+      { bound: false, verified: false },
+    ]) {
+      const report = reportOf(northStar, undefined, { attestations: { controlPlaneIntegrity } });
+      expect(entryOf(report, "20").status, JSON.stringify(controlPlaneIntegrity)).toBe(
+        "not_enforced",
+      );
+      expect(report.deployGate).toBe("clear");
+    }
+    for (const bad of ["true", 1, {}, [], null]) {
+      expect(
+        domainCoverage(northStar, undefined, {
+          attestations: { controlPlaneIntegrity: { bound: true, verified: bad } },
+        }),
+        JSON.stringify(bad),
+      ).toEqual({
+        ok: false,
+        code: "invalid_options",
+        path: "options.attestations.controlPlaneIntegrity.verified",
+      });
+    }
+    const attestation = { bound: true, verified: true };
+    const inheriting = <T extends object>(proto: T): T => Object.create(proto) as T;
+    const notAttestations: readonly unknown[] = [
+      { controlPlaneIntegrity: inheriting(attestation) },
+      inheriting({ controlPlaneIntegrity: attestation }),
+      {
+        controlPlaneIntegrity: {
+          bound: true,
+          get verified(): boolean {
+            return true;
+          },
+        },
+      },
+    ];
+    for (const [index, attestations] of notAttestations.entries()) {
+      const result = domainCoverage(northStar, undefined, { attestations });
+      if (result.ok) {
+        expect(entryOf(result.report, "20").status, String(index)).toBe("not_enforced");
+      } else {
+        expect(result.code, String(index)).toBe("invalid_options");
+      }
+    }
+  });
+
+  it("never lifts domain 20 to proven, and clears a mandatory requirement when attested", () => {
+    const mandatory = {
+      requirements: [{ id: "m-20", status: "specified", mandatory: true, traceId: "trace-20" }],
+    };
+    const blocked = reportOf(northStar, profileOf(northStar, { "20": mandatory }));
+    expect(entryOf(blocked, "20").status).toBe("specified");
+    expect(blocked.deployGate).toBe("blocked");
+    expect(blocked.blockers).toEqual([{ reason: "mandatory_requirement_unmet", domainId: "20" }]);
+
+    const cleared = reportOf(northStar, profileOf(northStar, { "20": mandatory }), ATTESTED);
+    expect(entryOf(cleared, "20").status).toBe("enforced");
+    expect(cleared.deployGate).toBe("clear");
+    expect(reportOf(northStar, undefined, ATTESTED).blockers).toEqual([]);
+    expect(FORMALLY_VERIFIABLE_IDS).not.toContain("20");
+    expect(
+      reportOf(northStar, undefined, ATTESTED).domains.every(
+        (domain) => domain.status !== "proven" || FORMALLY_VERIFIABLE_IDS.includes(domain.domainId),
+      ),
+    ).toBe(true);
+  });
+
+  it("embeds the same invariant report a standalone call produces, byte for byte", () => {
+    const standalone = crossDomainInvariants(northStar, undefined, ATTESTED);
+    if (!standalone.ok) {
+      throw new Error(standalone.code);
+    }
+    expect(canonicalJson(reportOf(northStar, undefined, ATTESTED).invariants)).toBe(
+      canonicalJson(standalone.report),
+    );
+    const first = canonicalJson(reportOf(northStar, profileOf(northStar), ATTESTED));
+    for (let run = 0; run < 5; run += 1) {
+      expect(canonicalJson(reportOf(northStar, profileOf(northStar), ATTESTED))).toBe(first);
+    }
+  });
+});
