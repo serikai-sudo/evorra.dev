@@ -89,8 +89,12 @@ export type CheckState =
 
 // --- Demo model and gate target ------------------------------------------------------------
 
-/** The intent of the sample rule, as a model inside the bank's perimeter would propose it. */
-const SAMPLE_PROPOSAL: CompileProposal = {
+/**
+ * The intent of the sample rule, as a model inside the bank's perimeter would propose it. Exported
+ * because the live composition (`./mcp-server`) lifts this very proposal into the IR it enforces:
+ * the policy a visitor reads on the page and the policy the live server runs are one object.
+ */
+export const SAMPLE_PROPOSAL: CompileProposal = {
   kind: "policies",
   rules: [
     {

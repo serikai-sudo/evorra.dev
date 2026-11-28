@@ -115,9 +115,27 @@ async function readHead(db: Database): Promise<LiveAuditHead> {
     : { entries: head.sequenceNumber, fingerprint: fingerprint(head.hash) };
 }
 
+/**
+ * One pool per URL for the whole process. The audit card reads through it, and so does the live
+ * MCP server's audit sink and checkpoint writer (`./mcp-server`): a second pool would double the
+ * connections to the same database and, worse, serialise the hash chain against itself across two
+ * sets of connections for no reason.
+ */
+const pools = new Map<string, Database>();
+
+export function sharedDatabase(databaseUrl: string): Database {
+  const existing = pools.get(databaseUrl);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const { db } = createDatabase(databaseUrl);
+  pools.set(databaseUrl, db);
+  return db;
+}
+
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
-  const { db } = createDatabase(databaseUrl);
+  const db = sharedDatabase(databaseUrl);
   return {
     head: () => readHead(db),
     verify: () => verifyAuditChain({ db, timeoutMs: VERIFY_TIMEOUT_MS }),

@@ -108,6 +108,15 @@ importers:
       '@mcpshield/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mcpshield/evidence':
+        specifier: workspace:*
+        version: link:../../packages/evidence
+      '@mcpshield/identity':
+        specifier: workspace:*
+        version: link:../../packages/identity
+      '@mcpshield/pep':
+        specifier: workspace:*
+        version: link:../../packages/pep
       '@mcpshield/policy-compiler':
         specifier: workspace:*
         version: link:../../packages/policy-compiler
@@ -117,12 +126,18 @@ importers:
       '@mcpshield/security-gate':
         specifier: workspace:*
         version: link:../../packages/security-gate
+      '@mcpshield/security-ir':
+        specifier: workspace:*
+        version: link:../../packages/security-ir
       '@mcpshield/server-factory':
         specifier: workspace:*
         version: link:../../packages/server-factory
       '@mcpshield/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
       drizzle-orm:
         specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)

@@ -35,6 +35,7 @@ export const CROSS_DOMAIN_INVARIANT_IDS = [
   "audit_trail_integrity",
   "resource_resilience_enforced",
   "control_plane_integrity",
+  "identity_integrity",
 ] as const;
 
 export type CrossDomainInvariantId = (typeof CROSS_DOMAIN_INVARIANT_IDS)[number];
@@ -64,6 +65,7 @@ export const CROSS_DOMAIN_INVARIANTS: readonly CrossDomainInvariantDecl[] = deep
   { id: "audit_trail_integrity", domainIds: ["22"], method: "platform" },
   { id: "resource_resilience_enforced", domainIds: ["15"], method: "platform" },
   { id: "control_plane_integrity", domainIds: ["20"], method: "platform" },
+  { id: "identity_integrity", domainIds: ["05"], method: "platform" },
 ]);
 
 export const INVARIANT_STATUSES = ["proven", "refuted", "enforced", "declared", "unknown"] as const;
@@ -130,6 +132,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set([
   "auditIntegrity",
   "resourceResilience",
   "controlPlaneIntegrity",
+  "identityIntegrity",
   "bound",
   "verified",
 ]);
@@ -169,6 +172,20 @@ export type ControlPlaneIntegrityAttestation = {
   readonly verified: boolean;
 };
 
+/**
+ * Signed agent identity bound to this server (domain 05). Same two halves, same literal-`true`
+ * rule. `bound` is about the wiring — a resolver that verifies Ed25519 identity tokens actually
+ * stands in front of the PDP on the live request path, with this server's audience — and
+ * `verified` is about having exercised it: a token minted for another server, or signed by
+ * another key, is refused before the policy is consulted.
+ */
+export type IdentityIntegrityAttestation = {
+  /** The identity resolver is the server's `principalResolver` on the live path. */
+  readonly bound: boolean;
+  /** Its refusals were exercised: wrong audience, wrong key and no token all deny. */
+  readonly verified: boolean;
+};
+
 /** Signed checkpoints of the audit chain (domain 22). Same two halves, same literal-`true` rule. */
 export type AuditIntegrityAttestation = {
   /** Checkpoints were compared against this deployment's chain (`expectedCheckpoints`). */
@@ -187,6 +204,7 @@ export type Attestations = {
   readonly auditIntegrity?: AuditIntegrityAttestation | undefined;
   readonly resourceResilience?: ResourceResilienceAttestation | undefined;
   readonly controlPlaneIntegrity?: ControlPlaneIntegrityAttestation | undefined;
+  readonly identityIntegrity?: IdentityIntegrityAttestation | undefined;
 };
 
 /** The settings `evaluateInvariants` runs under; `domainCoverage` passes the same object. */
@@ -205,6 +223,7 @@ const optionsSchema = z.strictObject({
       controlPlaneIntegrity: z
         .strictObject({ bound: z.boolean(), verified: z.boolean() })
         .optional(),
+      identityIntegrity: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
     })
     .optional(),
 });
@@ -306,6 +325,7 @@ const ATTESTATION_KEY: ReadonlyMap<CrossDomainInvariantId, keyof Attestations> =
   ["audit_trail_integrity", "auditIntegrity"],
   ["resource_resilience_enforced", "resourceResilience"],
   ["control_plane_integrity", "controlPlaneIntegrity"],
+  ["identity_integrity", "identityIntegrity"],
 ]);
 
 /**

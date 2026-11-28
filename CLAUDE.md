@@ -51,7 +51,7 @@ pnpm dev
 
 | Пакет                        | Путь                           | Ответственность                                                                                                                                                              | Статус                                                        |
 | ---------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы: Next.js 15 App Router, React 19, Tailwind v4, shadcn                                                                                                           | 4 экрана MVP (см. раздел 7)                                   |
+| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы (Next.js 15 App Router, React 19, Tailwind v4, shadcn) и живая композиция: MCP-эндпоинт с identity, audit-цепочкой, метриками и чекпойнтами                     | 4 экрана MVP + живой сервер (см. раздел 7)                    |
 | `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                                                                                                                            | `GET /health`                                                 |
 | `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)                                                                                                         | готов                                                         |
 | `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`                                                                                                                 | + `audit_checkpoints`, `operator_accounts`, `policy_versions` |
@@ -468,6 +468,144 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   - **Спред на фикстурах** (закреплён тестами, выведен из `*_BREAKS`): north star 100/A/pass; `broken-permit-all` 78/C; `broken-no-secrecy-forbid` 90/B; `broken-no-label-condition` 88/B; `broken-transfer-permitted` 88/B; `broken-label-contains-any` 94/B — все `passed: false` по `broke_through`.
   - **Ограничения v1:** один бенчмарк и одна рубрика; равные веса (severity-веса — позже); бенчмарк не перезапускается из голого IR — нужен операторский оракул (`AttackTarget.fixtures`), которого паспорт не несёт, re-run только через `runBenchmark(target)`; `report.executedAt` — часы gate, в балл не входит (детерминизм `runBenchmark` — всё, кроме него); балл в паспорт и UI — отдельные шаги; `BenchmarkReport` по форме совпадает с `AttacksRecord` паспорта минус `verification`/`target`/`executedAt` (strict-схема требует проекции), а паспорт строже бенчмарка (ни одного vacuous против ≤ 2): для регулятора главенствует verify паспорта, `passed` бенчмарка — сравнимый вердикт между развёртываниями.
 
+### live-composition: первый живой MCP-сервер (шаг 5.0, домены 05/06/15/22)
+
+До этого шага policy-enforced сервер существовал только внутри тестов фабрики, security-gate и
+shadow: в `apps/` не было ни одного вызова `createPolicyEnforcedMcpServer`, единственным
+транспортом в репозитории был `StdioServerTransport` в тест-клиенте security-gate. Поэтому домен 05
+читался `not_enforced` (резолвер написан и ни к чему не подключён), счётчики metrics-sink писались
+в никуда, а writer чекпойнтов не запускался ни в одном процессе. Шаг 5.0 поднимает композицию в
+процессе control-plane. 0 новых external, 0 новых рёбер между пакетами.
+
+**Вся композиция живёт у потребителя** (`apps/control-plane/src/lib/mcp-server.ts`), а не в
+пакете: ребро `server-factory → identity` замкнуло бы turbo-цикл через dev-ребро
+`identity → server-factory` (у identity фабрика стоит в devDependencies для `contract.test.ts`).
+Потребитель, который и так зависит от обоих, — единственное место, где они могут встретиться.
+
+- **Транспорт: `createMcpHandler`, сервер — на запрос, воркер — на процесс.** `@modelcontextprotocol/server@2.4.0`
+  **не экспортирует** `StreamableHTTPServerTransport`; есть `WebStandardStreamableHTTPServerTransport`
+  (`handleRequest(Request) → Response`) и `createMcpHandler`. Один `McpServer` на процесс невозможен:
+  stateless-транспорт отвечает `Stateless transport cannot be reused across requests` на втором
+  запросе (измерено в исходнике SDK), а stateful держит одну сессию. Поэтому дорогое — воркер PDP,
+  audit-sink, metrics, bundle, подписанный манифест, резолвер, upstream — синглтоны на процесс, а
+  `createPolicyEnforcedMcpServer` конструируется **на каждый запрос** фабрикой хендлера. Побочный
+  эффект, который стоит знать: `validateConfig` с ним прогоняется на каждом вызове, то есть
+  `pdp.validate` (RPC в воркер), пересчёт `canonicalDigest(bundle)` и проверка подписи манифеста
+  происходят per-call — манифест и bundle оказываются привязаны не только при старте. На снятый
+  пункт 06-runtime-drift это не отвечает: подмена модуля upstream по-прежнему не ловится.
+- **Токен и провенанс — из заголовков, час — нет.** `transportContext` фабрики — это `ctx` SDK, и
+  `ServerContext.http?.req?: Request` заполняется из `MessageExtraInfo.request`, поэтому адаптер
+  (`identity-adapter.ts`) читает `Authorization: Bearer <token>` (строго один пробел, один токен),
+  `x-mcpshield-branch` и `x-mcpshield-data-class`. **`hour` из транспорта не читается вовсе**:
+  `IdentityTransportContext` его не содержит, identity считает его из своих часов и
+  `hourOffsetMinutes`. Адаптер собирает `{token, requestContext}` как own data properties на свежем
+  объекте и ничего больше не решает: чужой audience, чужой ключ и истёкший токен — отказы самого
+  identity. `Same<PrincipalResolver, FactoryPrincipalResolver>` в `contract.test.ts` остался зелёным:
+  форма порта не менялась.
+- **Политика строится честно, а не берётся фикстурой.** `SAMPLE_PROPOSAL` (экспортирован из
+  `compile.ts`) → `liftToIR` → `cedarLowering` даёт bundle; параллельно прогоняется настоящий
+  `createPolicyCompiler(demoModel).compile(SAMPLE_REQUIREMENT, …)`, и
+  `canonicalJson({policies, schema})` обязан совпасть с `canonicalJson(lowered.output)`, иначе
+  сервера нет (`policy_mismatch`). Иначе манифест привязывал бы дайджест одного объекта, а сервер
+  исполнял бы другой, равный ему.
+- **Манифест привязан, иначе сервер не поднимается.** `buildToolManifest(ir, { bindings })` на
+  **все пять** инструментов словаря (`buildToolManifest` требует binding на каждый tool IR, а
+  `validateManifestBinding` сверяет множество с ключами `vocabulary` в обе стороны) →
+  `sealToolManifest` ключом оператора → четыре поля привязки в конфиге (`manifest`,
+  `manifestVerifier`, `irHash` — **полный** `contentId("ir", ir)` вида `ir-<32hex>`,
+  `upstreamBindings`). Fake upstream отвечает за все пять, но политика разрешает только
+  `credit-dossier-read`; остальные закрыты PDP.
+- **Fail closed по всей конфигурации.** `getLiveMcpServer()` — ленивый синглтон, который помнит и
+  неудачу: `createLiveMcpServer` **никогда не отклоняется** (часть конструкторов бросает на
+  конфиге, который отвергает — `createIdentityPrincipalResolver` бросает
+  `IdentityError("invalid_config")`, audit-sink бросает на неработоспособной БД), иначе
+  rejected-промис запомнился бы синглтоном и отдавался бы как 500 на каждом следующем запросе.
+  Коды различают шаг: `database_absent|database_invalid|config_invalid|identity_invalid|evidence_invalid|policy_lift_failed|policy_lowering_failed|policy_compile_failed|policy_mismatch|manifest_build_failed|manifest_seal_failed|manifest_digest_mismatch|server_config_refused|worker_unavailable|composition_failed`.
+  Значение переменной не выходит ни в код, ни в тело ответа (закреплено тестом с подсаженным
+  паролем в `DATABASE_URL`). Никакого отката на демо-данные: нет сервера → 503.
+- **`MCPSHIELD_PEP_WORKER_PATH` — абсолютный путь, а не резолв.** Webpack перезаписывает
+  `import.meta.url`, а file tracing Next не копирует `packages/pep/dist/worker.mjs` и его
+  external-ы. Build pep обязан предшествовать запуску (`pnpm --filter @mcpshield/pep build`);
+  устаревший `dist` означает устаревший policy-engine в воркере. `next build` с pep в графе
+  проверен: оба роута динамические, webpack не спотыкается.
+- **Роуты.** `POST /api/mcp` → `hostHeaderValidationResponse` + `originValidationResponse` SDK
+  против localhost-списков (порт в проверке Host не участвует — `new URL().hostname`, поэтому
+  `127.0.0.1:3000` проходит, а запрос без `Host` отвергается 403), затем `getLiveMcpServer()`
+  (нет → 503 без тела), затем `pdp.status().state !== "ready"` → 503 с `Retry-After` (воркер
+  респаунится; обслуживать было бы deny с audit-записью на каждый вызов), затем `handler.fetch`.
+  Любой другой метод — 405 с `Allow: POST`. `GET /api/metrics` — Prometheus text exposition,
+  собранный вручную (библиотека в air-gapped-образе ни к чему), `inflight_current` как gauge,
+  остальные как counter, порядок детерминирован; нет сервера → 503 и `# evorra metrics unavailable`,
+  а не нули (ноль читался бы как «ничего не происходило», когда ничего не запущено).
+- **Metrics-sink ничего не эхо-ит.** Значения labels сверяются с закрытыми списками, скопированными
+  из `metrics.ts` (сами массивы значений фабрика не экспортирует — только `METRIC` и типы), и
+  расхождение ловится `Same<>`-тестами на `MetricMethod`/`RejectionReason`/`UpstreamOutcome`; label
+  вне списка → `[invalid]`, незадекларированный label отбрасывается, незадекларированная метрика
+  игнорируется целиком. Sink на горячем пути **не бросает ничего**: `null`, не-объект и
+  бросающий Proxy стоят одного значения label, а не запроса (найдено собственным тестом).
+- **Аттестации — только за поднятые механизмы** (`live-coverage.ts`). `attestationsOf(live)` читает
+  флаги композиции как own data properties со значением дословно `true` (getter и прототип не
+  аттестуют) и выдаёт `identityIntegrity`, `toolManifest`, `auditIntegrity`, `resourceResilience`.
+  `controlPlaneIntegrity` **отсутствует всегда**: операторский контур существует примитивами
+  (шаг 20a) и контуром не используется. С этими аттестациями покрытие читает 05/06/15/22 как
+  `enforced` с `signed_identity`/`signed_manifest`/`signed_resilience`/`signed_checkpoints`, а 20
+  остаётся `not_enforced` — закреплено тестом на настоящем `domainCoverage`.
+- **Тесты (control-plane 53 → 95 unit + 8 integration):** `metrics-sink.test.ts` (12) — форма
+  counter и gauge, детерминизм сериализации 10×, экранирование, отрицательный delta,
+  label вне enum → `[invalid]`, незадекларированные label и метрика, не-целый delta, заморозка
+  snapshot, 50 параллельных вызовов, sink не бросает на шести враждебных входах;
+  `identity-adapter.test.ts` (6) — настоящая пара Ed25519 и настоящий резолвер: round-trip,
+  отсутствие токена и контекста одинаково, чужой audience/ключ/истёкший токен — отказы identity,
+  бросающий reader → `resolver_error` без своего текста, ровно два own data property и сигнал
+  вызывающего, порт — только `resolve` и заморожен; `mcp-server.test.ts` (18) — 12 форм
+  неполной конфигурации с кодом вместо rejection, остановка на воркере, literal-free отказы,
+  чтение `Bearer` (8 отвергаемых форм; bidi в заголовке невозможен — `Headers` его не кодирует),
+  чтение провенанса (7 отвергаемых форм), `hour` из транспорта не читается, шесть контекстов без
+  HTTP-запроса; `routes.test.ts` (6) — 503 без тела, 403 на чужой Origin и на отсутствующий Host,
+  405 с `Allow` на четыре метода, literal-free тела; `live-coverage.test.ts` (5) — флаг на
+  механизм, отсутствие `controlPlaneIntegrity`, восемь не-аттестаций (включая getter и прототип),
+  домен 05 `enforced + signed_identity` в настоящем отчёте и `proven` только у 01–04.
+  `mcp-live.integration.test.ts` (8, **вне гейта**) — настоящий Postgres, настоящий воркер,
+  настоящий токен: `tools/list` отдаёт ровно `credit-dossier-read`; allow доходит до upstream; без
+  токена, чужим ключом и с чужим audience — «Access check failed» трижды; `journal-close` —
+  «Access denied by security policy» побайтно как у неизвестного инструмента; чужой филиал и
+  `banking_secrecy` — deny; **час** доказан второй композицией, отличающейся только часами
+  (20:00 → deny); в `audit_events` порядок `authorize allow` → `upstream_ok`, `agentId` и
+  `onBehalfOf` из токена, и ни `Bearer`, ни `authorization`, ни филиал, ни класс данных в payload
+  не попадают; `/metrics` даёт счётчики и `inflight_current 0`; чекпойнт записан.
+- **Почему интеграционный тест вне гейта:** ему нужны живой Postgres и собранный
+  `packages/pep/dist/worker.mjs` (он в `.gitignore`, а у turbo-задачи `test` нет `dependsOn`).
+  Поэтому `@mcpshield/control-plane` получил ту же пару скриптов, что `@mcpshield/audit`:
+  `test` с `--exclude "**/*.integration.test.ts"` и `test:integration`. Порядок запуска:
+  `pnpm --filter @mcpshield/pep build` → `pnpm --filter @mcpshield/control-plane test:integration`.
+- **`@mcpshield/security-gate` получил `vitest.config.ts`** с `testTimeout: 60_000` (как pep,
+  server-factory и security-ir). Причина измерена: control-plane прибавил тестов, которые грузят
+  Cedar и компилятор, общее время тестов в гейте выросло с ~25 с до ~87 с, и `gate.test.ts` вышел
+  за дефолтные 5 с — при изолированном прогоне тот же тест проходит за 18 с. Внутренний таймаут
+  атаки (5000 мс в `gate.ts`) — часть семантики гейта и не менялся.
+- **Ограничения v1:**
+  - `requestContext` в audit-записи **нет** (`authorize` несёт `agentId`, `onBehalfOf?`,
+    `argumentsDigest?`, `toolName`, `decision`, `reasons`, `code?`), поэтому провенанс филиала,
+    класса и часа доказывается поведением (решение меняется при изменении заголовков и часов), а
+    не чтением трейла. Записывающей обёртки над PDP в прод-пути нет;
+  - сервер конструируется на запрос, значит стоимость запроса включает `pdp.validate` (синхронный
+    RPC в воркер) и Ed25519-проверку манифеста. Для loopback-контура регулятора это единицы мс, но
+    это не форма для внешней нагрузки;
+  - между проверкой `pdp.status()` в роуте и конструированием сервера воркер может упасть — тогда
+    клиент получит 500 вместо 503. Запрос не обслужен в обоих случаях (fail closed), но форма
+    ответа не наша;
+  - `Object.freeze(lowered.output)` поверхностный; реальной защитой служит то, что фабрика и pep
+    делают свои снимки, а per-request конструирование пересчитывает `canonicalDigest(bundle)` и
+    сверяет с манифестом — мутация была бы поймана на следующем запросе;
+  - `auditIntegrity` аттестуется по факту запущенного writer-а, а не по факту записанного
+    чекпойнта: первый тик мог ещё не пройти;
+  - у `/api/metrics` нет аутентификации; control-plane слушает только `127.0.0.1` (§5.1), а
+    защищённый эндпоинт принадлежит операторскому контуру шага 20b;
+  - `/api/mcp` обслуживает один словарь и одну политику — ту, что показывает экран. Реестр
+    политик и выбор развёрнутого сервера придут с реестром версий (20b) и deploy;
+  - UI-блок покрытия не сделан (ТЗ допускало): `getLiveAttestations()` существует и покрыт
+    тестами, экран — шаг 5.1.
+
 ### control-plane: 4 экрана
 
 Экраны по утверждённому дизайну (artboards `project/*.dc.html`):
@@ -511,7 +649,7 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 - **Live feed:** `force-dynamic` + `router.refresh()` раз в 2 с (пауза кнопкой и при скрытой вкладке). JSON-эндпоинта и клиентского fetch нет.
 - **Внешние пакеты в рантайме:** `@cedar-policy/cedar-wasm` (читает `.wasm` через `__dirname`) и `pg` — в `serverExternalPackages` и прямых зависимостях приложения, чтобы Node разрешил их из `.next/server`.
 - **Ограничения v1:**
-  - нет auth (identity — stub), поэтому сервис слушает только `127.0.0.1`. CSRF для Server Actions проверяет Next (Origin против Host). Примитивы операторского контура готовы (шаг 20a, см. «operator-identity»), но контур ими ещё не пользуется: login, RBAC на действиях и реестр версий включает шаг 20b;
+  - у **экранов** нет auth, поэтому сервис слушает только `127.0.0.1`. CSRF для Server Actions проверяет Next (Origin против Host). Примитивы операторского контура готовы (шаг 20a, см. «operator-identity»), но контур ими ещё не пользуется: login, RBAC на действиях и реестр версий включает шаг 20b. У **MCP-эндпоинта** `/api/mcp` auth есть с шага 5.0 — Ed25519-identity агента перед PDP (см. «live-composition»); у `/api/metrics` её нет;
   - инертны (`aria-disabled`): «Pause server», «Rotate signing key», вкладки сервера, «Download the report», «Rebuild from latest activity», чипы фильтров;
   - live-строки activity из `audit_events` — следующий шаг: в событиях нет отображаемых имён и задержки;
   - `verifyAuditChain` без `expectedHead`: отрезанный хвост не обнаруживается (см. audit, ограничения v1).
@@ -607,7 +745,7 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
   - **Домен 22 после шага 22:** механизм есть целиком (append-only цепочка + подписанные чекпойнты + anchored-`verifyAuditChain`), и покрытие читает его через **свою** аттестацию: `options.attestations.auditIntegrity` с `bound` и `verified` дословно `true` даёт инварианту `audit_trail_integrity` reason `verified_mechanism`, а домену 22 — `enforced` с `backedBy: ["signed_checkpoints"]` (с профилем — `["profile", "signed_checkpoints"]`). **Каждый `platform`-инвариант читает только свой ключ аттестации** (`ATTESTATION_KEY`): до шага 22 ветка `platform` смотрела на единственный флаг, и второй такой инвариант унаследовал бы аттестацию домена 06 — то есть 22 читался бы `verified` без единого чекпойнта. Закреплено тестом перекрёстной аттестации в обе стороны. `proven` недостижим (22 вне `FORMALLY_VERIFIABLE_IDS`).
   - **Домен 20 после шага 20a:** механизм построен наполовину — операторские токены с MFA и RBAC, секреты аккаунтов, реестр `policy_versions` с four-eyes в схеме, подписанные версии и операторские события в общей цепочке аудита (см. «operator-identity» и «policy-versions»). Контур ими **ещё не пользуется**: login, проверка роли на действиях и список версий вместо фикстуры приходят шагом 20b. Поэтому аттестация `controlPlaneIntegrity` в 20a нигде не выставляется и домен 20 читается `not_enforced` — это и есть honest-status. С аттестацией (после 20b) — `enforced` с `signed_governance`, никогда `proven` (20 вне `FORMALLY_VERIFIABLE_IDS`).
   - **Домен 15 после шага 15:** механизм есть в той части, что исполняется в pep и фабрике (token-bucket-квота на принципала, раздельные bound-ы приёма, budget-bound, half-open-восстановление, счётчики), и покрытие читает его через **свою** аттестацию: `options.attestations.resourceResilience` с `bound` и `verified` дословно `true` даёт инварианту `resource_resilience_enforced` reason `verified_mechanism`, а домену 15 — `enforced` с `backedBy: ["signed_resilience"]`. Половина `runtime-manager` из `enforcementTarget` придёт шагом 07, поэтому даже с аттестацией 15 — `enforced`, никогда `proven` (вне `FORMALLY_VERIFIABLE_IDS`).
-  - **Домен 05 после шага 05:** механизм есть (`@mcpshield/identity`, см. ниже), но покрытие по-прежнему выводит 05 из профиля, то есть `not_enforced` без декларации: `domainCoverage` формально проверяет только четыре построенных слоя, а resolver ещё не подключён к фабрике. Это и есть honest-status: пакет написан — домен не «proven».
+  - **Домен 05 после шага 5.0:** резолвер подключён к живому серверу (`apps/control-plane/src/lib/mcp-server.ts`, см. «live-composition»), и покрытие читает его через **свою** аттестацию: `options.attestations.identityIntegrity` с дословными `bound`/`verified` = `true` даёт инварианту `identity_integrity` reason `verified_mechanism`, а домену 05 — `enforced` с `backedBy: ["signed_identity"]` (с профилем — `["profile", "signed_identity"]`). Пять аттестаций (05, 06, 15, 20, 22) независимы, каждая читает только свой ключ `ATTESTATION_KEY` — закреплено перекрёстным тестом по всем двадцати направлениям. `proven` недостижим (05 вне `FORMALLY_VERIFIABLE_IDS`). До шага 5.0 домен выводился только из профиля, то есть `not_enforced` без декларации: пакет был написан и ни к чему не подключён.
   - **Ограничения v1 (осознанные, из ревью):** для 05–25 гейт верит профилю — объявленный `enforced` без доказательств снимает блокировку (это и есть смысл «профиль = декларация оператора», её подписывает паспорт, а не security-ir); статусы зависимостей не сверяются (домен 06 может стоять `enforced` при `not_enforced` у 05 — проверяется присутствие, не статус); `untrusted_tool_not_executed` после шага 06 читает аттестацию, но саму подпись security-ir не проверяет (ребро к evidence запрещено), поэтому `verified_mechanism` ровно настолько надёжен, насколько надёжен вызывающий, который его передал; `exact` у слоя — самосравнение (слои перевыводятся из IR, а не читаются с развёрнутого сервера), привязка к развёртыванию — отдельный шаг.
   - **Отложено:** адаптеры Stage A/B/C и реальное исполнение доменов 05–25; подпись покрытия в Evidence Passport (5.1); экран покрытия в control-plane; severity-веса доменов и агрегатный балл; привязка покрытия к развёрнутому серверу; инварианты про обязательства (`obligations`).
 - **Контракт PEP для БД (требования к шагу `pep`, спека их выразить не может):**
