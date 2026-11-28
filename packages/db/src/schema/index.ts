@@ -1,3 +1,5 @@
+export { agents, type AgentRow, type NewAgentRow } from "./agents";
+export { agentVersions, type AgentVersionRow, type NewAgentVersionRow } from "./agent-versions";
 export {
   auditCheckpoints,
   type AuditCheckpointRow,
@@ -9,10 +11,16 @@ export {
   type AuditEventRow,
   type NewAuditEventRow,
 } from "./audit-events";
+export { conversations, type ConversationRow, type NewConversationRow } from "./conversations";
+export { inboxEvents, type InboxEventRow, type NewInboxEventRow } from "./inbox-events";
+export { memberships, type MembershipRow, type NewMembershipRow } from "./memberships";
 export {
   operatorAccounts,
   type NewOperatorAccountRow,
   type OperatorAccountRow,
 } from "./operator-accounts";
 export { organizations, type NewOrganization, type Organization } from "./organizations";
+export { outbox, type NewOutboxRow, type OutboxRow } from "./outbox";
 export { policyVersions, type NewPolicyVersionRow, type PolicyVersionRow } from "./policy-versions";
+export { toolRuns, type NewToolRunRow, type ToolRunRow } from "./tool-runs";
+export { workspaces, type NewWorkspaceRow, type WorkspaceRow } from "./workspaces";

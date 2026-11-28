@@ -49,25 +49,25 @@ pnpm dev
 
 ## 3. Карта воркспейсов
 
-| Пакет                        | Путь                           | Ответственность                                                                                                                                                              | Статус                                                        |
-| ---------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы (Next.js 15 App Router, React 19, Tailwind v4, shadcn) и живая композиция: MCP-эндпоинт с identity, audit-цепочкой, метриками и чекпойнтами                     | 4 экрана MVP + живой сервер (см. раздел 7)                    |
-| `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                                                                                                                            | `GET /health`                                                 |
-| `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)                                                                                                         | готов                                                         |
-| `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`                                                                                                                 | + `audit_checkpoints`, `operator_accounts`, `policy_versions` |
-| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов                                                                                                    | токены и шрифты дизайна                                       |
-| `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed                                                                                                                  | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация                                                                                                       | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику; привязка подписанного tool-манифеста при конструировании                                                                                | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/pep`             | `packages/pep`                 | PEP: PDP policy-engine в worker thread (дедлайн, crash-safety), примитивы дедлайна и лимита параллелизма для портов; изолирован под переписывание на Go                      | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог; подписанные чекпойнты как якорь цепочки                                                                                               | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов: решения deny-by-default над `NetworkPolicySpec`                                                                        | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                                                                                                                                | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/security-ir`     | `packages/security-ir`         | Security IR: единое представление, lowering в Cedar и БД, cross-layer, tool-манифест                                                                                         | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/evidence`        | `packages/evidence`            | Evidence Passport и подпись tool-манифеста: самопроверяемые пакеты доказательств                                                                                             | ядро v1 (см. раздел 7)                                        |
-| `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                                                                                                                                 | stub                                                          |
-| `@mcpshield/identity`        | `packages/identity`            | Identity & delegation: Ed25519 identity-токены агентов, доверенный resolver личности, запрет token passthrough; операторские токены, TOTP, RBAC-resolver и секреты аккаунтов | ядро v1 (см. раздел 7)                                        |
-| —                            | `deploy/docker`, `deploy/helm` | Образы и Helm-чарт для air-gapped развёртывания                                                                                                                              | README-плейсхолдер                                            |
+| Пакет                        | Путь                           | Ответственность                                                                                                                                                              | Статус                                                  |
+| ---------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `@mcpshield/control-plane`   | `apps/control-plane`           | UI ИБ-службы (Next.js 15 App Router, React 19, Tailwind v4, shadcn) и живая композиция: MCP-эндпоинт с identity, audit-цепочкой, метриками и чекпойнтами                     | 4 экрана MVP + живой сервер (см. раздел 7)              |
+| `@mcpshield/api`             | `apps/api`                     | Backend API, NestJS 11 (CommonJS)                                                                                                                                            | `GET /health`                                           |
+| `@mcpshield/config`          | `packages/config`              | `tsconfig.base.json`, ESLint flat config, Prettier, `parseEnv` (zod)                                                                                                         | готов                                                   |
+| `@mcpshield/db`              | `packages/db`                  | Drizzle-схема, миграции, клиент Postgres, `canonicalizeSlug`                                                                                                                 | + чекпойнты, операторы, версии политик, 8 таблиц Agents |
+| `@mcpshield/ui`              | `packages/ui`                  | Дизайн-токены (`src/styles/tokens.css`), `cn`, дом для shadcn-компонентов                                                                                                    | токены и шрифты дизайна                                 |
+| `@mcpshield/policy-engine`   | `packages/policy-engine`       | PDP: вычисление Cedar-политик, deny-by-default, fail-closed                                                                                                                  | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/policy-compiler` | `packages/policy-compiler`     | Естественный язык → Cedar: проверка intent модели, рендер, верификация                                                                                                       | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/server-factory`  | `packages/server-factory`      | Генерация MCP-серверов под политику; привязка подписанного tool-манифеста при конструировании                                                                                | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/pep`             | `packages/pep`                 | PEP: PDP policy-engine в worker thread (дедлайн, crash-safety), примитивы дедлайна и лимита параллелизма для портов; изолирован под переписывание на Go                      | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/audit`           | `packages/audit`               | Append-only, tamper-evident аудит-лог; подписанные чекпойнты как якорь цепочки                                                                                               | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/egress-guard`    | `packages/egress-guard`        | Контроль исходящего трафика сгенерированных серверов: решения deny-by-default над `NetworkPolicySpec`                                                                        | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/security-gate`   | `packages/security-gate`       | Атакующие тесты, release-гейт                                                                                                                                                | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/security-ir`     | `packages/security-ir`         | Security IR: единое представление, lowering в Cedar и БД, cross-layer, tool-манифест                                                                                         | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/evidence`        | `packages/evidence`            | Evidence Passport и подпись tool-манифеста: самопроверяемые пакеты доказательств                                                                                             | ядро v1 (см. раздел 7)                                  |
+| `@mcpshield/connectors`      | `packages/connectors`          | Интеграции с системами банка                                                                                                                                                 | stub                                                    |
+| `@mcpshield/identity`        | `packages/identity`            | Identity & delegation: Ed25519 identity-токены агентов, доверенный resolver личности, запрет token passthrough; операторские токены, TOTP, RBAC-resolver и секреты аккаунтов | ядро v1 (см. раздел 7)                                  |
+| —                            | `deploy/docker`, `deploy/helm` | Образы и Helm-чарт для air-gapped развёртывания                                                                                                                              | README-плейсхолдер                                      |
 
 Новые пакеты не создаются без явного решения. Сначала — расширить существующий.
 
@@ -310,6 +310,114 @@ Compose-проект `packages/db/docker-compose.yml` исторически н�
 - **Покрытие домена 20** — `options.attestations.controlPlaneIntegrity` с дословными `bound`/`verified` = `true` даёт инварианту `control_plane_integrity` reason `verified_mechanism`, а домену 20 — `enforced` с `backedBy: ["signed_governance"]`. Четыре аттестации (06, 15, 20, 22) независимы, каждая читает только свой ключ — закреплено тестом во все стороны по всем четырём. `proven` недостижим (20 вне `FORMALLY_VERIFIABLE_IDS`). **В 20a аттестация нигде не выставляется.**
 - **Тесты (+117 к шагу: audit 125 → 152 unit и 44 → 47 integration, evidence 89 → 140, security-ir 339 → 346, server-factory 212 → 213, identity 47 → 184):** `operator-events.test.ts` (19) — зеркало агентского порта цело, четыре типа канонизируются и хэшируются, NULL в колонке, смесь 10 агентских и 4 операторских записей в одной цепочке проходит `checkChainSegment`, дописанная колонка → `column_mismatch`, отказ свободного текста, 4 формы битого входа, часы, literal-free; `operator-events.integration.test.ts` (3, на живой БД) — 14 записей вперемешку верифицируются и порядок доказан, один подписанный чекпойнт покрывает смешанную цепочку, автор и утвердивший попадают в реестр; `policy-version-seal.test.ts` (17) — привязка текста дайджестом, детерминизм 10×, отказ самоаппрува, 10 форм битого входа, прозрачный Proxy против бросающего геттера, 4 формы сбоя signer-а, попарная prefix-freedom четырёх доменов; `policy-version-verify.test.ts` (20) — правка каждого из семи полей, переписанный дайджест, чужой ключ и keyId, второе написание base64, девять не-`true` ответов и бросающий verifier с сохранением находок, самоаппрув в конверте, 5 форм битого конверта, подпись над чужим корнем, literal-free; `policy-version-integration.test.ts` (3) — реальный `compile()` → lift → `cedarLowering`, с проверкой `canonicalJson(lowered) === canonicalJson(compiled)` (иначе подпись ничего не доказывает), версия одного развёртывания не проходит как версия другого, самоаппрув отвергается и на настоящей политике; `coverage.test.ts` (+5) — как у 06/15/22, включая перекрёстную аттестацию **четырёх** механизмов. Регрессии ревью: `operator-events.test.ts` +8 (5 несогласованных записей, 6 форм неканоничного `operatorSub`, составленный адрес принимается), `operator-events.integration.test.ts` +1 (ни один писатель не дописывает чужую половину), `policy-version-{seal,verify}.test.ts` +8 (5 неканоничных субъектов, один человек под двумя написаниями, отвергнутый Promise, замкнутость кодов), `canonical.test.ts` +2 (`drainThenable`), `verify.test.ts`/`tool-manifest.test.ts`/`checkpoint-verify.test.ts`/`tool-manifest-binding.test.ts` +1 каждый (отвергнутый Promise у паспорта, манифеста, чекпойнта и привязки).
 - **Ограничения v1:** `policy_versions` хранит версию и подпись, но **ничего не развёртывает** — привязка к живому серверу принадлежит шагу `pep`/deploy; один evidence-ключ на четыре артефакта, изолированы только доменными префиксами, ротации нет; `version_number` ограничен 2^53 (подписанный JSON); у `operator_accounts` изменяется только `active`, смена пароля потребует отдельной таблицы изменений; append-only rules владелец БД по-прежнему может отключить — подпись версии делает это **обнаруживаемым**, а не невозможным; writer реестра и экраны — шаг 20b.
+
+### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
+
+Фундамент под A1b (runtime), A1c (inbox/outbox) и A1d (экраны): операционного состояния в схеме не
+было вовсе — шесть таблиц были аудит-цепочкой, её чекпойнтами, операторскими аккаунтами, реестром
+версий политики и неиспользуемой `organizations`, и ни в одной не было `workspace_id`. Рантайма
+шаг не добавляет.
+
+**`0005` чисто аддитивна.** `audit_events` и миграции `0001`–`0004` не тронуты (в диффе их файлы
+отсутствуют), CHECK `audit_events_event_type_known` не расширялся: агентские `tools/call` уже
+tamper-evident через фабричный audit-sink живой композиции 5.0 существующими типами событий. Новые
+таблицы — операционное, запрососпособное состояние, а не вторая подписанная цепочка.
+`organizations` не переиспользована и не переименована: это была проверка миграционного конвейера
+шага 0 без единого потребителя, а переименование означало бы правку `0000`.
+
+| Таблица          | Ключ                                                       | Арендатор                                   | Мутабельность                                                      |
+| ---------------- | ---------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------ |
+| `workspaces`     | `id` — slug (`SLUG_PATTERN` повторён CHECK-ом)             | корень                                      | обычная                                                            |
+| `memberships`    | `(workspace_id, user_sub)`                                 | PK                                          | обычная                                                            |
+| `agents`         | `id`; unique `(workspace_id, id)` и `(workspace_id, name)` | FK                                          | обычная                                                            |
+| `agent_versions` | `id`; unique `(workspace_id, id)`                          | композитный FK → `agents`                   | **append-only**                                                    |
+| `conversations`  | `id`; unique `(workspace_id, id)`                          | композитный FK → `agents`                   | обычная                                                            |
+| `inbox_events`   | `id`; unique `(workspace_id, provider_event_id)`           | композитный FK → `conversations`            | UPDATE только `state`; DELETE/TRUNCATE нет                         |
+| `tool_runs`      | `id`                                                       | композитный FK → `conversations` (nullable) | **append-only**                                                    |
+| `outbox`         | `id`; unique `(workspace_id, idem_key)`                    | композитный FK → `conversations`            | UPDATE только `state`/`attempts`/`updated_at`; DELETE/TRUNCATE нет |
+
+- **Tenant isolation композитными FK, а не соглашением.** ТЗ требовало `workspace_id` + FK; этого
+  мало: с двумя независимыми ключами база примет строку, где беседа принадлежит арендатору A, а
+  сама строка помечена B. Поэтому каждая дочерняя ссылка — `(workspace_id, <parent_id>)` →
+  `<parent>(workspace_id, id)`, и unique `(workspace_id, id)` у `agents`/`agent_versions`/
+  `conversations` существует как **цель** этих ключей, а не как вторая уникальность. Шесть
+  композитных FK; попытка сослаться на строку чужого арендатора отвергается Postgres (проверено
+  живым SQL по всем пяти направлениям). Это и есть фундамент домена 19.
+- **Циклический FK разведён без цикла импортов.** `agents.active_version_id → agent_versions.id` и
+  `agent_versions.agent_id → agents.id` — цикл в БД. В TypeScript цикла нет: импорт идёт только
+  `agent-versions.ts` → `agents.ts`, а обратная ссылка добавляется руками в конце `0005`
+  (`agents_active_version_fk`, тоже композитная). Иначе extras-callback `pgTable` прочитал бы
+  ещё не инициализированную таблицу — `ReferenceError` на этапе вычисления модуля. Цена:
+  snapshot drizzle об этом FK не знает, ровно как не знает о rules и триггерах `0001`–`0003`.
+  Композитный FK с NULL в колонке Postgres не проверяет (MATCH SIMPLE) — поэтому черновой агент
+  без живой версии законен, и `tool_runs` без беседы тоже.
+- **Append-only по образцу `0002`/`0003`**, но триггеры сравнивают через `IS DISTINCT FROM`, а не
+  `<>`: в `0003` все сравниваемые колонки `NOT NULL`, а здесь есть nullable, и `NULL <> NULL` даёт
+  `NULL` — `IF` не сработал бы и guard молча пропустил бы правку. `agent_versions` и `tool_runs`
+  закрыты полностью (UPDATE и DELETE проглатываются, TRUNCATE поднимает исключение):
+  опубликованная конфигурация — это то, чем агент **был**, а историю решений, которую можно
+  переписать задним числом, читатель не отличит от настоящей. `inbox_events` и `outbox` обязаны
+  оставаться записываемыми (обработка и ретраи), поэтому у них триггер разрешает ровно
+  мутабельные колонки и поднимает исключение на любой идентифицирующей: `idem_key`, который
+  UPDATE мог бы переписать, был бы гарантией идемпотентности с обходом.
+- **Дедуп и идемпотентность — уникальность, а не проверка в коде**: `(workspace_id,
+provider_event_id)` для входящих (провайдер ретраит вебхук всегда) и `(workspace_id, idem_key)`
+  для исходящих. Обе **на арендатора**: два арендатора законно получают один и тот же id события
+  провайдера, и глобальный индекс дал бы одному подавлять трафик другого (проверено:
+  тот же `provider_event_id` в другом workspace принимается).
+- **Одна личность — одно написание.** `memberships.user_sub` обязан быть lowercase и NFC
+  (CHECK `lower`/`normalize`, они immutable и в CHECK допустимы) — та же находка, что в шаге 20a:
+  проверка роли есть сравнение двух строк, и `a@bank.example` против `A@bank.example` были бы
+  двумя членствами одного человека, то есть снятый из workspace остался бы в нём под другим
+  написанием. Составленное написание с диакритикой (`café@…`) принимается: правило ограничивает
+  написание, а не запрещает диакритику. FK на `operator_accounts` **нет**: там офицеры ИБ,
+  меняющие политику банка (домен 20), а член workspace — тот, кто строит агентов; связать их
+  значило бы сделать каждого конструктора агентов оператором реестра политик.
+- **Миллисекундная точность** у всех девяти дат-колонок с CHECK — как в `audit_events`: более
+  тонкое значение скрыло бы правку, которой не видно в ISO 8601.
+- **Невидимые символы в миграции** (находка собственного ревью): `safeText` сначала записал класс
+  `​-…` одиночными слэшами, TypeScript разрешил escape **до** drizzle, и в `0005` легли
+  настоящие zero-width-символы внутри bracket-выражения — корректный SQL, который невозможно
+  прочитать на ревью, в файле, который существует ради чтения. Слэши удвоены: escape-и
+  интерпретирует regex-движок Postgres (измерено: класс ловит U+200B, U+202E, U+FEFF и не трогает
+  `user-1.x:2` и `Алматы`). Закреплено тестом «миграция читаема» — он проверяет кодпойнты, а не
+  символьный класс, потому что класс в самом тесте положил бы в файл те же символы.
+- **`tool_runs` — операционный журнал, не цепочка.** Он существует потому, что `audit_events` не
+  запрашиваемая так, как нужно экрану: одна глобальная последовательность с каноническим JSON, без
+  колонки арендатора и без индекса по имени инструмента. CHECK-и связывают исход с решением ровно
+  двумя импликациями (`allow` не бывает `denied`; `upstream_error` бывает только у `allow`) и
+  **не** биконди­ционалом: сбой resolver-а означает, что решения не было, и у `decision` для
+  этого случая значения нет — строгая форма заставляла бы писать неправду.
+- **Тесты (`db` 13 → 23).** `schema/agent-tables.test.ts` (10): восемь таблиц и их SQL-имена,
+  `workspace_id` у всех кроме `workspaces`, snake_case у всех колонок, мс-CHECK у каждой
+  дат-колонки, читаемость миграции по кодпойнтам, шесть композитных FK с точными колонками и
+  целями, три уникальности, append-only-конструкции и отсутствие `<>` в триггерах, восемь
+  закрытых множеств значений дословно, и что `0005` не упоминает `audit_events`,
+  `audit_checkpoints`, `operator_accounts`, `organizations` **в операторах** (комментарии
+  исключаются — они называют миграции-образцы, и «не трогает» — утверждение о SQL, не о прозе).
+  Мутационно проверено: снятие rule, возврат `<>` и удаление `workspace_id` роняют свой тест.
+- **Живой SQL** (транскрипт в отчёте шага): накат `0000`–`0005` с нуля трижды, 14 таблиц, 43
+  CHECK, 6 композитных FK, 6 rules, 6 триггеров; 46 отказов на чистой БД, из них 19 различных
+  CHECK, 8 FK и 3 уникальности; у каждого UPDATE-триггера пробиты все пять охраняемых колонок;
+  DELETE проглатывается и строка выживает; TRUNCATE поднимает исключение. Ловушка, уже знакомая с
+  шага 22: `TRUNCATE agent_versions` отклоняется **FK**, а не триггером, поэтому триггер доказан
+  через `TRUNCATE` всего набора таблиц.
+- **Ограничения A1a:**
+  - индексов, кроме PK и уникальностей, нет. Экранные запросы (`tool_runs` по
+    `(workspace_id, created_at)`, `conversations` по `(workspace_id, state)`) пойдут seq scan —
+    индексы добавит A1d по измеренным запросам, а не по догадке;
+  - `workspaces.status = 'suspended'` ничем не исполняется: приостановленный арендатор на уровне
+    БД по-прежнему принимает события. Это рантайм, A1b/A1c;
+  - cascade нет нигде: удалить арендатора можно только после удаления его строк, а штатный
+    «выключатель» — `status`. Упорядоченное удаление данных арендатора — отдельная работа;
+  - `agent_versions.policy_version_number` и `tool_runs.policy_version_number` nullable до A1b:
+    связи агента с подписанной версией политики ещё никто не пишет;
+  - `DO INSTEAD NOTHING` молча проглатывает UPDATE/DELETE, поэтому приложение не должно считать
+    успешный UPDATE на `agent_versions`/`tool_runs` состоявшимся (поведение `0001`/`0002`);
+  - `memberships.user_sub` ни на что не ссылается: таблицы пользователей workspace ещё нет;
+  - append-only rules владелец БД по-прежнему может отключить — как и у аудит-цепочки, это делает
+    перезапись обнаруживаемой и неудобной, а не невозможной; подписи у этих таблиц нет и по
+    замыслу не будет, доказательная база — `audit_events`.
 
 ### audit: append-only hash chain
 
