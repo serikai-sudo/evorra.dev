@@ -30,6 +30,7 @@ const UPSTREAM_ERROR_CODES = [
   "upstream_reported_error",
   "upstream_invalid_result",
   "request_cancelled",
+  "resource_exhausted",
   "internal_error",
 ] as const satisfies readonly UpstreamErrorCode[];
 

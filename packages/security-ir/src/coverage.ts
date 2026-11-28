@@ -49,6 +49,8 @@ export const EVIDENCE_CODES = [
   "signed_manifest",
   /** Signed audit checkpoints the caller reports having compared against this chain. */
   "signed_checkpoints",
+  /** Quotas, per-method admission bounds and recovery the caller reports having exercised. */
+  "signed_resilience",
   "profile",
   "none",
 ] as const;
@@ -130,6 +132,7 @@ const INVARIANT_GATE: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
  */
 const ATTESTED_BY: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
   ["06", "untrusted_tool_not_executed"],
+  ["15", "resource_resilience_enforced"],
   ["22", "audit_trail_integrity"],
 ]);
 
@@ -137,6 +140,7 @@ const ATTESTED_BY: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
 const ATTESTED_EVIDENCE: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([
   ["untrusted_tool_not_executed", "signed_manifest"],
   ["audit_trail_integrity", "signed_checkpoints"],
+  ["resource_resilience_enforced", "signed_resilience"],
 ]);
 
 const EVIDENCE_OF: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([

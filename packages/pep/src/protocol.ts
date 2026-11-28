@@ -75,6 +75,7 @@ export const configSchema = z.strictObject({
   authorizeTimeoutMs: z.int().min(50).max(60_000).default(1_000),
   startupTimeoutMs: z.int().min(1_000).max(120_000).default(15_000),
   maxConsecutiveFailures: z.int().min(1).max(20).default(3),
+  recoveryCooldownMs: z.int().min(5_000).max(3_600_000).default(60_000),
   workerMemoryMb: z.int().min(64).max(4_096).default(256),
 });
 

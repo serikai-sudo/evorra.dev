@@ -47,6 +47,7 @@ export {
   type InvariantResult,
   type InvariantSettings,
   type InvariantStatus,
+  type ResourceResilienceAttestation,
   type ToolManifestAttestation,
 } from "./cross-domain";
 export { CHECK_LATTICE_BUDGET, crossLayerCheck } from "./cross-layer";

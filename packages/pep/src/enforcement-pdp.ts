@@ -334,7 +334,10 @@ function stateMessage(state: PepState): string {
   switch (state) {
     case "restarting":
       return PEP_MESSAGES.restarting;
+    // A recovery attempt is indistinguishable from `broken` to a caller: same fixed text, so no
+    // new response shape reaches the client or the attack corpus.
     case "broken":
+    case "half_open":
       return PEP_MESSAGES.broken;
     case "closed":
       return PEP_MESSAGES.closed;
@@ -368,9 +371,13 @@ type Ctx = {
   lastFailure: PepFailure | undefined;
   seq: number;
   waiters: (() => void)[];
-  /** Cancels the spawn in flight while `restarting`. */
+  /** Cancels the spawn in flight while `restarting` or `half_open`. */
   pending: (() => void) | undefined;
   closing: Promise<void> | undefined;
+  /** The cooldown waiting to attempt one respawn out of `broken`. */
+  cooldownTimer: ReturnType<typeof setTimeout> | undefined;
+  halfOpenAttempts: number;
+  nextProbeAt: number | undefined;
 };
 
 async function start(settings: Settings): Promise<EnforcementPdp> {
@@ -391,11 +398,14 @@ async function start(settings: Settings): Promise<EnforcementPdp> {
     waiters: [],
     pending: undefined,
     closing: undefined,
+    cooldownTimer: undefined,
+    halfOpenAttempts: 0,
+    nextProbeAt: undefined,
   };
 
   const transition = (state: PepState): void => {
     ctx.state = state;
-    if (state !== "restarting") {
+    if (state !== "restarting" && state !== "half_open") {
       const waiters = ctx.waiters;
       ctx.waiters = [];
       for (const wake of waiters) {
@@ -417,29 +427,14 @@ async function start(settings: Settings): Promise<EnforcementPdp> {
     });
   };
 
-  /** One failure: the current worker dies, the budget is charged, a fresh worker is started. */
-  const fail = (kind: PepFailure): void => {
-    if (ctx.state !== "ready" && ctx.state !== "restarting") {
-      return;
-    }
-    if (ctx.live !== undefined) {
-      void dispose(ctx.live);
-      ctx.live = undefined;
-    }
-    ctx.consecutiveFailures += 1;
-    ctx.lastFailure = kind;
-    if (ctx.consecutiveFailures >= settings.maxConsecutiveFailures) {
-      transition("broken");
-      return;
-    }
-    transition("restarting");
-    ctx.respawns += 1;
+  /** Starts a worker for the state in flight (`restarting` or `half_open`) and serves it. */
+  const launch = (): void => {
     const spawned = spawn(settings);
     ctx.pending = spawned.cancel;
     spawned.promise.then(
       (started) => {
         ctx.pending = undefined;
-        if (ctx.state !== "restarting") {
+        if (ctx.state !== "restarting" && ctx.state !== "half_open") {
           void dispose(started.live);
           return;
         }
@@ -457,6 +452,55 @@ async function start(settings: Settings): Promise<EnforcementPdp> {
         fail("startup_failed");
       },
     );
+  };
+
+  /**
+   * Half-open recovery: after the cooldown the PDP attempts exactly one respawn, and the respawn
+   * is itself the probe — the worker has to load Cedar and validate the init bundle, which is the
+   * same check `spawn` already performs at start. No call of a caller is interpreted: a `deny` is
+   * a decision, not a symptom, and in a deny-by-default deployment most of them are legitimate.
+   * The attempt does not refund the budget, so the next failure returns the PDP to `broken` and
+   * only an answer a worker actually serves restores it (`decide`/`check`).
+   */
+  const scheduleRecovery = (): void => {
+    if (ctx.cooldownTimer !== undefined || ctx.closing !== undefined) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      ctx.cooldownTimer = undefined;
+      ctx.nextProbeAt = undefined;
+      if (ctx.state !== "broken") {
+        return;
+      }
+      ctx.halfOpenAttempts += 1;
+      ctx.respawns += 1;
+      transition("half_open");
+      launch();
+    }, settings.recoveryCooldownMs);
+    timer.unref();
+    ctx.cooldownTimer = timer;
+    ctx.nextProbeAt = Date.now() + settings.recoveryCooldownMs;
+  };
+
+  /** One failure: the current worker dies, the budget is charged, a fresh worker is started. */
+  const fail = (kind: PepFailure): void => {
+    if (ctx.state !== "ready" && ctx.state !== "restarting" && ctx.state !== "half_open") {
+      return;
+    }
+    if (ctx.live !== undefined) {
+      void dispose(ctx.live);
+      ctx.live = undefined;
+    }
+    ctx.consecutiveFailures += 1;
+    ctx.lastFailure = kind;
+    if (ctx.consecutiveFailures >= settings.maxConsecutiveFailures) {
+      transition("broken");
+      scheduleRecovery();
+      return;
+    }
+    transition("restarting");
+    ctx.respawns += 1;
+    launch();
   };
 
   const call = <T>(
@@ -613,17 +657,17 @@ async function start(settings: Settings): Promise<EnforcementPdp> {
     }
   };
 
-  const status = (): PepStatus => {
-    const base = {
-      state: ctx.state,
-      respawns: ctx.respawns,
-      consecutiveFailures: ctx.consecutiveFailures,
-    };
-    return ctx.lastFailure === undefined ? base : { ...base, lastFailure: ctx.lastFailure };
-  };
+  const status = (): PepStatus => ({
+    state: ctx.state,
+    respawns: ctx.respawns,
+    consecutiveFailures: ctx.consecutiveFailures,
+    ...(ctx.lastFailure === undefined ? {} : { lastFailure: ctx.lastFailure }),
+    halfOpenAttempts: ctx.halfOpenAttempts,
+    ...(ctx.nextProbeAt === undefined ? {} : { nextProbeAt: ctx.nextProbeAt }),
+  });
 
   const whenReady = (): Promise<void> =>
-    ctx.state === "restarting"
+    ctx.state === "restarting" || ctx.state === "half_open"
       ? new Promise<void>((resolve) => {
           ctx.waiters.push(resolve);
         })
@@ -635,6 +679,11 @@ async function start(settings: Settings): Promise<EnforcementPdp> {
       ctx.live = undefined;
       const pending = ctx.pending;
       ctx.pending = undefined;
+      if (ctx.cooldownTimer !== undefined) {
+        clearTimeout(ctx.cooldownTimer);
+        ctx.cooldownTimer = undefined;
+      }
+      ctx.nextProbeAt = undefined;
       transition("closed");
       // A spawn still in flight is abandoned; its rejection reaches `fail`, a no-op once closed.
       pending?.();

@@ -78,6 +78,7 @@ describe("reply integrity: a well-formed reply outside the engine's invariants i
       state: "restarting",
       respawns: 1,
       consecutiveFailures: 1,
+      halfOpenAttempts: 0,
       lastFailure: "invalid_reply",
     });
   });
@@ -99,6 +100,7 @@ describe("reply integrity: a well-formed reply outside the engine's invariants i
       state: "closed",
       respawns: 1,
       consecutiveFailures: 1,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
     expect(pdp.authorize(chaosRequest("allow"), CHAOS_AUTHZ_BUNDLE).errors[0]?.message).toBe(

@@ -21,7 +21,12 @@ describe("load: many sequential decisions on one worker", () => {
       const perCall = (performance.now() - started) / cases.length;
       // Both sides evaluate in this budget; the round trip must not dominate the decision.
       expect(perCall).toBeLessThan(250);
-      expect(pdp.status()).toEqual({ state: "ready", respawns: 0, consecutiveFailures: 0 });
+      expect(pdp.status()).toEqual({
+        state: "ready",
+        respawns: 0,
+        consecutiveFailures: 0,
+        halfOpenAttempts: 0,
+      });
     } finally {
       await pdp.close();
     }
@@ -51,6 +56,7 @@ describe("load: many sequential decisions on one worker", () => {
         state: "ready",
         respawns: 1,
         consecutiveFailures: 0,
+        halfOpenAttempts: 0,
         lastFailure: "worker_exit",
       });
     } finally {

@@ -1,3 +1,4 @@
+import type { QuotaConfig } from "@mcpshield/pep/primitives";
 import type { SignedToolManifest } from "@mcpshield/security-ir";
 
 import type { ManifestVerifier, UpstreamBindings } from "./tool-manifest-binding";
@@ -108,6 +109,8 @@ export type UpstreamErrorCode =
   | "upstream_invalid_result"
   /** The client cancelled the request before or while the upstream ran. */
   | "request_cancelled"
+  /** The per-principal quota granted nothing for this request. */
+  | "resource_exhausted"
   | "internal_error";
 
 export type AuditEvent =
@@ -159,6 +162,39 @@ export type AuditSink = {
   record(event: AuditEvent): Promise<void>;
 };
 
+// --- Admission, quota and metrics ---------------------------------------------------------
+
+/** The admission bound of one method. Each field falls back to that method's default. */
+export type ConcurrencyConfig = {
+  /** Requests served at once. Integer, 1..100000. */
+  readonly maxInFlight?: number;
+  /** Requests waiting for a slot, in arrival order. Integer, 0..1000000. */
+  readonly maxQueue?: number;
+};
+
+/**
+ * Separate bounds, so a flood of cheap `tools/list` cannot push `tools/call` out of the queue.
+ * Giving this together with the flat `maxInFlight`/`maxQueue` is an ambiguous config and is
+ * refused; the flat fields keep their meaning of one bound shared by both methods.
+ */
+export type LimitersConfig = {
+  readonly toolsCall?: ConcurrencyConfig;
+  readonly toolsList?: ConcurrencyConfig;
+};
+
+/** The per-principal token bucket of `@mcpshield/pep`, keyed by the resolved `agent.id`. */
+export type { QuotaConfig };
+
+/**
+ * Where the server reports what it admitted, turned away and executed. Values are fixed codes
+ * and method names only: no policy text, no argument and no principal ever reaches a label. A
+ * sink that throws is dropped for the life of the server after one stderr line; counters are
+ * lost, the server is not.
+ */
+export type MetricsSink = {
+  counter(name: string, labels: Readonly<Record<string, string>>, delta: number): void;
+};
+
 // --- Config -------------------------------------------------------------------------------
 
 export type PolicyEnforcedServerConfig = {
@@ -176,13 +212,44 @@ export type PolicyEnforcedServerConfig = {
   readonly resolverTimeoutMs?: number;
   /** Deadline of one `audit.record` call. Integer, 100..300000; default 30000. */
   readonly sinkTimeoutMs?: number;
-  /** Requests served at once (`tools/call` and `tools/list`). Integer, 1..100000; default 256. */
+  /**
+   * Requests served at once, as ONE bound shared by `tools/call` and `tools/list`. Integer,
+   * 1..100000. Leaving both this and `limiters` out gives the two methods separate bounds.
+   */
   readonly maxInFlight?: number;
   /**
    * Requests waiting for a slot, in arrival order; beyond it a request is turned away at once
-   * with the fixed check-failed answer and is not audited. Integer, 0..1000000; default 1024.
+   * with the fixed check-failed answer and is not audited. Integer, 0..1000000. Shared with
+   * `maxInFlight`.
    */
   readonly maxQueue?: number;
+  /**
+   * Separate admission bounds per method; defaults `tools/call` 256/1024 and `tools/list` 64/256.
+   * Mutually exclusive with the flat `maxInFlight`/`maxQueue`.
+   */
+  readonly limiters?: LimitersConfig;
+  /**
+   * Domain 15. Tokens one resolved `agent.id` may spend. Checked after the resolver and before
+   * the PDP, so it bounds what one agent can cost the PDP and the upstream — the expensive half
+   * of a request. It does **not** protect the admission bound or the audit sink: the identity is
+   * only known inside an admitted slot, so a throttled agent still holds its slot, still costs
+   * one resolver call, and still writes two audit events. The key is the agent, not the user it
+   * acts for, so every user of one agent shares its bucket. A request that gets no token is an
+   * audited deny with the same fixed answer as a resolver failure.
+   */
+  readonly quota?: QuotaConfig;
+  /** Where admission, rejection and upstream outcomes are counted. Optional; no sink, no counts. */
+  readonly metrics?: MetricsSink;
+  /**
+   * The largest total a single request may be allowed to spend on its ports, ms (100..600000).
+   * Checked once, at construction: `resolverTimeoutMs + sinkTimeoutMs * 3 + upstreamTimeoutMs`
+   * must fit, because `deny()` records `deny_response` on every path and a request can cost up
+   * to three sink writes. A config that does not fit stops the server instead of degrading into
+   * minutes-long requests. It covers the port deadlines only: time spent waiting for an
+   * admission slot and the PDP's own `authorizeTimeoutMs` are not in the sum. Left out, nothing
+   * is checked.
+   */
+  readonly maxRequestBudgetMs?: number;
   /**
    * Domain 06. A signed tool manifest (`@mcpshield/security-ir`, sealed by `@mcpshield/evidence`)
    * naming the upstream implementation behind every tool. Optional; when it is given, so are

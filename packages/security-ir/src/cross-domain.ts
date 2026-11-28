@@ -33,6 +33,7 @@ export const CROSS_DOMAIN_INVARIANT_IDS = [
   "untrusted_tool_not_executed",
   "tenant_isolation_preserved",
   "audit_trail_integrity",
+  "resource_resilience_enforced",
 ] as const;
 
 export type CrossDomainInvariantId = (typeof CROSS_DOMAIN_INVARIANT_IDS)[number];
@@ -60,6 +61,7 @@ export const CROSS_DOMAIN_INVARIANTS: readonly CrossDomainInvariantDecl[] = deep
   { id: "untrusted_tool_not_executed", domainIds: ["06"], method: "platform" },
   { id: "tenant_isolation_preserved", domainIds: ["19"], method: "declaration" },
   { id: "audit_trail_integrity", domainIds: ["22"], method: "platform" },
+  { id: "resource_resilience_enforced", domainIds: ["15"], method: "platform" },
 ]);
 
 export const INVARIANT_STATUSES = ["proven", "refuted", "enforced", "declared", "unknown"] as const;
@@ -124,6 +126,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set([
   "attestations",
   "toolManifest",
   "auditIntegrity",
+  "resourceResilience",
   "bound",
   "verified",
 ]);
@@ -137,6 +140,17 @@ export type ToolManifestAttestation = {
   /** The manifest was bound to this deployment's bundle, vocabulary and upstream bindings. */
   readonly bound: boolean;
   /** Its signature verified against the operator's key. */
+  readonly verified: boolean;
+};
+
+/**
+ * Quotas, deadlines and separate admission bounds (domain 15). Same two halves, same
+ * literal-`true` rule.
+ */
+export type ResourceResilienceAttestation = {
+  /** The quota, the per-method bounds and the request budget are configured on this deployment. */
+  readonly bound: boolean;
+  /** Their behaviour was exercised: the bounds hold, the quota throttles, recovery works. */
   readonly verified: boolean;
 };
 
@@ -156,6 +170,7 @@ export type AuditIntegrityAttestation = {
 export type Attestations = {
   readonly toolManifest?: ToolManifestAttestation | undefined;
   readonly auditIntegrity?: AuditIntegrityAttestation | undefined;
+  readonly resourceResilience?: ResourceResilienceAttestation | undefined;
 };
 
 /** The settings `evaluateInvariants` runs under; `domainCoverage` passes the same object. */
@@ -170,6 +185,7 @@ const optionsSchema = z.strictObject({
     .strictObject({
       toolManifest: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
       auditIntegrity: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
+      resourceResilience: z.strictObject({ bound: z.boolean(), verified: z.boolean() }).optional(),
     })
     .optional(),
 });
@@ -269,6 +285,7 @@ function isOwnTrue(holder: object, key: string): boolean {
 const ATTESTATION_KEY: ReadonlyMap<CrossDomainInvariantId, keyof Attestations> = new Map([
   ["untrusted_tool_not_executed", "toolManifest"],
   ["audit_trail_integrity", "auditIntegrity"],
+  ["resource_resilience_enforced", "resourceResilience"],
 ]);
 
 /**

@@ -54,6 +54,7 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       state: "restarting",
       respawns: 1,
       consecutiveFailures: 1,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
     await pdp.whenReady();
@@ -62,6 +63,7 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       state: "ready",
       respawns: 1,
       consecutiveFailures: 0,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
   });
@@ -85,6 +87,7 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       state: "restarting",
       respawns: 1,
       consecutiveFailures: 1,
+      halfOpenAttempts: 0,
       lastFailure: "poisoned",
     });
     await pdp.whenReady();
@@ -111,6 +114,7 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       state: "restarting",
       respawns: 2,
       consecutiveFailures: 2,
+      halfOpenAttempts: 0,
       lastFailure: "invalid_reply",
     });
     await pdp.whenReady();
@@ -141,10 +145,13 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       expect(pdp.status().state).toBe("ready");
     }
     expect(pdp.authorize(chaosRequest("crash"), CHAOS_AUTHZ_BUNDLE)).toEqual(EXIT_DENY);
-    expect(pdp.status()).toEqual({
+    const { nextProbeAt, ...brokenStatus } = pdp.status();
+    expect(typeof nextProbeAt).toBe("number");
+    expect(brokenStatus).toEqual({
       state: "broken",
       respawns: 2,
       consecutiveFailures: 3,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
     await pdp.whenReady();
@@ -173,6 +180,7 @@ describe("crash-recovery: a worker crash is one deny and a respawn, never a dead
       state: "ready",
       respawns: 4,
       consecutiveFailures: 0,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
   });

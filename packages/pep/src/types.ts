@@ -14,13 +14,20 @@ export type PepConfig = {
   readonly startupTimeoutMs?: number;
   /** Consecutive failures after which the PDP stops respawning and answers deny (1..20, default 3). */
   readonly maxConsecutiveFailures?: number;
+  /**
+   * How long the PDP stays `broken` before it tries one respawn, ms (5000..3_600_000, default
+   * 60000). The respawn is the probe: the worker has to load Cedar and validate the bundle. It
+   * does not refund the failure budget, so the first failure after it returns the PDP to
+   * `broken`, and the first answer a worker serves restores the budget.
+   */
+  readonly recoveryCooldownMs?: number;
   /** V8 old-generation heap limit of the worker, MiB (64..4096, default 256). Best effort. */
   readonly workerMemoryMb?: number;
   /** Worker entry (`dist/worker.mjs`); defaults to the package's own build. */
   readonly workerPath?: string | URL;
 };
 
-export type PepState = "ready" | "restarting" | "broken" | "closed";
+export type PepState = "ready" | "restarting" | "half_open" | "broken" | "closed";
 
 export type PepFailure =
   | "deadline"
@@ -33,17 +40,21 @@ export type PepFailure =
 
 export type PepStatus = {
   readonly state: PepState;
-  /** Workers spawned after the first one. */
+  /** Workers spawned after the first one, recovery attempts included. */
   readonly respawns: number;
   /** Failures since the last answer a worker gave; reaching the budget makes the PDP `broken`. */
   readonly consecutiveFailures: number;
   readonly lastFailure?: PepFailure;
+  /** Respawns attempted out of `broken` after a cooldown. */
+  readonly halfOpenAttempts: number;
+  /** When the cooldown in flight will attempt the next one (`Date.now()` scale). */
+  readonly nextProbeAt?: number;
 };
 
 /** The policy-engine contract plus lifecycle and observability of the worker behind it. */
 export type EnforcementPdp = PolicyEngine & {
   readonly status: () => PepStatus;
-  /** Resolves once the PDP is `ready`, `broken` or `closed`. */
+  /** Resolves once the PDP is `ready`, `broken` or `closed`; waits out a respawn in flight. */
   readonly whenReady: () => Promise<void>;
   /** Terminates the worker; afterwards every decision is deny. Idempotent. */
   readonly close: () => Promise<void>;

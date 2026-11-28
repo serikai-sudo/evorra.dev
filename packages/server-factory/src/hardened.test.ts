@@ -408,6 +408,7 @@ describe("hardened server: parity with the in-process engine through tools/call"
       state: "ready",
       respawns: 0,
       consecutiveFailures: 0,
+      halfOpenAttempts: 0,
     });
   });
 
@@ -554,6 +555,7 @@ describe("hardened server: a Cedar worker crash mid-decision costs one deny, nev
       state: "ready",
       respawns: 1,
       consecutiveFailures: 0,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
     expect(unhandled).toBe(0);
@@ -635,10 +637,15 @@ describe("hardened server: a Cedar worker crash mid-decision costs one deny, nev
       (await observe(exhausted, OFFICER_ALLOWED, { name: "crash", tool: "crash", args: {} }))
         .result,
     ).toEqual(DENIED);
-    expect(exhausted.hardened.pdp.status()).toEqual({
+    // `nextProbeAt` is the wall-clock instant of the next recovery attempt, so it is compared
+    // by type and the rest of the status exactly.
+    const { nextProbeAt, ...exhaustedStatus } = exhausted.hardened.pdp.status();
+    expect(typeof nextProbeAt).toBe("number");
+    expect(exhaustedStatus).toEqual({
       state: "broken",
       respawns: 1,
       consecutiveFailures: 2,
+      halfOpenAttempts: 0,
       lastFailure: "worker_exit",
     });
     for (let round = 0; round < 3; round += 1) {

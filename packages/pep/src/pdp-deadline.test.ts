@@ -36,6 +36,7 @@ describe("deadline: a worker that does not answer in time costs one deny and its
       state: "restarting",
       respawns: 1,
       consecutiveFailures: 1,
+      halfOpenAttempts: 0,
       lastFailure: "deadline",
     });
   });
@@ -47,7 +48,12 @@ describe("deadline: a worker that does not answer in time costs one deny and its
       reasons: ["chaos"],
       errors: [],
     });
-    expect(pdp.status()).toEqual({ state: "ready", respawns: 0, consecutiveFailures: 0 });
+    expect(pdp.status()).toEqual({
+      state: "ready",
+      respawns: 0,
+      consecutiveFailures: 0,
+      halfOpenAttempts: 0,
+    });
   });
 
   it("denies an answer that arrives after the deadline, however small the overshoot", async () => {
@@ -61,6 +67,7 @@ describe("deadline: a worker that does not answer in time costs one deny and its
       state: "ready",
       respawns: 1,
       consecutiveFailures: 0,
+      halfOpenAttempts: 0,
       lastFailure: "deadline",
     });
   });

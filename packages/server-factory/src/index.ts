@@ -10,6 +10,15 @@ export {
   type ServerFactoryConfigField,
 } from "./factory";
 export {
+  createMetricsRecorder,
+  METRIC,
+  type MetricMethod,
+  type MetricsRecorder,
+  type RejectionReason,
+  type UpstreamOutcome,
+} from "./metrics";
+export { createQuotaGate, type QuotaGate } from "./quota-binding";
+export {
   MANIFEST_BINDING_CODES,
   type ManifestBindingCode,
   type ManifestBindingDetail,
@@ -24,9 +33,13 @@ export type {
   AuditEvent,
   AuditSink,
   AuthorizeDenyCode,
+  ConcurrencyConfig,
+  LimitersConfig,
   McpContentItem,
+  MetricsSink,
   PolicyEnforcedServerConfig,
   PrincipalResolver,
+  QuotaConfig,
   RequestContext,
   ResolvedPrincipal,
   ToolSpec,

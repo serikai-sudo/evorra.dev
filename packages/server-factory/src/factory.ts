@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { createConcurrencyLimiter, withDeadline } from "@mcpshield/pep/primitives";
+import {
+  createConcurrencyLimiter,
+  withDeadline,
+  type ConcurrencyLimiter,
+  type LimitOutcome,
+} from "@mcpshield/pep/primitives";
 import {
   buildAuthzSchemaV1,
   snapshotPlainData,
@@ -22,6 +27,8 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { createMetricsRecorder, type MetricMethod, type MetricsRecorder } from "./metrics";
+import { createQuotaGate, type QuotaGate } from "./quota-binding";
 import { type ManifestBindingDetail, validateManifestBinding } from "./tool-manifest-binding";
 import type {
   AuditEvent,
@@ -76,6 +83,13 @@ const DEFAULT_RESOLVER_TIMEOUT_MS = 30_000;
 const DEFAULT_SINK_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_IN_FLIGHT = 256;
 const DEFAULT_MAX_QUEUE = 1_024;
+/**
+ * A `tools/list` is cheap, so its own bound is a quarter of the call bound: a flood of them is
+ * turned away long before it can push `tools/call` out of the queue. These apply only when the
+ * caller gives neither the flat bound nor `limiters`.
+ */
+const DEFAULT_LIST_MAX_IN_FLIGHT = 64;
+const DEFAULT_LIST_MAX_QUEUE = 256;
 const portTimeoutSchema = z.int().min(100).max(300_000);
 
 /** MCP tool-name rule; also keeps names safe as Cedar literals and in audit records. */
@@ -130,6 +144,12 @@ export type ServerFactoryConfigField =
   | "sinkTimeoutMs"
   | "maxInFlight"
   | "maxQueue"
+  | "limiters"
+  | "quota"
+  | "metrics"
+  | "maxRequestBudgetMs"
+  /** Not a field: the port deadlines together exceed `maxRequestBudgetMs`. */
+  | "request_budget"
   /** Thrown only by `createHardenedMcpServer` (`./hardened`), never by the factory itself. */
   | "worker"
   | "manifest"
@@ -223,6 +243,19 @@ const toolSpecSchema = z.strictObject({
 const vocabularySchema = z
   .record(z.string().regex(TOOL_NAME_PATTERN), toolSpecSchema)
   .refine((tools) => Object.keys(tools).length <= LIMITS.maxTools);
+
+const inFlightSchema = z.int().min(1).max(100_000);
+const queueSchema = z.int().min(0).max(1_000_000);
+
+const concurrencyConfigSchema = z.strictObject({
+  maxInFlight: inFlightSchema.exactOptional(),
+  maxQueue: queueSchema.exactOptional(),
+});
+
+const limitersSchema = z.strictObject({
+  toolsCall: concurrencyConfigSchema.exactOptional(),
+  toolsList: concurrencyConfigSchema.exactOptional(),
+});
 
 const principalSchema = z.strictObject({
   agent: z.strictObject({ id: text, labels: textSet }),
@@ -442,11 +475,63 @@ type ValidatedConfig = {
   readonly upstreamTimeoutMs: number;
   readonly resolverTimeoutMs: number;
   readonly sinkTimeoutMs: number;
-  readonly maxInFlight: number;
-  readonly maxQueue: number;
+  readonly bounds: AdmissionBounds;
+  readonly quota: QuotaGate | undefined;
+  readonly metrics: MetricsRecorder;
   readonly serverName: string;
   readonly serverVersion: string;
 };
+
+type Bound = { readonly maxInFlight: number; readonly maxQueue: number };
+
+/**
+ * The resolved admission bounds. `shared` records that the caller gave the flat
+ * `maxInFlight`/`maxQueue`, which mean one bound for both methods: the two then run on one
+ * limiter instance, exactly as before this was configurable per method.
+ */
+type AdmissionBounds = {
+  readonly toolsCall: Bound;
+  readonly toolsList: Bound;
+  readonly shared: boolean;
+};
+
+/**
+ * Read once into locals. A config whose `maxInFlight` is a getter must not be able to answer
+ * with a number where the conflict with `limiters` is detected and with `undefined` where the
+ * bounds are built: the two shapes would both take effect and one would silently win.
+ */
+function admissionFieldsOf(config: PolicyEnforcedServerConfig): {
+  readonly maxInFlight: unknown;
+  readonly maxQueue: unknown;
+  readonly limiters: unknown;
+  readonly quota: unknown;
+  readonly metrics: unknown;
+  readonly maxRequestBudgetMs: unknown;
+} {
+  return {
+    maxInFlight: config.maxInFlight,
+    maxQueue: config.maxQueue,
+    limiters: config.limiters,
+    quota: config.quota,
+    metrics: config.metrics,
+    maxRequestBudgetMs: config.maxRequestBudgetMs,
+  };
+}
+
+/** Each method falls back to its own default; the flat bound applies to both at once. */
+function resolveBounds(limiters: z.infer<typeof limitersSchema>): AdmissionBounds {
+  return {
+    toolsCall: {
+      maxInFlight: limiters.toolsCall?.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT,
+      maxQueue: limiters.toolsCall?.maxQueue ?? DEFAULT_MAX_QUEUE,
+    },
+    toolsList: {
+      maxInFlight: limiters.toolsList?.maxInFlight ?? DEFAULT_LIST_MAX_IN_FLIGHT,
+      maxQueue: limiters.toolsList?.maxQueue ?? DEFAULT_LIST_MAX_QUEUE,
+    },
+    shared: false,
+  };
+}
 
 /** `undefined` takes the default; anything else must satisfy the schema. */
 function parseBound(
@@ -513,18 +598,60 @@ function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
     DEFAULT_SINK_TIMEOUT_MS,
     "sinkTimeoutMs",
   );
+  const admission = admissionFieldsOf(config);
   const maxInFlight = parseBound(
-    z.int().min(1).max(100_000),
-    config.maxInFlight,
+    inFlightSchema,
+    admission.maxInFlight,
     DEFAULT_MAX_IN_FLIGHT,
     "maxInFlight",
   );
-  const maxQueue = parseBound(
-    z.int().min(0).max(1_000_000),
-    config.maxQueue,
-    DEFAULT_MAX_QUEUE,
-    "maxQueue",
-  );
+  const maxQueue = parseBound(queueSchema, admission.maxQueue, DEFAULT_MAX_QUEUE, "maxQueue");
+
+  // The flat bound still means one bound shared by both methods, so every caller that set it
+  // keeps its behaviour. Giving both shapes says two different things about the same thing:
+  // refused, rather than letting one win silently.
+  const flatBound = admission.maxInFlight !== undefined || admission.maxQueue !== undefined;
+  let bounds: AdmissionBounds;
+  if (admission.limiters === undefined) {
+    bounds = flatBound
+      ? {
+          toolsCall: { maxInFlight, maxQueue },
+          toolsList: { maxInFlight, maxQueue },
+          shared: true,
+        }
+      : resolveBounds({});
+  } else {
+    if (flatBound) {
+      throw new ServerFactoryError("limiters");
+    }
+    const limiters = parsePlain(limitersSchema, admission.limiters);
+    if (limiters === undefined) {
+      throw new ServerFactoryError("limiters");
+    }
+    bounds = resolveBounds(limiters);
+  }
+
+  if (admission.maxRequestBudgetMs !== undefined) {
+    const budget = parsePlain(z.int().min(100).max(600_000), admission.maxRequestBudgetMs);
+    if (budget === undefined) {
+      throw new ServerFactoryError("maxRequestBudgetMs");
+    }
+    // `deny()` records `deny_response` on every path, and a request can also write `authorize`
+    // and one `upstream_*`: three sink writes at `sinkTimeoutMs` each, plus both other ports.
+    if (resolverTimeoutMs + sinkTimeoutMs * 3 + upstreamTimeoutMs > budget) {
+      throw new ServerFactoryError("request_budget");
+    }
+  }
+
+  // The recorder reads `counter` once and reports a value that is not a sink by answering
+  // `undefined`: the check and the call can never see two different methods.
+  const metrics = createMetricsRecorder(admission.metrics);
+  if (metrics === undefined) {
+    throw new ServerFactoryError("metrics");
+  }
+  const quota = createQuotaGate(admission.quota, () => {
+    throw new ServerFactoryError("quota");
+  });
 
   const vocabulary = parsePlain(vocabularySchema, config.vocabulary);
   if (vocabulary === undefined) {
@@ -588,8 +715,9 @@ function validateConfig(config: PolicyEnforcedServerConfig): ValidatedConfig {
     upstreamTimeoutMs,
     resolverTimeoutMs,
     sinkTimeoutMs,
-    maxInFlight,
-    maxQueue,
+    bounds,
+    quota,
+    metrics,
     serverName,
     serverVersion,
   };
@@ -611,7 +739,7 @@ type UpstreamOutcome =
   | { readonly ok: false; readonly code: UpstreamErrorCode };
 
 function createHandlers(config: ValidatedConfig) {
-  const { audit, pdp, upstream, principalResolver, tools, bundle } = config;
+  const { audit, pdp, upstream, principalResolver, tools, bundle, metrics, quota } = config;
   const visibleTo = buildToolVisibility(bundle.policies, [...tools.keys()]);
 
   /**
@@ -684,6 +812,7 @@ function createHandlers(config: ValidatedConfig) {
   }
 
   async function recordUpstreamError(scope: RequestScope, code: UpstreamErrorCode): Promise<void> {
+    metrics.upstream(code);
     await record(scope, {
       kind: "upstream_error",
       requestId: scope.requestId,
@@ -803,6 +932,7 @@ function createHandlers(config: ValidatedConfig) {
         ? deny(scope, RESPONSE_TEXT.denied)
         : failure(RESPONSE_TEXT.executionFailed);
     }
+    metrics.upstream("ok");
     const recorded = await record(scope, {
       kind: "upstream_ok",
       requestId: scope.requestId,
@@ -824,6 +954,15 @@ function createHandlers(config: ValidatedConfig) {
     const principal = await resolvePrincipal(transportContext);
     if (principal === undefined) {
       await recordUpstreamError(scope, "principal_resolve_failed");
+      return deny(scope, RESPONSE_TEXT.checkFailed);
+    }
+
+    // Domain 15: the principal is now known and trusted, so its own budget is charged before
+    // the PDP and the upstream are spent on it. The answer is the resolver's fixed text, so a
+    // caller cannot tell a throttled request from a failed identification.
+    if (quota !== undefined && !quota.admit(principal.agent.id)) {
+      metrics.rejected("tools/call", "quota_exceeded");
+      await recordUpstreamError(scope, "resource_exhausted");
       return deny(scope, RESPONSE_TEXT.checkFailed);
     }
 
@@ -928,27 +1067,56 @@ export function createPolicyEnforcedMcpServer(config: PolicyEnforcedServerConfig
   const validated = validateConfig(config);
   const { callTool, listTools } = createHandlers(validated);
 
-  // One admission bound per server: `maxInFlight` requests run, `maxQueue` wait in arrival
-  // order, the rest are turned away at once. A request turned away, or cancelled by its client
-  // while waiting, was never admitted: no request id, no resolver, no PDP, no audit record.
-  const limiter = createConcurrencyLimiter({
-    maxInFlight: validated.maxInFlight,
-    maxQueue: validated.maxQueue,
-  });
+  // An admission bound per method: `maxInFlight` requests run, `maxQueue` wait in arrival order,
+  // the rest are turned away at once. A request turned away, or cancelled by its client while
+  // waiting, was never admitted: no request id, no resolver, no PDP, no audit record. The flat
+  // `maxInFlight`/`maxQueue` mean one bound for both methods, and then both run on the same
+  // limiter instance, so such a deployment behaves exactly as it did before.
+  const { bounds, metrics } = validated;
+  const callLimiter = createConcurrencyLimiter(bounds.toolsCall);
+  const listLimiter = bounds.shared ? callLimiter : createConcurrencyLimiter(bounds.toolsList);
+
+  /** Counts what was admitted and how many are in flight, around the work itself. */
+  const admit = async <T>(
+    limiter: ConcurrencyLimiter,
+    method: MetricMethod,
+    work: () => Promise<T>,
+  ): Promise<LimitOutcome<T>> =>
+    limiter.run(async () => {
+      metrics.admitted(method);
+      metrics.enter(method);
+      try {
+        return await work();
+      } finally {
+        metrics.leave(method);
+      }
+    });
 
   const mcp = new McpServer({ name: validated.serverName, version: validated.serverVersion });
   mcp.server.registerCapabilities({ tools: {} });
   mcp.server.setRequestHandler("tools/list", async (_request, ctx) => {
-    const admitted = await limiter.run(() => listTools(ctx));
-    return admitted.ok ? admitted.value : { tools: [] };
+    const admitted = await admit(listLimiter, "tools/list", () => listTools(ctx));
+    if (admitted.ok) {
+      return admitted.value;
+    }
+    if (admitted.reason === "queue_overflow") {
+      metrics.rejected("tools/list", "queue_overflow");
+    }
+    return { tools: [] };
   });
   mcp.server.setRequestHandler("tools/call", async (request, ctx) => {
-    const admitted = await limiter.run(() =>
+    const admitted = await admit(callLimiter, "tools/call", async () =>
       ctx.mcpReq.signal.aborted
         ? failure(RESPONSE_TEXT.denied)
         : callTool(request.params.name, request.params.arguments, ctx, ctx.mcpReq.signal),
     );
-    return admitted.ok ? admitted.value : failure(RESPONSE_TEXT.checkFailed);
+    if (admitted.ok) {
+      return admitted.value;
+    }
+    if (admitted.reason === "queue_overflow") {
+      metrics.rejected("tools/call", "queue_overflow");
+    }
+    return failure(RESPONSE_TEXT.checkFailed);
   });
   return mcp;
 }

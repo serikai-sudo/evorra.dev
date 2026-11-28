@@ -36,7 +36,9 @@ describe("primitives entry: pure, without the worker PDP behind it", () => {
       "CONCURRENCY_LIMITS",
       "DEADLINE_LIMITS",
       "PepError",
+      "QUOTA_LIMITS",
       "createConcurrencyLimiter",
+      "createTokenBucketQuota",
       "withDeadline",
     ]);
   });

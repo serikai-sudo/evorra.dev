@@ -20,6 +20,8 @@ export type UpstreamErrorCode =
   | "upstream_reported_error"
   | "upstream_invalid_result"
   | "request_cancelled"
+  /** The per-principal quota of the server factory granted nothing for this request. */
+  | "resource_exhausted"
   | "internal_error";
 
 export type AuditEvent =

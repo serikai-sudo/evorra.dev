@@ -47,7 +47,12 @@ describe("createEnforcementPdp: contract parity with policy-engine", () => {
     // The matrix exercises both outcomes: officers in their branch in hours get through.
     expect(allows).toBeGreaterThan(0);
     expect(allows).toBeLessThan(matrix.length);
-    expect(pdp.status()).toEqual({ state: "ready", respawns: 0, consecutiveFailures: 0 });
+    expect(pdp.status()).toEqual({
+      state: "ready",
+      respawns: 0,
+      consecutiveFailures: 0,
+      halfOpenAttempts: 0,
+    });
   });
 
   it("serves validate of the init bundle from the worker's start-up answer and other bundles live", () => {
@@ -92,7 +97,12 @@ describe("createEnforcementPdp: contract parity with policy-engine", () => {
     expect(pdp.authorize(request, variants[1] as AuthorizationBundle).errors[0]?.code).toBe(
       "invalid_bundle",
     );
-    expect(pdp.status()).toEqual({ state: "ready", respawns: 0, consecutiveFailures: 0 });
+    expect(pdp.status()).toEqual({
+      state: "ready",
+      respawns: 0,
+      consecutiveFailures: 0,
+      halfOpenAttempts: 0,
+    });
   });
 
   it("exposes the same engine info and is a PolicyEngine structurally", () => {
@@ -220,7 +230,12 @@ describe("createEnforcementPdp: contract parity with policy-engine", () => {
     expect(pdp.validate(trapped).errors[0]?.code).toBe("engine_error");
     expect(engine.authorize(request, trapped).errors[0]?.code).toBe("engine_error");
     expect(engine.authorize(withGetter, bundle).errors[0]?.code).toBe("invalid_request");
-    expect(pdp.status()).toEqual({ state: "ready", respawns: 0, consecutiveFailures: 0 });
+    expect(pdp.status()).toEqual({
+      state: "ready",
+      respawns: 0,
+      consecutiveFailures: 0,
+      halfOpenAttempts: 0,
+    });
   });
 
   it("after close every answer is a deny, and close is idempotent", async () => {

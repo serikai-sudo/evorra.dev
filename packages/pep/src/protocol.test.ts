@@ -140,6 +140,7 @@ describe("protocol: result shapes mirror the policy-engine contract", () => {
       startupTimeoutMs: 15_000,
       maxConsecutiveFailures: 3,
       workerMemoryMb: 256,
+      recoveryCooldownMs: 60_000,
     });
     const bad: Record<string, unknown>[] = [
       { bundle: NORTH_STAR_BUNDLE, authorizeTimeoutMs: 49 },
@@ -150,6 +151,9 @@ describe("protocol: result shapes mirror the policy-engine contract", () => {
       { bundle: NORTH_STAR_BUNDLE, maxConsecutiveFailures: 21 },
       { bundle: NORTH_STAR_BUNDLE, workerMemoryMb: 63 },
       { bundle: NORTH_STAR_BUNDLE, workerMemoryMb: 4_097 },
+      { bundle: NORTH_STAR_BUNDLE, recoveryCooldownMs: 4_999 },
+      { bundle: NORTH_STAR_BUNDLE, recoveryCooldownMs: 3_600_001 },
+      { bundle: NORTH_STAR_BUNDLE, recoveryCooldownMs: 10_000.5 },
       { bundle: NORTH_STAR_BUNDLE, unknown: 1 },
       { bundle: { policies: {} } },
       { bundle: { policies: { "bad id!": "permit (principal, action, resource);" }, schema: "" } },
