@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { sealPolicyVersion, type PolicyVersionInput } from "./policy-version-seal";
 import { ROOT_DOMAIN } from "./seal";
+import { ROOT_DOMAIN_V2 } from "./seal-v2";
 import { FOREIGN_SIGNER, TEST_SIGNER } from "./test-support";
 
 const AUTHOR = "author@bank.example";
@@ -163,8 +164,17 @@ describe("sealPolicyVersion", () => {
     }
   });
 
-  it("keeps the four signing domains pairwise prefix-free", () => {
-    const domains = [ROOT_DOMAIN, TOOL_MANIFEST_DOMAIN, CHECKPOINT_DOMAIN, POLICY_VERSION_DOMAIN];
+  it("keeps the five signing domains pairwise prefix-free", () => {
+    // One operator key signs all five artefacts, so no signature of one may be presentable as a
+    // signature of another. `passport-v2` nests three of them under the fifth, which makes this
+    // the property the whole nested document rests on.
+    const domains = [
+      ROOT_DOMAIN,
+      ROOT_DOMAIN_V2,
+      TOOL_MANIFEST_DOMAIN,
+      CHECKPOINT_DOMAIN,
+      POLICY_VERSION_DOMAIN,
+    ];
     expect(new Set(domains).size).toBe(domains.length);
     for (const left of domains) {
       for (const right of domains) {

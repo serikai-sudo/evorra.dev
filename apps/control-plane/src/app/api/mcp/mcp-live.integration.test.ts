@@ -8,7 +8,10 @@ import { asc, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createEd25519Verifier, parsePassport, verifyPassport } from "@mcpshield/evidence";
+
 import { attestationsOf } from "@/lib/live-coverage";
+import { buildLivePassport, exportLivePassport } from "@/lib/live-passport";
 import { createLiveMcpServer, type LiveMcpServer } from "@/lib/mcp-server";
 import { renderPrometheus } from "@/lib/metrics-sink";
 
@@ -417,4 +420,79 @@ describe("the live MCP endpoint", () => {
     expect(Object.hasOwn(attestations, "controlPlaneIntegrity")).toBe(false);
     expect(attestationsOf(undefined)).toEqual({});
   });
+});
+
+describe("the live Evidence Passport", () => {
+  it("builds from the running composition and verifies against its own IR", async () => {
+    if (live === undefined || liveSource === undefined) {
+      throw new Error("no live server");
+    }
+    const built = await buildLivePassport({ live });
+    if (!built.ok) {
+      throw new Error(built.code);
+    }
+    const passport = built.passport;
+    const verifier = createEd25519Verifier(liveSource);
+    if (!verifier.ok) {
+      throw new Error(verifier.code);
+    }
+    // Nothing is taken on trust: the four layers, the cross-layer report and the coverage are all
+    // re-derived from the IR in the file, and the nested signatures are checked one by one.
+    expect(verifyPassport(passport, { verifier: verifier.verifier })).toEqual({
+      valid: true,
+      failures: [],
+    });
+
+    // The manifest in the file is the one the factory bound at start-up, over this very bundle.
+    expect(passport.toolManifest?.spec.irId).toBe(live.irId);
+    expect(passport.toolManifest).toEqual(live.evidence.manifest);
+    // The checkpoint writer has ticked by now, so the chain's anchor travels with the policy.
+    expect(passport.checkpoint?.checkpoint.sequenceNumber).toBeGreaterThanOrEqual(1);
+    expect(passport.attestations.auditIntegrity).toEqual({ bound: true, verified: true });
+
+    // Honest to the end: what is enforced says what backs it, and nothing outside the four built
+    // layers is called proven.
+    const status = (id: string) => passport.coverage.domains.find((d) => d.domainId === id);
+    expect(["01", "02", "03", "04"].map((id) => status(id)?.status)).toEqual([
+      "proven",
+      "proven",
+      "proven",
+      "proven",
+    ]);
+    expect(status("05")?.backedBy).toEqual(["signed_identity"]);
+    expect(status("06")?.backedBy).toEqual(["signed_manifest"]);
+    expect(status("22")?.backedBy).toEqual(["signed_checkpoints"]);
+    expect(status("20")?.status).toBe("not_enforced");
+    expect(passport.coverage.domains.filter((d) => d.status === "proven")).toHaveLength(4);
+  }, 180_000);
+
+  it("is a file the regulator can take away and check offline", async () => {
+    if (live === undefined || liveSource === undefined) {
+      throw new Error("no live server");
+    }
+    const exported = await exportLivePassport({ live });
+    if (!exported.ok) {
+      throw new Error(exported.code);
+    }
+    const parsed = parsePassport(exported.body);
+    if (!parsed.ok) {
+      throw new Error(parsed.code);
+    }
+    const verifier = createEd25519Verifier(liveSource);
+    if (!verifier.ok) {
+      throw new Error(verifier.code);
+    }
+    expect(verifyPassport(parsed.value, { verifier: verifier.verifier })).toEqual({
+      valid: true,
+      failures: [],
+    });
+    // And the deployment's own public key is the only one that will do.
+    const foreign = createEd25519Verifier({
+      MCPSHIELD_EVIDENCE_PUBLIC_KEY: pemPair().publicPem,
+    });
+    if (!foreign.ok) {
+      throw new Error(foreign.code);
+    }
+    expect(verifyPassport(parsed.value, { verifier: foreign.verifier }).valid).toBe(false);
+  }, 180_000);
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  DELETE as evidenceDelete,
+  GET as evidence,
+  POST as evidencePost,
+  PUT as evidencePut,
+} from "./evidence/route";
 import { GET as metrics } from "./metrics/route";
 import { DELETE, GET, PATCH, POST, PUT } from "./mcp/route";
 
@@ -94,6 +100,35 @@ describe("the metrics route", () => {
       "credit-dossier-read",
     ]) {
       expect(body, literal).not.toContain(literal);
+    }
+  });
+});
+
+describe("the evidence route", () => {
+  it("answers 503 with no body when there is nothing to describe", async () => {
+    const response = await evidence();
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("retry-after")).toBeNull();
+  });
+
+  it("serves no method but GET", () => {
+    for (const [name, handler] of [
+      ["POST", evidencePost],
+      ["PUT", evidencePut],
+      ["DELETE", evidenceDelete],
+    ] as const) {
+      const response = handler();
+      expect(response.status, name).toBe(405);
+      expect(response.headers.get("allow"), name).toBe("GET");
+    }
+  });
+
+  it("names neither the variable at fault nor the policy", async () => {
+    const response = await evidence();
+    const serialised = `${await response.text()}${JSON.stringify([...response.headers])}`;
+    for (const literal of ["DATABASE_URL", "MCPSHIELD", "postgres", "credit-dossier-read"]) {
+      expect(serialised, literal).not.toContain(literal);
     }
   });
 });

@@ -17,6 +17,7 @@ export {
   isCanonicalCheckpoint,
   isIsoInstant,
   MAX_CHECKPOINT_SEQUENCE,
+  readLatestSignedCheckpoint,
   signedCheckpointSchema,
   type AuditCheckpoint,
   type CheckpointErrorCode,

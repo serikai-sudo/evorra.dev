@@ -4,7 +4,14 @@ import {
   type CheckpointWriter,
 } from "@mcpshield/audit";
 import { parseEnv, type EnvSource } from "@mcpshield/config/env";
-import { createEd25519Signer, createEd25519Verifier, sealToolManifest } from "@mcpshield/evidence";
+import type { Database } from "@mcpshield/db";
+import {
+  createEd25519Signer,
+  createEd25519Verifier,
+  sealToolManifest,
+  type Signer,
+  type Verifier,
+} from "@mcpshield/evidence";
 import {
   createIdentityPrincipalResolver,
   createIdentityVerifier,
@@ -112,6 +119,25 @@ export type LiveMechanisms = {
   readonly resilience: boolean;
 };
 
+/**
+ * What a v2 Evidence Passport is built from. It is taken from the composition rather than derived
+ * again, because a passport that described a second lift of the same rule would prove nothing
+ * about the server that is running: the manifest binds this bundle's digest, so the bundle in the
+ * passport has to be the object the factory enforces.
+ *
+ * The signer is a handle, not key material — `createEd25519Signer` keeps the bytes in a closure,
+ * so this object can be serialised without leaking them.
+ */
+export type LiveEvidenceParts = {
+  readonly requirement: string;
+  readonly ir: SecurityPolicyIR;
+  readonly bundle: ValidationBundle;
+  readonly manifest: SignedToolManifest;
+  readonly signer: Signer;
+  readonly verifier: Verifier;
+  readonly db: Database;
+};
+
 export type LiveMcpServer = {
   /**
    * The web-standard face of the MCP endpoint. One handler per process; it constructs a
@@ -124,6 +150,7 @@ export type LiveMcpServer = {
   readonly metrics: InMemoryMetrics;
   readonly checkpoints: CheckpointWriter;
   readonly mechanisms: LiveMechanisms;
+  readonly evidence: LiveEvidenceParts;
   readonly irId: string;
   /** Stops the checkpoint timer and the worker PDP. The pool is the process's, not ours. */
   readonly close: () => Promise<void>;
@@ -408,6 +435,15 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
         manifest: true,
         audit: true,
         resilience: true,
+      }),
+      evidence: Object.freeze({
+        requirement: SAMPLE_REQUIREMENT,
+        ir: policy.ir,
+        bundle: policy.bundle,
+        manifest,
+        signer: evidenceSigner.signer,
+        verifier: evidenceVerifier.verifier,
+        db,
       }),
       /**
        * Every part is closed even if an earlier one fails. A `close` that stopped at the first

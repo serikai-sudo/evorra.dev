@@ -563,3 +563,57 @@ export function createCheckpointWriter(config: CheckpointWriterConfig): Checkpoi
     },
   };
 }
+
+// --- Reading the latest checkpoint --------------------------------------------------------------
+
+/**
+ * The newest checkpoint this key actually signed, for a caller that needs to carry one somewhere
+ * else — an Evidence Passport nests it so a regulator receives the chain's anchor in the same
+ * file as the policy it anchors.
+ *
+ * It lives here, next to the writer, because the table, the `bigint` and `Buffer` conversions and
+ * the fail-closed rule on sequence numbers past 2^53 are this module's, and a second copy of them
+ * in a consumer would be a second place to get them wrong. The scan is bounded exactly as the
+ * writer's is: one row with a garbage signature must not hide every good checkpoint beneath it.
+ *
+ * Returns `undefined` when there is no checkpoint this key signed, or when the database cannot be
+ * read — a caller that needs a checkpoint fails closed by not having one, rather than by throwing.
+ */
+export async function readLatestSignedCheckpoint(
+  db: Database,
+  deps: { readonly verifier: CheckpointVerifier; readonly timeoutMs?: number },
+): Promise<SignedCheckpoint | undefined> {
+  const timeout = timeoutSchema.safeParse(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  if (!timeout.success) {
+    return undefined;
+  }
+  const timeoutLiteral = sql.raw(`'${String(timeout.data)}ms'`);
+  try {
+    return await db.transaction(
+      async (tx): Promise<SignedCheckpoint | undefined> => {
+        await tx.execute(sql`SET LOCAL statement_timeout = ${timeoutLiteral}`);
+        const rows = await tx
+          .select({
+            sequenceNumber: auditCheckpoints.sequenceNumber,
+            hash: auditCheckpoints.hash,
+            recordedAt: auditCheckpoints.recordedAt,
+            signatureKeyId: auditCheckpoints.signatureKeyId,
+            signatureValue: auditCheckpoints.signatureValue,
+          })
+          .from(auditCheckpoints)
+          .orderBy(desc(auditCheckpoints.sequenceNumber))
+          .limit(MAX_CHECKPOINT_SCAN);
+        for (const row of rows) {
+          const signed = rowToSignedCheckpoint(row);
+          if (signed !== undefined && verifiesWith(signed, deps.verifier)) {
+            return signed;
+          }
+        }
+        return undefined;
+      },
+      { accessMode: "read only", isolationLevel: "repeatable read" },
+    );
+  } catch {
+    return undefined;
+  }
+}
