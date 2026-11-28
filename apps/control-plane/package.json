@@ -16,9 +16,10 @@
   },
   "dependencies": {
     "@cedar-policy/cedar-wasm": "4.15.0",
-    "@fontsource/instrument-serif": "5.3.0",
-    "@fontsource/inter": "5.3.0",
-    "@fontsource/jetbrains-mono": "5.3.0",
+    "@fontsource/instrument-serif": "catalog:",
+    "@fontsource/inter": "catalog:",
+    "@fontsource/jetbrains-mono": "catalog:",
+    "@fontsource/space-grotesk": "catalog:",
     "@mcpshield/audit": "workspace:*",
     "@mcpshield/config": "workspace:*",
     "@mcpshield/db": "workspace:*",

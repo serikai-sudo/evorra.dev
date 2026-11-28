@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Design tokens and shadcn/ui component home (skeleton in step 0)",
+  "description": "Design tokens and the shared component primitives",
   "exports": {
     ".": "./src/index.ts",
     "./lib/utils": "./src/lib/utils.ts",
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "clsx": "2.1.1",
@@ -20,7 +21,14 @@
   },
   "devDependencies": {
     "@mcpshield/config": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "19.3.0",
     "eslint": "catalog:",
-    "typescript": "catalog:"
+    "react": "19.3.1",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
   }
 }

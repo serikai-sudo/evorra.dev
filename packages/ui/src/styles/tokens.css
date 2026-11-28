@@ -1,64 +1,111 @@
 /*
- * evorra design tokens (Tailwind v4), taken from the approved design artboards.
+ * evorra design tokens (Tailwind v4).
  * Import via `@mcpshield/ui/styles/index.css` after `@import "tailwindcss";`.
  *
  * The palette is deny-by-default: `--color-*: initial` removes Tailwind's default colors, so only
- * the design's colors exist as utilities (`bg-beige-page`, `text-ink-600`, `bg-swamp-200`, ...).
- * There is no dark theme in the design, so there is no `dark:` variant.
+ * the design's colors exist as utilities (`bg-beige-page`, `text-ink-muted`, `bg-accent`, ...).
+ * A color that is not declared here cannot be used by a class name, which is why every new shade
+ * has to be added rather than written inline.
+ *
+ * There is no dark theme. The dark surfaces in this design are cosmos panels: local blocks with
+ * their own token set (`--color-cosmos-*`), not a second theme for the whole page.
  */
 
 @theme {
   --color-*: initial;
 
-  /* Surfaces */
-  --color-beige-page: #fffcf7; /* page background: warm white (customer decision) */
-  --color-beige-bg: #f5eee0; /* wells inside cards, table header, light text on dark */
-  --color-beige-surface: #fbf6eb; /* cards */
-  --color-beige-line: #ddd1ba; /* borders */
-  --color-beige-divider: #ede3d1; /* table row dividers */
+  /* Beige base. `beige-page` is the page itself; `beige-surface` is every card on top of it. */
+  --color-beige-page: #f2e9db;
+  --color-beige-surface: #fbf6ec;
+  --color-beige-line: #e7dcc8;
+  --color-beige-line-strong: #ddcfb6;
+  --color-beige-line-soft: #efe7d6;
+  /* Wells inside cards, table headers, light text on a dark panel. */
+  --color-beige-bg: #f5eee0;
+  --color-beige-divider: #ede3d1;
 
-  /* Green: allowed, healthy, primary action */
+  /* Text, from strongest to dimmest. */
+  --color-ink-strong: #1b1526;
+  --color-ink: #2a2338;
+  --color-ink-muted: #5b5068;
+  --color-ink-soft: #7a6e86;
+  --color-ink-dim: #8c7fa8;
+
+  /* Nuclear violet: the one accent. Actions, active navigation, enforced domains. */
+  --color-accent: #7c3aed;
+  --color-accent-strong: #6d28d9;
+  --color-accent-soft: #f1e7ff;
+  --color-accent-ring: #d8c6f7;
+  --color-accent-glow: rgba(124, 58, 237, 0.45);
+
+  /* Cosmos panel: a dark block inside the beige page, never the page background. */
+  --color-cosmos-bg: #0e0a1f;
+  --color-cosmos-bg-deep: #07050f;
+  --color-cosmos-line: #241a45;
+  --color-cosmos-line-strong: #33265c;
+  --color-cosmos-text: #ede7ff;
+  --color-cosmos-text-muted: #b8acd8;
+  --color-cosmos-text-dim: #9a8dc0;
+  --color-cosmos-accent-glow: rgba(157, 92, 255, 0.4);
+  --color-cosmos-star: #b98bff;
+  /* Pass lines inside a verify slab. Green has to stay readable on #0E0A1F. */
+  --color-cosmos-ok: #6fe6b6;
+  --color-cosmos-err: #ff9a8a;
+
+  /* Semantic states. Each is a background plus the text color that belongs on it. */
+  --color-ok-bg: #e6f5ec;
+  --color-ok-fg: #0e6f50;
+  --color-ok-dot: #1ba06a;
+  --color-warn-bg: #f0e7d4;
+  --color-warn-fg: #8a6b1e;
+  --color-err-bg: #f7e1dc;
+  --color-err-fg: #b4342b;
+  --color-info-bg: #e3eeff;
+  --color-info-fg: #2457b8;
+
+  /*
+   * Palette of the first design. Still in use by the four screens built in step 5.0 and removed
+   * when each of them is rewritten; deleting them now would break those screens at build time.
+   */
   --color-swamp-200: #cee0ba;
   --color-swamp-500: #5e7046;
   --color-swamp-700: #3e4d2e;
-
-  /* Red: blocked, failing */
-  --color-brick-50: #fdf3f0; /* highlighted row */
+  --color-brick-50: #fdf3f0;
   --color-brick-200: #e7cec9;
-  --color-brick-300: #e8a8a0; /* red text on the dark card */
+  --color-brick-300: #e8a8a0;
   --color-brick-500: #b74b3d;
-
-  /* Yellow: needs an answer */
   --color-ochre-200: #f0e1c4;
   --color-ochre-500: #8c6b2f;
+  --color-ink-900: #2a2825;
+  --color-ink-600: #6b6453;
+  --color-ink-400: #9a9179;
+  --color-night-950: #1a1816;
+  --color-night-300: #c8bfa8;
+  --color-night-400: #a89c7f;
+  --color-night-500: #8a8276;
 
-  /* Text */
-  --color-ink-900: #2a2825; /* primary text, dark card */
-  --color-ink-600: #6b6453; /* secondary */
-  --color-ink-400: #9a9179; /* muted */
-
-  /* Dark card and console */
-  --color-night-950: #1a1816; /* code block */
-  --color-night-300: #c8bfa8; /* secondary text on dark */
-  --color-night-400: #a89c7f; /* muted text on dark */
-  --color-night-500: #8a8276; /* shell prompt */
-
-  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
-  --font-sans:
+  /* Headings. */
+  --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Running text. */
+  --font-body:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  /* Anything an operator copies: addresses, digests, paths, chain rows. */
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* Display face of the first design; goes with the screens that still use it. */
+  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-body);
 }
 
 /* Semantic aliases (shadcn conventions) onto the palette. */
 @theme inline {
   --color-background: var(--color-beige-page);
-  --color-foreground: var(--color-ink-900);
-  --color-muted-foreground: var(--color-ink-600);
+  --color-foreground: var(--color-ink);
+  --color-muted-foreground: var(--color-ink-muted);
   --color-border: var(--color-beige-line);
-  --color-success: var(--color-swamp-500);
-  --color-destructive: var(--color-brick-500);
+  --color-success: var(--color-ok-fg);
+  --color-destructive: var(--color-err-fg);
 }
 
 @layer base {
@@ -66,9 +113,24 @@
     border-color: var(--color-border);
   }
 
+  html,
   body {
     background-color: var(--color-background);
+  }
+
+  body {
     color: var(--color-foreground);
-    font-family: var(--font-sans);
+    font-family: var(--font-body);
+    /* The design sets type on every block, so the body size is only a floor. */
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
   }
 }
