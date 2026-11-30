@@ -6,18 +6,16 @@ import {
   slugSchema,
   type Database,
 } from "@mcpshield/db";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
+import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
 import {
-  AUDIT_HEAD_FIXTURE,
   EVIDENCE_PACKS,
-  SERVERS,
   VOCABULARY,
   type AuditHead,
   type EvidencePack,
-  type ServerDetail,
   type Vocabulary,
 } from "./fixtures";
 import { formatCount } from "./format";
@@ -66,6 +64,13 @@ const POLICIES_STATEMENT_TIMEOUT_MS = 2_000;
 const POLICIES_DEADLINE_MS = 2_500;
 /** The newest versions the list shows; the register grows without bound. */
 const POLICIES_LIMIT = 100;
+const DECISIONS_STATEMENT_TIMEOUT_MS = 2_000;
+const DECISIONS_DEADLINE_MS = 2_500;
+/**
+ * The decisions one screen shows. Bounded because the chain grows without bound and because the
+ * read is index-served only while it stays "the newest N by sequence".
+ */
+export const DECISIONS_LIMIT = 50;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -202,6 +207,94 @@ async function readPolicyVersion(
 }
 
 /**
+ * The newest requests the audit chain records.
+ *
+ * Two reads and no join in SQL. The first takes the newest rows that open or end a request:
+ * `authorize`, and `upstream_error` as well, because a call that failed at identity, at the PDP
+ * or on the quota has no `authorize` row at all. Reading for `authorize` alone would hide exactly
+ * the traffic worth seeing — a flood of forged tokens would leave the screen reporting no calls.
+ *
+ * The second takes **every** row of those request ids, `authorize` included, so a request whose
+ * `authorize` fell outside the first window is still read as decided rather than as refused before
+ * a decision. `audit_events_request_id_idx` covers it, and the ids are at most `limit` of them.
+ *
+ * Grouping happens in TypeScript (`./decisions`): the alternative is a self-join with a jsonb
+ * extraction, and nothing in this table is indexed by anything inside the payload.
+ *
+ * Operator events are excluded in SQL by `event_type`, so a policy approval can never be read as
+ * an agent's call.
+ *
+ * On cost: the first read is bounded and walks the primary key backwards with a filter, so it is
+ * fast while agent rows are dense and degrades to a scan on a chain that is mostly something else.
+ * The 2 s statement timeout is what bounds that case, and the screen then reads unavailable.
+ */
+async function readDecisions(db: Database, limit: number): Promise<readonly AuditRow[]> {
+  const columns = {
+    sequenceNumber: auditEvents.sequenceNumber,
+    requestId: auditEvents.requestId,
+    eventType: auditEvents.eventType,
+    toolName: auditEvents.toolName,
+    occurredAt: auditEvents.occurredAt,
+    // Read as text and parsed once here. Drizzle would hand back a jsonb value it parsed itself,
+    // and the chain's own verifier reads this column as text for the same reason.
+    payload: sql<string>`${auditEvents.payload}::text`,
+  };
+  return db
+    .transaction(
+      async (tx) => {
+        // A constant, not input: SET takes no bind parameters.
+        await tx.execute(
+          sql.raw(`SET LOCAL statement_timeout = ${String(DECISIONS_STATEMENT_TIMEOUT_MS)}`),
+        );
+        const openers = await tx
+          .select({ requestId: auditEvents.requestId })
+          .from(auditEvents)
+          .where(inArray(auditEvents.eventType, ["authorize", "upstream_error"]))
+          .orderBy(desc(auditEvents.sequenceNumber))
+          .limit(limit);
+        if (openers.length === 0) {
+          return [];
+        }
+        const ids = [...new Set(openers.map((row) => row.requestId))];
+        return tx
+          .select(columns)
+          .from(auditEvents)
+          .where(
+            and(
+              inArray(auditEvents.requestId, ids),
+              inArray(auditEvents.eventType, [
+                "authorize",
+                "upstream_ok",
+                "upstream_error",
+                "deny_response",
+              ]),
+            ),
+          );
+      },
+      { accessMode: "read only" },
+    )
+    .then((rows) =>
+      rows.map((row) => ({
+        sequenceNumber: row.sequenceNumber,
+        requestId: row.requestId,
+        eventType: row.eventType,
+        toolName: row.toolName,
+        occurredAt: row.occurredAt,
+        payload: parsePayload(row.payload),
+      })),
+    );
+}
+
+/** A payload this screen cannot read is a row it leaves out, never a page that fails. */
+function parsePayload(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One pool per URL for the whole process. The audit card reads through it, and so does the live
  * MCP server's audit sink and checkpoint writer (`./mcp-server`): a second pool would double the
  * connections to the same database and, worse, serialise the hash chain against itself across two
@@ -236,6 +329,7 @@ export type BackendDeps = {
     databaseUrl: string,
     versionNumber: number,
   ) => Promise<PolicyVersionDetailRow | undefined>;
+  readonly readDecisions?: (databaseUrl: string, limit: number) => Promise<readonly AuditRow[]>;
 };
 
 /** Which policy the live server is enforcing, when the composition is already running. */
@@ -263,8 +357,11 @@ export type Backend = {
     deployed?: DeployedPolicy,
   ): Promise<Sourced<PolicyDetail | undefined>>;
   vocabulary(): FromFixture<Vocabulary>;
-  /** `undefined` for an invalid or unknown id. */
-  server(id: unknown): FromFixture<ServerDetail> | undefined;
+  /**
+   * The newest decisions of the audit chain, newest first. No fixture: the chain is a backend that
+   * exists, so a database that is not configured gives `unavailable` and not sample calls.
+   */
+  decisions(limit?: number): Promise<Sourced<DecisionsRead>>;
   evidence(id: unknown): FromFixture<EvidencePack> | undefined;
   auditHead(): Promise<Sourced<LiveAuditHead>>;
   verifyAudit(): Promise<AuditVerification>;
@@ -344,10 +441,22 @@ export function createBackend(deps: BackendDeps): Backend {
       }
     },
     vocabulary: () => ({ source: "fixture", data: VOCABULARY }),
-    server: (value) => {
-      const id = parseId(value);
-      const server = SERVERS.find((entry) => entry.id === id);
-      return server === undefined ? undefined : { source: "fixture", data: server };
+    decisions: async (limit = DECISIONS_LIMIT) => {
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      const bounded = Number.isSafeInteger(limit)
+        ? Math.min(Math.max(limit, 1), DECISIONS_LIMIT)
+        : DECISIONS_LIMIT;
+      try {
+        const read =
+          deps.readDecisions ??
+          ((url: string, rows: number) => readDecisions(sharedDatabase(url), rows));
+        const rows = await withDeadline(read(deps.database.value, bounded), DECISIONS_DEADLINE_MS);
+        return { source: "live", data: groupDecisions(rows) };
+      } catch {
+        return { source: "unavailable" };
+      }
     },
     evidence: (value) => {
       const id = parseId(value);
@@ -356,8 +465,10 @@ export function createBackend(deps: BackendDeps): Backend {
     },
     auditHead: async () => {
       switch (deps.database.kind) {
+        // No fixture here either, since phase 5. The chain exists, and a fingerprint nobody
+        // computed, shown where an operator checks whether the log was tampered with, is the
+        // worst possible place for demo data.
         case "absent":
-          return { source: "fixture", data: AUDIT_HEAD_FIXTURE };
         case "invalid":
           return { source: "unavailable" };
         case "present":

@@ -152,6 +152,15 @@ export type LiveMcpServer = {
   readonly mechanisms: LiveMechanisms;
   readonly evidence: LiveEvidenceParts;
   readonly irId: string;
+  /**
+   * When this composition finished being built, on the `Date.now()` scale.
+   *
+   * Taken once, here, because nothing else records it: the PDP counts respawns and the metrics are
+   * cumulative, so without this field a screen could say how the server is but not how long it has
+   * been that way. It is the instant the composition became serveable, not the instant the process
+   * started.
+   */
+  readonly startedAt: number;
   /** Stops the checkpoint timer and the worker PDP. The pool is the process's, not ours. */
   readonly close: () => Promise<void>;
 };
@@ -430,6 +439,7 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
       metrics,
       checkpoints,
       irId,
+      startedAt: Date.now(),
       mechanisms: Object.freeze({
         identity: true,
         manifest: true,
@@ -519,6 +529,7 @@ export function readRequestProvenance(transportContext: unknown): RequestProvena
 
 let instance: Promise<LiveServerResult> | undefined;
 let settled: LiveMcpServer | undefined;
+let settledFailure: LiveServerUnavailable | undefined;
 
 /**
  * The composition for this process, built once. A failure is remembered too: a deployment whose
@@ -529,6 +540,8 @@ export function getLiveMcpServer(): Promise<LiveServerResult> {
   instance ??= createLiveMcpServer().then((result) => {
     if (result.ok) {
       settled = result.live;
+    } else {
+      settledFailure = result.code;
     }
     return result;
   });
@@ -545,4 +558,27 @@ export function getLiveMcpServer(): Promise<LiveServerResult> {
  */
 export function getLiveServerSnapshot(): LiveMcpServer | undefined {
   return settled;
+}
+
+/**
+ * What came of the build, if anything has.
+ *
+ * `getLiveServerSnapshot()` cannot tell "still building" from "built and failed", and a screen that
+ * reads only that one says the endpoint is on its way while it is in fact never coming. The code is
+ * from a fixed set and names the step that refused, never the value at fault, so it is safe to
+ * render. Free, like the snapshot: both read a module variable that the build sets when it settles.
+ */
+export type LiveServerOutcome =
+  | { readonly kind: "running"; readonly live: LiveMcpServer }
+  | { readonly kind: "failed"; readonly code: LiveServerUnavailable }
+  /** Nothing has settled: either nobody has asked for the endpoint, or the build is in flight. */
+  | { readonly kind: "building" };
+
+export function getLiveServerOutcome(): LiveServerOutcome {
+  if (settled !== undefined) {
+    return { kind: "running", live: settled };
+  }
+  return settledFailure === undefined
+    ? { kind: "building" }
+    : { kind: "failed", code: settledFailure };
 }

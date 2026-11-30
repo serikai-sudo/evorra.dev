@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { readDatabaseConfig, readModelConfig } from "@/env";
 
 import { createBackend, parseId, showsDemoData, type AuditStore } from "./backend";
+import type { AuditRow } from "./decisions";
 import type { PolicyVersionDetailRow } from "./policies";
-import { AUDIT_HEAD_FIXTURE } from "./fixtures";
 import { formatCount } from "./format";
 
 const DATABASE = { kind: "present", value: "postgres://u:p@127.0.0.1:5432/d" } as const;
@@ -60,9 +60,10 @@ describe("loaders", () => {
   const demo = createBackend({ database: { kind: "absent" } });
 
   it("serve demo data, labelled as fixtures", () => {
-    expect(demo.server("credit-dossier")?.data.activity).toHaveLength(7);
+    // Evidence is the last loader with no backend behind it; the server screen stopped being one
+    // in phase 5 and reads the running composition and the chain instead.
     expect(demo.evidence("credit-dossier")?.data.files).toHaveLength(6);
-    expect(showsDemoData(demo.server("credit-dossier") as { readonly source: "fixture" })).toBe(
+    expect(showsDemoData(demo.evidence("credit-dossier") as { readonly source: "fixture" })).toBe(
       true,
     );
   });
@@ -84,10 +85,18 @@ describe("loaders", () => {
   it.each(["nope", "Credit-Dossier", "../credit-dossier", "", 42, undefined])(
     "answers 404 for the id %o",
     (id) => {
-      expect(demo.server(id)).toBeUndefined();
       expect(demo.evidence(id)).toBeUndefined();
     },
   );
+
+  it("never answer the decisions or the audit head from a fixture", async () => {
+    // The chain exists, and a fingerprint nobody computed, shown where an operator checks whether
+    // the log was tampered with, is the worst possible place for demo data.
+    for (const backend of [demo, createBackend({ database: { kind: "invalid" } })]) {
+      await expect(backend.decisions()).resolves.toEqual({ source: "unavailable" });
+      await expect(backend.auditHead()).resolves.toEqual({ source: "unavailable" });
+    }
+  });
 
   it("parses route ids strictly", () => {
     expect(parseId("credit-dossier")).toBe("credit-dossier");
@@ -96,9 +105,11 @@ describe("loaders", () => {
 });
 
 describe("audit head", () => {
-  it("is the fixture only when no database is configured", async () => {
+  it("is unavailable with no database, and never a fingerprint nobody computed", async () => {
     const backend = createBackend({ database: { kind: "absent" } });
-    expect(await backend.auditHead()).toEqual({ source: "fixture", data: AUDIT_HEAD_FIXTURE });
+    expect(await backend.auditHead()).toEqual({ source: "unavailable" });
+    // `verifyAudit` still answers `demo` here: it is the one place where saying "there is nothing
+    // real to verify" is the whole message, and the screen renders it as unavailable.
     expect(await backend.verifyAudit()).toEqual({ status: "demo" });
   });
 
@@ -297,5 +308,121 @@ describe("one version of the register", () => {
     });
     expect(mine.source === "live" ? mine.data?.deployedServer : undefined).toBe("credit-dossier");
     expect(other.source === "live" ? other.data?.deployedServer : undefined).toBeUndefined();
+  });
+});
+
+describe("the decisions the screen reads", () => {
+  const AT = "2026-11-25T10:15:30.123Z";
+
+  function rows(): readonly AuditRow[] {
+    return [
+      {
+        sequenceNumber: 2n,
+        requestId: "req-1",
+        eventType: "authorize",
+        toolName: "credit-dossier-read",
+        occurredAt: new Date(AT),
+        payload: {
+          kind: "authorize",
+          requestId: "req-1",
+          toolName: "credit-dossier-read",
+          decision: "allow",
+          reasons: ["permit-0001"],
+          agentId: "credit-bot",
+          timestamp: AT,
+        },
+      },
+      {
+        sequenceNumber: 3n,
+        requestId: "req-1",
+        eventType: "upstream_ok",
+        toolName: "credit-dossier-read",
+        occurredAt: new Date(AT),
+        payload: {
+          kind: "upstream_ok",
+          requestId: "req-1",
+          toolName: "credit-dossier-read",
+          timestamp: AT,
+        },
+      },
+    ];
+  }
+
+  it("shapes what the chain returned", async () => {
+    const asked: number[] = [];
+    const loaded = await createBackend({
+      database: DATABASE,
+      readDecisions: (_url, limit) => {
+        asked.push(limit);
+        return Promise.resolve(rows());
+      },
+    }).decisions();
+    expect(asked).toEqual([50]);
+    expect(loaded.source).toBe("live");
+    if (loaded.source !== "live") {
+      return;
+    }
+    expect(loaded.data.rows).toHaveLength(1);
+    expect(loaded.data.rows[0]?.outcome).toEqual({ kind: "ok" });
+    expect(loaded.data.unreadable).toBe(0);
+  });
+
+  it("bounds the limit a caller asks for", async () => {
+    const asked: number[] = [];
+    const backend = createBackend({
+      database: DATABASE,
+      readDecisions: (_url, limit) => {
+        asked.push(limit);
+        return Promise.resolve([]);
+      },
+    });
+    for (const limit of [1, 10, 50, 500, 0, -5, 1.5, Number.NaN]) {
+      await backend.decisions(limit);
+    }
+    expect(asked).toEqual([1, 10, 50, 50, 1, 1, 50, 50]);
+  });
+
+  it("answers unavailable for a chain that failed or never settled, never a fixture", async () => {
+    await expect(
+      createBackend({
+        database: DATABASE,
+        readDecisions: () => Promise.reject(new Error("connect ECONNREFUSED")),
+      }).decisions(),
+    ).resolves.toEqual({ source: "unavailable" });
+    await expect(
+      createBackend({
+        database: DATABASE,
+        readDecisions: () => new Promise<never>(() => undefined),
+      }).decisions(),
+    ).resolves.toEqual({ source: "unavailable" });
+  }, 10_000);
+
+  it("answers an empty chain as empty, not as unavailable", async () => {
+    await expect(
+      createBackend({ database: DATABASE, readDecisions: () => Promise.resolve([]) }).decisions(),
+    ).resolves.toEqual({ source: "live", data: { rows: [], unreadable: 0 } });
+  });
+});
+
+describe("a row of the chain the screen cannot read", () => {
+  it("is counted, not quietly dropped from the sample", async () => {
+    // On an audit screen a row nobody can read is itself a finding. Swallowing it would shrink the
+    // sample the summary is computed over, which is the one number on that screen that has to add
+    // up, and a garbled or tampered row would vanish from the very table meant to show the log.
+    const loaded = await createBackend({
+      database: DATABASE,
+      readDecisions: () =>
+        Promise.resolve([
+          {
+            sequenceNumber: 1n,
+            requestId: "req-broken",
+            eventType: "authorize",
+            toolName: "credit-dossier-read",
+            occurredAt: new Date("2026-11-25T10:15:30.123Z"),
+            payload: undefined,
+          },
+        ]),
+    }).decisions();
+    expect(loaded).toEqual({ source: "live", data: { rows: [], unreadable: 1 } });
   });
 });

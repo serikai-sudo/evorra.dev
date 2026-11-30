@@ -95,17 +95,51 @@ test("one version: unavailable without a register, 404 for a number the register
   }
 });
 
-test("live server: title, live table of seven decisions, audit card", async ({ page }) => {
+test("live server: no sample calls and no fingerprint nobody computed", async ({ page }) => {
   await page.goto("/servers/credit-dossier");
 
   await expect(page.getByRole("heading", { level: 1, name: "Credit dossier" })).toBeVisible();
-  const table = page.getByRole("table", { name: "Who's using it right now" });
-  await expect(table.locator("[data-decision]")).toHaveCount(7);
-  await expect(table.locator('[data-decision="blocked"]')).toHaveCount(2);
-  await expect(page.getByTestId("audit-card")).toContainText("8f3a2c91…e7bd4091");
+
+  // This suite runs with no DATABASE_URL, so the composition cannot be built and the chain cannot
+  // be read. Both have to say so: the seven demo decisions and the demo fingerprint are gone, and
+  // nothing stands in for them.
+  await expect(page.getByTestId("decision-row")).toHaveCount(0);
+  await expect(page.getByText("The audit chain is unavailable")).toBeVisible();
+  await expect(page.getByTestId("audit-card")).toContainText("The chain is unavailable");
+  await expect(page.getByTestId("audit-card")).not.toContainText("8f3a2c91");
+
+  // The four mechanisms are named either way, and none of them is claimed as configured.
+  await expect(page.getByTestId("mechanism")).toHaveCount(4);
+  await expect(page.locator('[data-testid="mechanism"][data-configured="yes"]')).toHaveCount(0);
+  await expect(page.getByTestId("not-serving-note")).toBeVisible();
+
+  // The controls that have nothing behind them say so rather than looking available.
+  await expect(page.getByRole("button", { name: "Pause the endpoint" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 
   await page.getByRole("button", { name: "Pause the feed" }).click();
   await expect(page.getByRole("button", { name: "Resume the feed" })).toBeVisible();
+});
+
+test("live server: a build that refused is not reported as a build in progress", async ({
+  page,
+}) => {
+  // With no DATABASE_URL the build fails on its first step and the result is kept for the life of
+  // the process, so the endpoint is never coming. Saying "being built" on every two-second refresh
+  // would be a promise this deployment cannot keep.
+  await page.goto("/servers/credit-dossier");
+
+  const detail = page.getByTestId("endpoint-detail");
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText("A refresh will not change this");
+  await expect(page.getByText("cannot start")).toBeVisible();
+  await expect(page.getByText("The endpoint could not be built")).toBeVisible();
+
+  // And it names the step that refused, without naming the variable at fault.
+  await expect(detail).toContainText("no database is configured");
+  await expect(detail).not.toContainText("DATABASE_URL");
 });
 
 test("report for the regulator: title and six documents", async ({ page }) => {
