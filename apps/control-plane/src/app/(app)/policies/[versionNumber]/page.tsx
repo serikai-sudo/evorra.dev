@@ -3,6 +3,7 @@ import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
@@ -235,7 +236,12 @@ function Detail({
                 The endpoint is already enforcing this version&apos;s rules. In this version it
                 compiles its policy from the application itself and not from the register, so an
                 address can match a row the moment it is proposed. The register has not agreed to
-                this version; the endpoint is not waiting for it to.
+                this version; the endpoint is not waiting for it to. Another operator can agree to
+                it on{" "}
+                <Link href="/governance" className="underline underline-offset-2">
+                  Governance
+                </Link>
+                .
               </p>
             ) : null}
           </Card>

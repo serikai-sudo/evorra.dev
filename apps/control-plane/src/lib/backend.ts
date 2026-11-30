@@ -2,6 +2,7 @@ import { verifyAuditChain, type VerifyReport } from "@mcpshield/audit";
 import {
   auditEvents,
   createDatabase,
+  operatorAccounts,
   policyVersions,
   slugSchema,
   type Database,
@@ -13,6 +14,7 @@ import { readDatabaseConfig, type OptionalConfig } from "@/env";
 import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
 import { VOCABULARY, type AuditHead, type Vocabulary } from "./fixtures";
 import { formatCount } from "./format";
+import { readOperators, type OperatorAccountRow, type OperatorsRead } from "./operators";
 import {
   toPolicyDetail,
   toPolicySummary,
@@ -56,8 +58,16 @@ const HEAD_STATEMENT_TIMEOUT_MS = 2_000;
 const HEAD_DEADLINE_MS = 2_500;
 const POLICIES_STATEMENT_TIMEOUT_MS = 2_000;
 const POLICIES_DEADLINE_MS = 2_500;
-/** The newest versions the list shows; the register grows without bound. */
-const POLICIES_LIMIT = 100;
+/**
+ * The newest versions a list shows; the register grows without bound.
+ *
+ * Exported because a screen that offers an action on these rows has to be able to say when it is
+ * showing a window rather than everything: a pending version older than this window could not be
+ * approved from a list that never mentions it.
+ */
+export const POLICIES_LIMIT = 100;
+/** A bank's security team, with room to spare. The table is append-only apart from `active`. */
+const OPERATORS_LIMIT = 200;
 const DECISIONS_STATEMENT_TIMEOUT_MS = 2_000;
 const DECISIONS_DEADLINE_MS = 2_500;
 /**
@@ -272,6 +282,39 @@ async function readDecisions(db: Database, limit: number): Promise<readonly Audi
     );
 }
 
+/**
+ * Every operator of this deployment, oldest first.
+ *
+ * Oldest first on purpose: the register is append-only apart from one flag, so the order rows were
+ * created in is the order the team grew, and reading it the other way would put whoever joined
+ * last at the top of a list whose subject is who has had access the longest.
+ *
+ * The password record and the sealed TOTP seed are not selected. They have exactly two readers in
+ * this repository, both inside the login path, and a list of people is not one of them.
+ */
+async function readOperatorAccounts(db: Database): Promise<readonly OperatorAccountRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return tx
+        .select({
+          sub: operatorAccounts.sub,
+          email: operatorAccounts.email,
+          roles: operatorAccounts.roles,
+          active: operatorAccounts.active,
+          createdAt: operatorAccounts.createdAt,
+        })
+        .from(operatorAccounts)
+        .orderBy(operatorAccounts.createdAt)
+        .limit(OPERATORS_LIMIT);
+    },
+    { accessMode: "read only" },
+  );
+}
+
 /** A payload this screen cannot read is a row it leaves out, never a page that fails. */
 function parsePayload(text: string): unknown {
   try {
@@ -317,6 +360,7 @@ export type BackendDeps = {
     versionNumber: number,
   ) => Promise<PolicyVersionDetailRow | undefined>;
   readonly readDecisions?: (databaseUrl: string, limit: number) => Promise<readonly AuditRow[]>;
+  readonly readOperators?: (databaseUrl: string) => Promise<readonly OperatorAccountRow[]>;
 };
 
 /** Which policy the live server is enforcing, when the composition is already running. */
@@ -352,6 +396,11 @@ export type Backend = {
   decisions(limit?: number): Promise<Sourced<DecisionsRead>>;
   auditHead(): Promise<Sourced<LiveAuditHead>>;
   verifyAudit(): Promise<AuditVerification>;
+  /**
+   * Who may change a policy on this deployment. No fixture: a list of people with access to a
+   * bank's policy register is the last place a sample belongs.
+   */
+  operators(): Promise<Sourced<OperatorsRead>>;
 };
 
 export function createBackend(deps: BackendDeps): Backend {
@@ -467,6 +516,19 @@ export function createBackend(deps: BackendDeps): Backend {
         verifying = undefined;
       });
       return verifying;
+    },
+    operators: async () => {
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      try {
+        const read =
+          deps.readOperators ?? ((url: string) => readOperatorAccounts(sharedDatabase(url)));
+        const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
+        return { source: "live", data: readOperators(rows) };
+      } catch {
+        return { source: "unavailable" };
+      }
     },
   };
 }

@@ -7,6 +7,7 @@ import {
   createEd25519VerifierFromKeys,
   parsePassport,
   sealCheckpoint,
+  sealPolicyVersion,
   sealToolManifest,
   verifyPassport,
   type Signer,
@@ -19,6 +20,7 @@ import {
   contentId,
   liftToIR,
   type SecurityPolicyIR,
+  type SignedPolicyVersion,
 } from "@mcpshield/security-ir";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -48,6 +50,7 @@ let ir: SecurityPolicyIR;
 let signer: Signer;
 let verifier: Verifier;
 let checkpoint: SignedCheckpoint;
+let signedPolicyVersion: SignedPolicyVersion;
 let live: LiveMcpServer;
 
 const CLOCK = { now: () => new Date("2026-11-28T09:00:00.000Z") };
@@ -92,10 +95,25 @@ beforeAll(() => {
     { sequenceNumber: 42, hash: "7c".repeat(32) },
     { signer, clock: CLOCK },
   );
-  if (!manifest.ok || !sealedCheckpoint.ok) {
+  // The approval a second operator would have signed on the governance screen, over this very
+  // policy: a version of another policy is what the IR match in the builder exists to refuse.
+  const sealedVersion = sealPolicyVersion(
+    {
+      versionNumber: 7,
+      requirementText: SAMPLE_REQUIREMENT,
+      irHash: contentId("ir", ir).slice("ir-".length),
+      bundleDigest: canonicalDigest(bundle),
+      authorSub: "a.author@bank.example",
+      approverSub: "b.approver@bank.example",
+      approvedAt: "2026-11-28T08:30:00.000Z",
+    },
+    { signer },
+  );
+  if (!manifest.ok || !sealedCheckpoint.ok || !sealedVersion.ok) {
     throw new Error("sealing");
   }
   checkpoint = sealedCheckpoint.signed;
+  signedPolicyVersion = sealedVersion.signed;
 
   // Only the fields the builder reads; the rest of a live server plays no part in a passport.
   live = {
@@ -178,8 +196,60 @@ describe("the live v2 passport", () => {
     expect(built.passport.policyVersion).toBeUndefined();
     expect(statusOf(built, "05")).toBe("enforced");
     expect(statusOf(built, "15")).toBe("enforced");
-    // Domain 20 has no signed version register in this deployment, and says so.
+    // Nobody has approved the running policy here, so domain 20 says so.
     expect(statusOf(built, "20")).toBe("not_enforced");
+  });
+
+  it("carries the signed approval of the running policy and attests the control plane", async () => {
+    const built = await buildLivePassport({
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: () => Promise.resolve(checkpoint),
+      readPolicyVersion: () => Promise.resolve(signedPolicyVersion),
+    });
+    if (!built.ok) {
+      throw new Error(built.code);
+    }
+    expect(built.passport.policyVersion).toEqual(signedPolicyVersion);
+    expect(built.passport.attestations.controlPlaneIntegrity).toEqual({
+      bound: true,
+      verified: true,
+    });
+    expect(statusOf(built, "20")).toBe("enforced");
+    // `enforced` and never `proven`: domain 20 is not formally verifiable, and the seal plus the
+    // verifier both hold that cap.
+    expect(verifyPassport(built.passport, { verifier })).toEqual({ valid: true, failures: [] });
+    expect(built.passport.coverage.domains.filter((d) => d.status === "proven")).toHaveLength(4);
+    expect(built.passport.coverage.domains.find((d) => d.domainId === "20")?.backedBy).toEqual([
+      "signed_governance",
+    ]);
+  });
+
+  it("refuses to attest the control plane on a version of another policy", async () => {
+    // The reader matches by IR address precisely so this cannot happen in a deployment; the seal
+    // is the backstop, and it refuses rather than signing a document that does not fit.
+    const other = sealPolicyVersion(
+      {
+        versionNumber: 8,
+        requirementText: "Something else entirely, approved by two other people.",
+        irHash: "ab".repeat(16),
+        bundleDigest: "cd".repeat(32),
+        authorSub: "a.author@bank.example",
+        approverSub: "b.approver@bank.example",
+        approvedAt: "2026-11-28T08:45:00.000Z",
+      },
+      { signer },
+    );
+    if (!other.ok) {
+      throw new Error(other.code);
+    }
+    const built = await buildLivePassport({
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: () => Promise.resolve(checkpoint),
+      readPolicyVersion: () => Promise.resolve(other.signed),
+    });
+    expect(built).toEqual({ ok: false, code: "seal_refused" });
   });
 
   it("claims nothing about the audit trail when no checkpoint has been written", async () => {
@@ -389,13 +459,36 @@ describe("the live v2 passport", () => {
 
 describe("passportAttestations", () => {
   it("follows the documents in hand, not the mechanisms in the process", () => {
-    expect(Object.keys(passportAttestations(live, checkpoint)).sort()).toEqual([
+    expect(Object.keys(passportAttestations(live, checkpoint, undefined)).sort()).toEqual([
       "auditIntegrity",
       "identityIntegrity",
       "resourceResilience",
       "toolManifest",
     ]);
-    expect(Object.keys(passportAttestations(live, undefined)).sort()).toEqual([
+    expect(Object.keys(passportAttestations(live, undefined, undefined)).sort()).toEqual([
+      "identityIntegrity",
+      "resourceResilience",
+      "toolManifest",
+    ]);
+  });
+
+  it("attests the control plane only with a signed policy version in hand", () => {
+    // The register's existence, a login and a role check all stand on this deployment. None of
+    // them is what turns domain 20 on: the approved, signed version of the running policy is.
+    expect(Object.keys(passportAttestations(live, checkpoint, signedPolicyVersion)).sort()).toEqual(
+      [
+        "auditIntegrity",
+        "controlPlaneIntegrity",
+        "identityIntegrity",
+        "resourceResilience",
+        "toolManifest",
+      ],
+    );
+    expect(passportAttestations(live, checkpoint, signedPolicyVersion)).toMatchObject({
+      controlPlaneIntegrity: { bound: true, verified: true },
+    });
+    expect(Object.keys(passportAttestations(live, undefined, signedPolicyVersion)).sort()).toEqual([
+      "controlPlaneIntegrity",
       "identityIntegrity",
       "resourceResilience",
       "toolManifest",
@@ -406,6 +499,15 @@ describe("passportAttestations", () => {
     const bare = {
       mechanisms: { identity: false, manifest: false, audit: false, resilience: false },
     };
-    expect(passportAttestations(bare as unknown as LiveMcpServer, checkpoint)).toEqual({});
+    expect(passportAttestations(bare as unknown as LiveMcpServer, checkpoint, undefined)).toEqual(
+      {},
+    );
+    // The control plane's attestation does not depend on the request path: its document says a
+    // second operator approved the policy, which is true whatever the composition stood up.
+    expect(
+      Object.keys(
+        passportAttestations(bare as unknown as LiveMcpServer, checkpoint, signedPolicyVersion),
+      ),
+    ).toEqual(["controlPlaneIntegrity"]);
   });
 });

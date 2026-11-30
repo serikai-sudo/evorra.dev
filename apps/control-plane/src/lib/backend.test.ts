@@ -7,6 +7,7 @@ import { createBackend, parseId, type AuditStore } from "./backend";
 import type { AuditRow } from "./decisions";
 import type { PolicyVersionDetailRow } from "./policies";
 import { formatCount } from "./format";
+import type { readOperators } from "./operators";
 
 const DATABASE = { kind: "present", value: "postgres://u:p@127.0.0.1:5432/d" } as const;
 
@@ -418,5 +419,67 @@ describe("a row of the chain the screen cannot read", () => {
         ]),
     }).decisions();
     expect(loaded).toEqual({ source: "live", data: { rows: [], unreadable: 1 } });
+  });
+});
+
+describe("who may change a policy", () => {
+  function row(
+    sub: string,
+    roles: unknown,
+    active = true,
+  ): Parameters<typeof readOperators>[0][number] {
+    return { sub, email: sub, roles, active, createdAt: new Date("2026-11-01T08:00:00.000Z") };
+  }
+
+  it("reads the register and reports the rows it could not", async () => {
+    const loaded = await createBackend({
+      database: DATABASE,
+      readOperators: () =>
+        Promise.resolve([
+          row("aigerim@bank.example", ["admin"]),
+          row("dauren@bank.example", ["operator", "reviewer"], false),
+          row("ghost@bank.example", ["root"]),
+        ]),
+    }).operators();
+
+    expect(loaded.source).toBe("live");
+    if (loaded.source !== "live") {
+      throw new Error("unreachable");
+    }
+    expect(loaded.data.operators.map((o) => [o.sub, o.role, o.active])).toEqual([
+      ["aigerim@bank.example", "admin", true],
+      ["dauren@bank.example", "operator", false],
+    ]);
+    expect(loaded.data.unreadable).toBe(1);
+  });
+
+  it("is unavailable with no database, and never a sample team", async () => {
+    // A made-up person beside a role that may change a bank's policy is the worst demo data in
+    // the product, so this loader has no fixture branch at all.
+    for (const database of [{ kind: "absent" }, { kind: "invalid" }] as const) {
+      expect(await createBackend({ database }).operators()).toEqual({ source: "unavailable" });
+    }
+  });
+
+  it("is unavailable when the read fails or hangs, and says nothing more", async () => {
+    const throwing = createBackend({
+      database: DATABASE,
+      readOperators: () => Promise.reject(new Error("relation operator_accounts does not exist")),
+    });
+    expect(await throwing.operators()).toEqual({ source: "unavailable" });
+
+    const hanging = createBackend({
+      database: DATABASE,
+      readOperators: () => new Promise(() => undefined),
+    });
+    expect(await hanging.operators()).toEqual({ source: "unavailable" });
+  });
+
+  it("answers an empty register as empty rather than as unavailable", async () => {
+    const loaded = await createBackend({
+      database: DATABASE,
+      readOperators: () => Promise.resolve([]),
+    }).operators();
+    expect(loaded).toEqual({ source: "live", data: { operators: [], unreadable: 0 } });
   });
 });

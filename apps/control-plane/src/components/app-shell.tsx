@@ -8,6 +8,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
+import { operatorInitials } from "@/lib/operators";
+
 import { BrandMark, NavIcon, type NavIconName } from "./nav-icons";
 import { SignOutButton } from "./sign-out-button";
 
@@ -95,7 +97,7 @@ export function AppShell({
                   aria-hidden="true"
                   className="flex size-8 items-center justify-center rounded-full bg-accent text-[12px] font-semibold text-beige-surface"
                 >
-                  {initials(operator.email)}
+                  {operatorInitials(operator.email)}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-strong">
                   {operator.email}
@@ -113,14 +115,6 @@ export function AppShell({
       <main className="min-w-0 flex-1">{children}</main>
     </div>
   );
-}
-
-/** Two letters from the address, because the deployment stores no display name. */
-function initials(email: string): string {
-  const local = email.split("@")[0] ?? email;
-  const parts = local.split(/[._-]+/).filter((part) => part.length > 0);
-  const letters = parts.length >= 2 ? `${parts[0] ?? ""}${parts[1] ?? ""}` : local;
-  return letters.slice(0, 2).toUpperCase();
 }
 
 /** A screen header: the title, one line under it, and whatever the screen puts on the right. */

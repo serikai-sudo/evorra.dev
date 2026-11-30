@@ -16,12 +16,15 @@ import {
   domainCoverage,
   networkLowering,
   type SecurityPolicyIR,
+  type SignedPolicyVersion,
 } from "@mcpshield/security-ir";
 
 import { sampleTarget } from "./compile";
 import { VOCABULARY } from "./fixtures";
 import { attestationsOf } from "./live-coverage";
 import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
+import { bareIrHash } from "./policies";
+import { readSignedPolicyVersion } from "./policy-register";
 
 /**
  * The live deployment's Evidence Passport, version 2: one signed file carrying the requirement,
@@ -39,9 +42,10 @@ import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
  *     that the first tick might not have happened yet. A v2 passport can tell the difference, so
  *     the attestation is recorded only when a signed checkpoint is actually in hand. Without one
  *     the passport says nothing about domain 22 rather than claiming it.
- *   - **`controlPlaneIntegrity` is never recorded**, because no signed policy version exists: the
- *     operator contour was built as primitives in step 20a and the control plane does not use it.
- *     So the `policyVersion` section is absent and domain 20 reads `not_enforced`.
+ *   - **`controlPlaneIntegrity` follows the register.** The section is present, and domain 20
+ *     reads `enforced`, exactly when a second operator has approved the policy this server is
+ *     enforcing and that approval's signature verifies. Nothing else turns it on: not a login,
+ *     not a role check, not the existence of the register.
  *
  * Building one runs the real security gate, which is seconds of work, so it is on demand and
  * one at a time.
@@ -68,31 +72,68 @@ export type LivePassportDeps = {
   readonly clock?: () => Date;
   /** Omitted in a deployment; a test uses it to build a passport with no checkpoint in hand. */
   readonly readCheckpoint?: (live: LiveMcpServer) => Promise<SignedCheckpoint | undefined>;
+  /** Likewise for the signed approval of the running policy. */
+  readonly readPolicyVersion?: (live: LiveMcpServer) => Promise<SignedPolicyVersion | undefined>;
 };
 
 /**
- * The attestations this document can honestly carry: the process's mechanisms, minus the audit
- * trail when no signed checkpoint was found, and never the control plane.
+ * The attestations this document can honestly carry.
+ *
+ * Three rules, and each one is the same rule: an attestation follows its document.
+ *
+ *   - The process's standing mechanisms come from the composition (`attestationsOf`).
+ *   - `auditIntegrity` is dropped unless a signed checkpoint is in hand. Step 5.0 reported it
+ *     because the writer was running and said in the same breath that the first tick might not
+ *     have happened; a v2 passport can tell the difference, so it does.
+ *   - `controlPlaneIntegrity` is added only when the register holds an approved, signed version of
+ *     the policy this server is enforcing, and its signature verified. Until governance has done
+ *     that, the passport says nothing about domain 20 rather than claiming it.
  */
 export function passportAttestations(
   live: LiveMcpServer,
   checkpoint: SignedCheckpoint | undefined,
+  policyVersion: SignedPolicyVersion | undefined,
 ): Attestations {
   const standing = attestationsOf(live);
-  if (checkpoint !== undefined) {
-    return standing;
-  }
-  return Object.freeze(
-    Object.fromEntries(
-      Object.entries(standing).filter(([key]) => key !== "auditIntegrity"),
-    ) as Attestations,
-  );
+  const kept =
+    checkpoint === undefined
+      ? Object.fromEntries(Object.entries(standing).filter(([key]) => key !== "auditIntegrity"))
+      : { ...standing };
+  return Object.freeze({
+    ...kept,
+    // Domain 20: a second operator approved this exact policy and the approval carries an Ed25519
+    // signature over the instant the register recorded. The whole contour is behind it — the
+    // login, the second factor, the role check on the action and the four-eyes CHECK the database
+    // enforces — but the document is what makes it an attestation rather than a claim.
+    ...(policyVersion === undefined
+      ? {}
+      : { controlPlaneIntegrity: Object.freeze({ bound: true, verified: true } as const) }),
+  } as Attestations);
 }
 
 async function readCheckpointOf(live: LiveMcpServer): Promise<SignedCheckpoint | undefined> {
   return await readLatestSignedCheckpoint(live.evidence.db, {
     verifier: live.evidence.verifier,
   });
+}
+
+/**
+ * The signed approval of the policy this server is enforcing, when there is one.
+ *
+ * Matched by IR address, which is what makes this honest: the register may hold many versions, and
+ * the only one that says anything about the running server is the one whose policy it is serving.
+ * The register's column holds 32 bare hex digits and the composition names its IR `ir-<32 hex>`,
+ * so one spelling is chosen (`bareIrHash`) before they are compared.
+ *
+ * The reader checks the signature itself, so what comes back here is already a document and not a
+ * row. `sealPassportV2` would refuse an attestation with no verifying document behind it anyway,
+ * which means a bad row would stop the build rather than quietly weaken the passport.
+ */
+async function readPolicyVersionOf(live: LiveMcpServer): Promise<SignedPolicyVersion | undefined> {
+  const irHash = bareIrHash(live.irId);
+  return irHash === undefined
+    ? undefined
+    : readSignedPolicyVersion(live.evidence.db, { irHash, verifier: live.evidence.verifier });
 }
 
 function layersOf(
@@ -265,7 +306,8 @@ async function build(deps: LivePassportDeps): Promise<LivePassportResult> {
   }
 
   const checkpoint = await (deps.readCheckpoint ?? readCheckpointOf)(live);
-  const attestations = passportAttestations(live, checkpoint);
+  const policyVersion = await (deps.readPolicyVersion ?? readPolicyVersionOf)(live);
+  const attestations = passportAttestations(live, checkpoint, policyVersion);
   const coverage = domainCoverage(ir, undefined, { attestations });
   if (!coverage.ok) {
     return { ok: false, code: "coverage_failed" };
@@ -283,6 +325,7 @@ async function build(deps: LivePassportDeps): Promise<LivePassportResult> {
       attestations,
       toolManifest: manifest,
       ...(checkpoint === undefined ? {} : { checkpoint }),
+      ...(policyVersion === undefined ? {} : { policyVersion }),
     },
     { signer, verifier, clock: { now: deps.clock ?? (() => new Date()) } },
   );

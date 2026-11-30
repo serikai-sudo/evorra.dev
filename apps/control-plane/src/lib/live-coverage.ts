@@ -28,9 +28,12 @@ function stands(mechanisms: unknown, key: string): boolean {
 }
 
 /**
- * Domain 20 is deliberately missing from everything below: operator login, the role checks and the
- * signed version register exist as primitives (step 20a) but the control plane does not use them
- * yet, so reporting them would be the one thing this file must never do.
+ * Domain 20 is deliberately missing from everything below, and not because nothing stands: the
+ * login, the second factor, the role checks on the actions and the signed version register are all
+ * in use. It is missing because this file reports mechanisms of the **request path**, and the
+ * control plane's integrity is attested by a document instead — the signed approval of the policy
+ * the server is enforcing. `passportAttestations` adds it when that document is in hand, which is
+ * the only moment it is true.
  */
 export function attestationsOf(live: LiveMcpServer | undefined): Attestations {
   if (live === undefined) {

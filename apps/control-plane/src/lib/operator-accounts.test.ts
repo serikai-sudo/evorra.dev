@@ -31,6 +31,24 @@ describe("the canonical subject", () => {
     }
   });
 
+  it("refuses a shape the register would refuse anyway", () => {
+    // One predicate, three places: this, the `operator_accounts_email_shape` CHECK and
+    // `isCanonicalSubject` in the identity package. Before they agreed, an invite with two `@`
+    // was accepted here and refused by the sealing port, so the admin was told a secret could not
+    // be produced when what was wrong was the address they typed.
+    for (const value of [
+      "two@@bank.example",
+      "a@b@bank.example",
+      "a@no-dot",
+      "@bank.example",
+      "a@",
+      "a@.example",
+      "a@bank.",
+    ]) {
+      expect(canonicalSubject(value), JSON.stringify(value)).toBeUndefined();
+    }
+  });
+
   it("refuses control and bidi characters, which reach the trail an operator reads", () => {
     for (const value of [
       "a‮b@bank.example",

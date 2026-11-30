@@ -28,6 +28,13 @@ test("the composer is not reachable by its URL either", async ({ page }) => {
   expect(response?.status()).toBe(404);
 });
 
+test("governance is not reachable by its URL either", async ({ page }) => {
+  // A reviewer may read what was approved, on the policy screens. Who may approve, and the button
+  // that does it, belong to an operator, and the action checks the role again on the server.
+  const response = await page.goto("/governance");
+  expect(response?.status()).toBe(404);
+});
+
 test("the report can be read, but not produced", async ({ page }) => {
   // Reading, verifying and downloading a report is reviewer work. Producing one spends seconds of
   // CPU running real attacks, so the button is not in their HTML, and the action checks the role
