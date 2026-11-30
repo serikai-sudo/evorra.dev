@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 
 import type { SignedCheckpoint } from "@mcpshield/audit";
+import type { SecurityGate } from "@mcpshield/security-gate";
 import {
   createEd25519SignerFromKeys,
   createEd25519VerifierFromKeys,
@@ -19,11 +20,17 @@ import {
   liftToIR,
   type SecurityPolicyIR,
 } from "@mcpshield/security-ir";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { compilerContext, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY } from "./fixtures";
-import { buildLivePassport, exportLivePassport, passportAttestations } from "./live-passport";
+import {
+  buildLivePassport,
+  exportLivePassport,
+  getLivePassportSnapshot,
+  passportAttestations,
+  resetLivePassport,
+} from "./live-passport";
 import type { LiveMcpServer } from "./mcp-server";
 
 /**
@@ -119,6 +126,11 @@ function statusOf(
 }
 
 describe("the live v2 passport", () => {
+  // The process keeps what it built, so each case starts from a process that has built nothing.
+  beforeEach(() => {
+    resetLivePassport();
+  });
+
   it("builds, verifies, and nests the manifest and the checkpoint", async () => {
     const built = await buildLivePassport({
       live,
@@ -189,11 +201,15 @@ describe("the live v2 passport", () => {
   });
 
   it("exports a file a regulator can parse and verify offline", async () => {
-    const exported = await exportLivePassport({
+    const built = await buildLivePassport({
       live,
       clock: CLOCK.now,
       readCheckpoint: () => Promise.resolve(checkpoint),
     });
+    if (!built.ok) {
+      throw new Error(built.code);
+    }
+    const exported = exportLivePassport();
     if (!exported.ok) {
       throw new Error(exported.code);
     }
@@ -204,22 +220,165 @@ describe("the live v2 passport", () => {
     expect(verifyPassport(parsed.value, { verifier })).toEqual({ valid: true, failures: [] });
   });
 
-  it("builds one at a time", async () => {
-    const first = buildLivePassport({
+  it("builds once, and a second caller joins that build instead of being refused", async () => {
+    // Two operators opening the screen while a build runs must not have one of them told the
+    // report is unavailable. They are asking for the same document, so they get the same one.
+    let runs = 0;
+    const deps = {
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: (): Promise<SignedCheckpoint> => {
+        runs += 1;
+        return Promise.resolve(checkpoint);
+      },
+    };
+    const first = buildLivePassport(deps);
+    expect(getLivePassportSnapshot().kind).toBe("building");
+    const second = buildLivePassport(deps);
+    const [a, b] = await Promise.all([first, second]);
+    if (!a.ok || !b.ok) {
+      throw new Error("build");
+    }
+    expect(a.passport).toBe(b.passport);
+    expect(runs).toBe(1);
+  });
+
+  it("hands back what it built rather than running the corpus again", async () => {
+    let runs = 0;
+    const deps = {
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: (): Promise<SignedCheckpoint> => {
+        runs += 1;
+        return Promise.resolve(checkpoint);
+      },
+    };
+    const first = await buildLivePassport(deps);
+    const again = await buildLivePassport(deps);
+    if (!first.ok || !again.ok) {
+      throw new Error("build");
+    }
+    // The same document, not merely an equal one: the signature and the instant are the document.
+    expect(again.passport).toBe(first.passport);
+    expect(runs).toBe(1);
+
+    // And a caller who wants a fresh document says so, which is the only way to get one.
+    const forced = await buildLivePassport(deps, { force: true });
+    if (!forced.ok) {
+      throw new Error(forced.code);
+    }
+    expect(forced.passport).not.toBe(first.passport);
+    expect(runs).toBe(2);
+  });
+
+  it("serves the file of the passport on the screen, not a second build of it", async () => {
+    const deps = {
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: (): Promise<SignedCheckpoint> => Promise.resolve(checkpoint),
+    };
+    const built = await buildLivePassport(deps);
+    const exported = exportLivePassport();
+    if (!built.ok || !exported.ok) {
+      throw new Error("build");
+    }
+    const snapshot = getLivePassportSnapshot();
+    expect(snapshot.kind).toBe("built");
+    if (snapshot.kind !== "built") {
+      return;
+    }
+    // One document: the bytes the route serves parse back to the passport the screen verified.
+    expect(snapshot.body).toBe(exported.body);
+    expect(snapshot.passport).toBe(built.passport);
+    const parsed = parsePassport(exported.body);
+    if (!parsed.ok) {
+      throw new Error(parsed.code);
+    }
+    expect(JSON.stringify(parsed.value)).toContain(built.passport.digests.coverage);
+  });
+
+  it("reports a refusal as the last attempt, and retries rather than keeping it forever", async () => {
+    // A refusal can be transient: the gate found a way through, a checkpoint read timed out.
+    // Caching one the way a document is cached would turn a bad minute into a process that
+    // refuses for its whole life, and before this screen existed every request retried.
+    let attempts = 0;
+    const deps = {
+      live,
+      clock: CLOCK.now,
+      readCheckpoint: (): Promise<SignedCheckpoint> => {
+        attempts += 1;
+        throw new Error("boom");
+      },
+    };
+    expect(await buildLivePassport(deps)).toEqual({ ok: false, code: "build_failed" });
+    expect(getLivePassportSnapshot()).toMatchObject({ kind: "failed", code: "build_failed" });
+    expect(await buildLivePassport(deps)).toEqual({ ok: false, code: "build_failed" });
+    expect(attempts).toBe(2);
+  });
+
+  it("keeps the document a regulator is reading when a rebuild refuses", async () => {
+    // The worst version of caching a failure: an operator presses build, the gate finds a way
+    // through, and the valid passport someone was reading disappears along with the download.
+    const good = await buildLivePassport({
       live,
       clock: CLOCK.now,
       readCheckpoint: () => Promise.resolve(checkpoint),
     });
-    const second = await buildLivePassport({ live, clock: CLOCK.now });
-    expect(second).toEqual({ ok: false, code: "busy" });
-    expect((await first).ok).toBe(true);
+    if (!good.ok) {
+      throw new Error(good.code);
+    }
+    const failed = await buildLivePassport(
+      {
+        live,
+        clock: CLOCK.now,
+        readCheckpoint: () => {
+          throw new Error("boom");
+        },
+      },
+      { force: true },
+    );
+    expect(failed).toEqual({ ok: false, code: "build_failed" });
+
+    // The other half of the same rule: a build that answers with a code rather than throwing. The
+    // gate finding a way through is the realistic case, and it must not take the document either.
+    const refused = await buildLivePassport(
+      {
+        live,
+        clock: CLOCK.now,
+        readCheckpoint: () => Promise.resolve(checkpoint),
+        // Only `passed` is read before the build refuses, so the rest of a report is not built.
+        gate: { run: () => Promise.resolve({ passed: false }) } as unknown as SecurityGate,
+      },
+      { force: true },
+    );
+    expect(refused).toEqual({ ok: false, code: "gate_failed" });
+
+    const snapshot = getLivePassportSnapshot();
+    expect(snapshot.kind).toBe("built");
+    if (snapshot.kind !== "built") {
+      return;
+    }
+    expect(snapshot.passport).toBe(good.passport);
+    // And the failed attempt is reported beside it rather than swallowed.
+    expect(snapshot.staleAttempt).toMatchObject({ code: "gate_failed" });
+    expect(exportLivePassport()).toEqual({ ok: true, body: snapshot.body });
+  }, 180_000);
+
+  it("serves nothing until an operator has produced something", () => {
+    // The download route calls this and must not be a way to spend seconds of CPU on the corpus:
+    // it has no authentication of its own.
+    expect(exportLivePassport()).toEqual({ ok: false, code: "unavailable" });
+  });
+
+  it("has nothing to show before anything asks for a passport", () => {
+    expect(getLivePassportSnapshot()).toEqual({ kind: "none" });
   });
 
   it("has no passport when there is no live server, and names nothing in saying so", async () => {
     // No worker path in a test environment, so the composition cannot come up.
     const built = await buildLivePassport();
     expect(built).toEqual({ ok: false, code: "unavailable" });
-    const exported = await exportLivePassport();
+    const exported = exportLivePassport();
     expect(exported).toEqual({ ok: false, code: "unavailable" });
     const serialised = JSON.stringify([built, exported]);
     for (const literal of ["DATABASE_URL", "MCPSHIELD", "postgres", "credit-dossier-read"]) {

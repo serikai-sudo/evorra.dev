@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { readDatabaseConfig, readModelConfig } from "@/env";
 
-import { createBackend, parseId, showsDemoData, type AuditStore } from "./backend";
+import { createBackend, parseId, type AuditStore } from "./backend";
 import type { AuditRow } from "./decisions";
 import type { PolicyVersionDetailRow } from "./policies";
 import { formatCount } from "./format";
@@ -59,13 +59,12 @@ describe("environment", () => {
 describe("loaders", () => {
   const demo = createBackend({ database: { kind: "absent" } });
 
-  it("serve demo data, labelled as fixtures", () => {
-    // Evidence is the last loader with no backend behind it; the server screen stopped being one
-    // in phase 5 and reads the running composition and the chain instead.
-    expect(demo.evidence("credit-dossier")?.data.files).toHaveLength(6);
-    expect(showsDemoData(demo.evidence("credit-dossier") as { readonly source: "fixture" })).toBe(
-      true,
-    );
+  it("has exactly one fixture left, and it is one with no backend to read", () => {
+    // The vocabulary is built into the application because no registry of tools exists; the screen
+    // that shows it says so. Every other loader reads a backend that exists, which is why none of
+    // them falls back to a sample.
+    expect(demo.vocabulary()).toMatchObject({ source: "fixture" });
+    expect(demo.vocabulary().data.actions.length).toBeGreaterThan(0);
   });
 
   it("never answer the policy list from a fixture", async () => {
@@ -82,13 +81,6 @@ describe("loaders", () => {
     await expect(broken.policy(1)).resolves.toEqual({ source: "unavailable" });
   });
 
-  it.each(["nope", "Credit-Dossier", "../credit-dossier", "", 42, undefined])(
-    "answers 404 for the id %o",
-    (id) => {
-      expect(demo.evidence(id)).toBeUndefined();
-    },
-  );
-
   it("never answer the decisions or the audit head from a fixture", async () => {
     // The chain exists, and a fingerprint nobody computed, shown where an operator checks whether
     // the log was tampered with, is the worst possible place for demo data.
@@ -100,7 +92,9 @@ describe("loaders", () => {
 
   it("parses route ids strictly", () => {
     expect(parseId("credit-dossier")).toBe("credit-dossier");
-    expect(parseId("credit dossier")).toBeUndefined();
+    for (const id of ["Credit-Dossier", "credit dossier", "../credit-dossier", "", 42, undefined]) {
+      expect(parseId(id), JSON.stringify(id)).toBeUndefined();
+    }
   });
 });
 

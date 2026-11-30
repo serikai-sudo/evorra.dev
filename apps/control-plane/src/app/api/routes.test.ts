@@ -106,7 +106,10 @@ describe("the metrics route", () => {
 
 describe("the evidence route", () => {
   it("answers 503 with no body when there is nothing to describe", async () => {
-    const response = await evidence();
+    // Synchronous since phase 6: it serves the document this process holds and never produces
+    // one, because producing a passport runs the attack corpus and this route has no
+    // authentication of its own.
+    const response = evidence();
     expect(response.status).toBe(503);
     expect(await response.text()).toBe("");
     expect(response.headers.get("retry-after")).toBeNull();
@@ -125,7 +128,7 @@ describe("the evidence route", () => {
   });
 
   it("names neither the variable at fault nor the policy", async () => {
-    const response = await evidence();
+    const response = evidence();
     const serialised = `${await response.text()}${JSON.stringify([...response.headers])}`;
     for (const literal of ["DATABASE_URL", "MCPSHIELD", "postgres", "credit-dossier-read"]) {
       expect(serialised, literal).not.toContain(literal);

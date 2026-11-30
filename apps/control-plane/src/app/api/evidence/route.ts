@@ -6,9 +6,12 @@ import { exportLivePassport } from "@/lib/live-passport";
  * signed documents that back the attestations it records — and `verifyPassport` checks every one
  * of those against the IR in the file, without trusting this deployment for any of it.
  *
- * Building one runs the security gate against the live composition, so this is a deliberate,
- * on-demand action and one at a time: a second concurrent request is told the first is running
- * rather than being served a second gate run.
+ * It serves the document this process has, and never produces one. Producing a passport runs the
+ * security gate against the live composition — seconds of CPU and a real attack corpus — and this
+ * route has no authentication of its own, so a download must not be a way to spend that. An
+ * operator asks for a fresh document on the evidence screen, where the role is checked; here the
+ * bytes handed over are exactly the ones that screen verified, with the same `producedAt` and the
+ * same signature.
  *
  * Like `/api/metrics`, it has no authentication of its own and the control plane binds to
  * `127.0.0.1` (CLAUDE.md §5.1). What it serves is meant to be handed out — every section is
@@ -20,15 +23,12 @@ export const dynamic = "force-dynamic";
 
 const JSON_TYPE = "application/json; charset=utf-8";
 
-export async function GET(): Promise<Response> {
-  const result = await exportLivePassport();
+export function GET(): Response {
+  const result = exportLivePassport();
   if (!result.ok) {
-    // A fixed code and nothing else: not the variable at fault, not the policy, not the keys.
-    // 503 for "there is nothing to describe", 409 for "a build is already running".
-    return new Response(null, {
-      status: result.code === "busy" ? 409 : 503,
-      headers: result.code === "busy" ? { "retry-after": "30" } : {},
-    });
+    // Nothing is built, so there is nothing to serve. A fixed status and an empty body: not the
+    // variable at fault, not the policy, not the keys, and not an invitation to make one.
+    return new Response(null, { status: 503 });
   }
   return new Response(result.body, {
     status: 200,

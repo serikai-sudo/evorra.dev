@@ -470,7 +470,13 @@ describe("the live Evidence Passport", () => {
     if (live === undefined || liveSource === undefined) {
       throw new Error("no live server");
     }
-    const exported = await exportLivePassport({ live });
+    // The download serves what was built, never a build of its own: the route behind it has no
+    // authentication, so it must not be a way to spend seconds of CPU on the attack corpus.
+    const rebuilt = await buildLivePassport({ live });
+    if (!rebuilt.ok) {
+      throw new Error(rebuilt.code);
+    }
+    const exported = exportLivePassport();
     if (!exported.ok) {
       throw new Error(exported.code);
     }

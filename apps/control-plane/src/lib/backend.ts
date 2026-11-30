@@ -11,13 +11,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
 import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
-import {
-  EVIDENCE_PACKS,
-  VOCABULARY,
-  type AuditHead,
-  type EvidencePack,
-  type Vocabulary,
-} from "./fixtures";
+import { VOCABULARY, type AuditHead, type Vocabulary } from "./fixtures";
 import { formatCount } from "./format";
 import {
   toPolicyDetail,
@@ -73,13 +67,6 @@ const DECISIONS_DEADLINE_MS = 2_500;
 export const DECISIONS_LIMIT = 50;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
-
-/** A page shows the "Demo data" notice when one of its loaders answered from fixtures. */
-export function showsDemoData(
-  ...results: readonly { readonly source: "fixture" | "live" | "unavailable" }[]
-): boolean {
-  return results.some((result) => result.source === "fixture");
-}
 
 /** Route parameter → id, or `undefined` (the page answers 404). */
 export function parseId(value: unknown): string | undefined {
@@ -336,8 +323,9 @@ export type BackendDeps = {
 export type DeployedPolicy = { readonly irHash: string; readonly serverLabel: string };
 
 /**
- * Loaders typed `FromFixture` have no backend in the product yet (`pep`, `evidence`); when one
- * arrives the type widens to `Sourced` and every page must handle it.
+ * One loader is still `FromFixture`, and only one: the vocabulary is built into the application
+ * because no registry of tools exists to read it from, and the screen that shows it says so. Every
+ * other loader here reads a backend that exists, which is why none of them falls back to a sample.
  */
 export type Backend = {
   /**
@@ -362,7 +350,6 @@ export type Backend = {
    * exists, so a database that is not configured gives `unavailable` and not sample calls.
    */
   decisions(limit?: number): Promise<Sourced<DecisionsRead>>;
-  evidence(id: unknown): FromFixture<EvidencePack> | undefined;
   auditHead(): Promise<Sourced<LiveAuditHead>>;
   verifyAudit(): Promise<AuditVerification>;
 };
@@ -457,11 +444,6 @@ export function createBackend(deps: BackendDeps): Backend {
       } catch {
         return { source: "unavailable" };
       }
-    },
-    evidence: (value) => {
-      const id = parseId(value);
-      const pack = EVIDENCE_PACKS.find((entry) => entry.id === id);
-      return pack === undefined ? undefined : { source: "fixture", data: pack };
     },
     auditHead: async () => {
       switch (deps.database.kind) {

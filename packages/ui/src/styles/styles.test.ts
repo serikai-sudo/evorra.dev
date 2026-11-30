@@ -116,8 +116,11 @@ describe("the stylesheets", () => {
   });
 
   it("keeps the first design's palette until the screens using it are rewritten", () => {
-    // Dropping these now would not fail typecheck; it would make four live screens colorless.
-    for (const name of ["swamp-500", "brick-500", "ochre-500", "ink-900", "night-950"]) {
+    // Dropping these now would not fail typecheck; it would make live screens colorless. Two
+    // screens still need them: the activity stub and the rule cards of the composer, through
+    // `rich-text.tsx`. `ochre-*` and the whole `night-*` family went with the evidence screen,
+    // which was the only thing that ever used them.
+    for (const name of ["swamp-500", "brick-500", "ink-900"]) {
       expect(TOKENS, name).toContain(`--color-${name}:`);
     }
   });

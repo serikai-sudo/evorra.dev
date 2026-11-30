@@ -27,3 +27,14 @@ test("the composer is not reachable by its URL either", async ({ page }) => {
   const response = await page.goto("/policies/new");
   expect(response?.status()).toBe(404);
 });
+
+test("the report can be read, but not produced", async ({ page }) => {
+  // Reading, verifying and downloading a report is reviewer work. Producing one spends seconds of
+  // CPU running real attacks, so the button is not in their HTML, and the action checks the role
+  // again on the server.
+  await page.goto("/evidence/credit-dossier");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Report for your regulator" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("build-passport")).toHaveCount(0);
+});

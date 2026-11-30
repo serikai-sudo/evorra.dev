@@ -64,25 +64,15 @@
   --color-info-fg: #2457b8;
 
   /*
-   * Palette of the first design. Still in use by the four screens built in step 5.0 and removed
-   * when each of them is rewritten; deleting them now would break those screens at build time.
+   * What is left of the first design's palette. Two things still read it: the activity stub, and
+   * the rule cards of the composer through `rich-text.tsx`. The rest went with the screens that
+   * used them — the whole `night-*` family and `ochre-*` existed only for the evidence screen's
+   * terminal card and its status chip, and `brick-50` was never used at all.
    */
-  --color-swamp-200: #cee0ba;
   --color-swamp-500: #5e7046;
-  --color-swamp-700: #3e4d2e;
-  --color-brick-50: #fdf3f0;
-  --color-brick-200: #e7cec9;
-  --color-brick-300: #e8a8a0;
   --color-brick-500: #b74b3d;
-  --color-ochre-200: #f0e1c4;
-  --color-ochre-500: #8c6b2f;
   --color-ink-900: #2a2825;
   --color-ink-600: #6b6453;
-  --color-ink-400: #9a9179;
-  --color-night-950: #1a1816;
-  --color-night-300: #c8bfa8;
-  --color-night-400: #a89c7f;
-  --color-night-500: #8a8276;
 
   /* Headings. */
   --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;

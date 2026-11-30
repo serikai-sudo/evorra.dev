@@ -142,13 +142,26 @@ test("live server: a build that refused is not reported as a build in progress",
   await expect(detail).not.toContainText("DATABASE_URL");
 });
 
-test("report for the regulator: title and six documents", async ({ page }) => {
+test("report for the regulator: no report, and nothing standing in for one", async ({ page }) => {
   await page.goto("/evidence/credit-dossier");
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Report for your regulator" }),
   ).toBeVisible();
-  await expect(page.getByTestId("evidence-file")).toHaveCount(6);
+
+  // This suite has no DATABASE_URL, so no composition can come up and no passport can be built.
+  // The screen says so. What it must not do is show the six documents, the 184 KB, the zip, the
+  // PDF, the verify.sh or the REPORT VERIFIED verdict that the fixture used to invent.
+  await expect(page.getByText("No report has been built")).toBeVisible();
+  await expect(page.getByText("none built")).toBeVisible();
+  for (const invented of ["REPORT VERIFIED", "184 KB", "verify.sh", "summary.pdf", ".zip"]) {
+    await expect(page.getByText(invented, { exact: false }), invented).toHaveCount(0);
+  }
+  await expect(page.getByTestId("domain")).toHaveCount(0);
+  await expect(page.getByTestId("download")).toHaveCount(0);
+
+  // The build button is in the HTML for this admin session, because building is an operator's act.
+  await expect(page.getByTestId("build-passport")).toBeVisible();
 });
 
 test("unknown or malformed ids are 404", async ({ page }) => {
