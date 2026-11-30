@@ -23,7 +23,8 @@
     "db:down": "docker compose --env-file .env -f packages/db/docker-compose.yml down",
     "db:generate": "pnpm --filter @mcpshield/db db:generate",
     "db:migrate": "pnpm --filter @mcpshield/db db:migrate",
-    "changeset": "changeset"
+    "changeset": "changeset",
+    "seed:admin": "node --experimental-strip-types apps/control-plane/scripts/seed-admin.ts"
   },
   "devDependencies": {
     "@changesets/cli": "2.31.1",
