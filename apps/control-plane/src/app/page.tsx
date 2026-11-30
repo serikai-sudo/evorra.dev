@@ -84,6 +84,17 @@ export default function LandingPage(): JSX.Element {
           </span>
         </div>
         <nav aria-label="Main" className="flex items-center gap-7 text-[13.5px] text-ink-muted">
+          {/* Anchors to sections on this page, not links to protected routes that would bounce a
+              visitor to sign in. Docs is the one real page a visitor can open. */}
+          <a href="#platform" className="hidden hover:text-ink sm:inline">
+            Platform
+          </a>
+          <a href="#evidence" className="hidden hover:text-ink sm:inline">
+            Evidence
+          </a>
+          <a href="#agents" className="hidden hover:text-ink sm:inline">
+            Agents
+          </a>
           <Link href="/docs" className="hover:text-ink">
             Docs
           </Link>
@@ -122,7 +133,7 @@ export default function LandingPage(): JSX.Element {
           </div>
         </CosmosPanel>
 
-        <section className="mt-16">
+        <section id="platform" className="mt-16 scroll-mt-10">
           <MonoLabel>from a sentence to a server</MonoLabel>
           <div className="mt-5 grid gap-4 md:grid-cols-5">
             {STEPS.map((step) => (
@@ -137,7 +148,7 @@ export default function LandingPage(): JSX.Element {
           </div>
         </section>
 
-        <section className="mt-16 grid gap-8 lg:grid-cols-[1fr_1.1fr]">
+        <section id="evidence" className="mt-16 grid scroll-mt-10 gap-8 lg:grid-cols-[1fr_1.1fr]">
           <div>
             <MonoLabel>evidence passport</MonoLabel>
             <h2 className="mt-4 max-w-[18ch] font-display text-[40px] leading-[1.08] font-bold text-ink-strong">
@@ -167,6 +178,49 @@ export default function LandingPage(): JSX.Element {
                 <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{proof.body}</p>
               </Card>
             ))}
+          </div>
+        </section>
+
+        <section id="agents" className="mt-16 scroll-mt-10">
+          <CosmosPanel className="px-10 py-14 md:px-14">
+            <MonoLabel tone="cosmos">agents · next milestone</MonoLabel>
+            <h2 className="mt-5 max-w-[20ch] font-display text-[32px] leading-[1.08] font-bold md:text-[40px]">
+              The same enforcement, for agents you build
+            </h2>
+            <p className="mt-5 max-w-[60ch] text-[16px] leading-relaxed text-cosmos-text-muted">
+              The eight workspace tables are in place and tenant-isolated: the database refuses a
+              conversation in one workspace that points at an agent in another. The loop that turns
+              a message into an audited decision is the next step, over the same policy engine, the
+              same signed manifest and the same audit chain the bank server already runs on.
+            </p>
+          </CosmosPanel>
+        </section>
+
+        <section className="mt-16">
+          <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-beige-line bg-beige-surface px-8 py-9 md:flex-row md:items-center">
+            <div>
+              <h2 className="font-display text-[28px] leading-[1.1] font-bold text-ink-strong">
+                Prove it, do not promise it.
+              </h2>
+              <p className="mt-2 max-w-[52ch] text-[15px] text-ink-muted">
+                Self-hosted, air-gapped, and built so every claim carries the evidence a regulator
+                can check for themselves.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-3">
+              <Link
+                href="/signin"
+                className="rounded-lg bg-accent px-5 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong"
+              >
+                Sign in
+              </Link>
+              <Link
+                href="/docs"
+                className="rounded-lg border border-beige-line-strong px-5 py-2.5 text-[14px] font-medium text-ink hover:border-accent"
+              >
+                Read the docs
+              </Link>
+            </div>
           </div>
         </section>
       </main>

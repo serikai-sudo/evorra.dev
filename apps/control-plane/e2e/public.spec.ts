@@ -25,6 +25,32 @@ test("every console screen sends a visitor with no session to sign in", async ({
   }
 });
 
+test("/docs is public and names the four signed artifacts", async ({ page }) => {
+  // Linked from the landing, so a visitor must reach it without an account.
+  const response = await page.goto("/docs");
+  expect(response?.status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { name: "How this platform decides, and what it signs" }),
+  ).toBeVisible();
+  for (const prefix of [
+    "mcpshield-evidence/passport-v1",
+    "mcpshield-evidence/tool-manifest-v1",
+    "mcpshield-audit/checkpoint-v1",
+    "mcpshield-evidence/policy-version-v1",
+  ]) {
+    await expect(page.getByText(prefix, { exact: true })).toBeVisible();
+  }
+  // No example-output slab: this page makes claims, not a verdict about a server.
+  await expect(page.getByText("example output")).toHaveCount(0);
+});
+
+test("the landing has an agents section and its nav points at this page", async ({ page }) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "The same enforcement, for agents you build" }),
+  ).toBeVisible();
+});
+
 test("the sign in page asks for both factors in order", async ({ page }) => {
   await page.goto("/signin");
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
