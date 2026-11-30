@@ -12,6 +12,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
 import { readActivity, type ActivityRead, type EventRow } from "./activity";
+import { AGENT_TABLE_NAMES, type AgentTableCounts } from "./agents-view";
 import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
 import { getEvidenceKeys } from "./evidence-keys";
 import { VOCABULARY, type AuditHead, type Vocabulary } from "./fixtures";
@@ -359,6 +360,41 @@ async function readEvents(
   }));
 }
 
+/**
+ * A row count for each of the eight agent tables, in one read.
+ *
+ * Counts, not rows: the screen says how much is in each table, and no runtime fills them yet, so a
+ * list of agents would be an empty list. One statement rather than eight round trips, and the
+ * table names are a fixed allow-list, never input.
+ */
+async function readAgentTableCounts(db: Database): Promise<AgentTableCounts> {
+  const selects = AGENT_TABLE_NAMES.map((name) =>
+    sql.raw(`(SELECT count(*) FROM ${name}) AS ${name}`),
+  );
+  const rows = await db.transaction(
+    async (tx) => {
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return tx.execute(sql`SELECT ${sql.join(selects, sql.raw(", "))}`);
+    },
+    { accessMode: "read only" },
+  );
+  const row: unknown = rows.rows[0];
+  const counts = Object.fromEntries(AGENT_TABLE_NAMES.map((name) => [name, countOf(row, name)]));
+  return counts as AgentTableCounts;
+}
+
+/** A count read back from Postgres: `count(*)` is a `bigint` the driver returns as a string. */
+function countOf(row: unknown, key: string): number {
+  if (typeof row !== "object" || row === null) {
+    return 0;
+  }
+  const value: unknown = Object.getOwnPropertyDescriptor(row, key)?.value;
+  const parsed = typeof value === "string" ? Number(value) : typeof value === "number" ? value : 0;
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
 /** The newest signed checkpoint of the chain, for the metric tile; `null` when there is none. */
 export type CheckpointHead = {
   readonly sequenceNumber: number;
@@ -469,6 +505,8 @@ export type Backend = {
   events(before?: number): Promise<Sourced<ActivityRead>>;
   /** The newest signed checkpoint, for the chain-state metric tile. */
   checkpointHead(): Promise<Sourced<CheckpointHead>>;
+  /** A row count for each of the eight agent tables; `unavailable`, never zeros, with no database. */
+  agentTables(): Promise<Sourced<AgentTableCounts>>;
 };
 
 export function createBackend(deps: BackendDeps): Backend {
@@ -628,6 +666,22 @@ export function createBackend(deps: BackendDeps): Backend {
           HEAD_DEADLINE_MS,
         );
         return { source: "live", data: head };
+      } catch {
+        return { source: "unavailable" };
+      }
+    },
+    agentTables: async () => {
+      // No zeros without a database: zero reads as "we looked and there is nothing", and here we
+      // did not look.
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      try {
+        const counts = await withDeadline(
+          readAgentTableCounts(sharedDatabase(deps.database.value)),
+          POLICIES_DEADLINE_MS,
+        );
+        return { source: "live", data: counts };
       } catch {
         return { source: "unavailable" };
       }
