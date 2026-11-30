@@ -64,15 +64,13 @@
   --color-info-fg: #2457b8;
 
   /*
-   * What is left of the first design's palette. Two things still read it: the activity stub, and
-   * the rule cards of the composer through `rich-text.tsx`. The rest went with the screens that
-   * used them — the whole `night-*` family and `ochre-*` existed only for the evidence screen's
-   * terminal card and its status chip, and `brick-50` was never used at all.
+   * What is left of the first design's palette. One thing still reads it: the rule cards of the
+   * composer, through `rich-text.tsx`. The rest went with the screens that used them — the whole
+   * `night-*` family and `ochre-*` with the evidence terminal card, and `ink-900`/`ink-600` with
+   * the activity stub, which now sits on the shell like every other screen.
    */
   --color-swamp-500: #5e7046;
   --color-brick-500: #b74b3d;
-  --color-ink-900: #2a2825;
-  --color-ink-600: #6b6453;
 
   /* Headings. */
   --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -83,8 +81,6 @@
   /* Anything an operator copies: addresses, digests, paths, chain rows. */
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  /* Display face of the first design; goes with the screens that still use it. */
-  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
   --font-sans: var(--font-body);
 }
 
@@ -94,8 +90,6 @@
   --color-foreground: var(--color-ink);
   --color-muted-foreground: var(--color-ink-muted);
   --color-border: var(--color-beige-line);
-  --color-success: var(--color-ok-fg);
-  --color-destructive: var(--color-err-fg);
 }
 
 @layer base {

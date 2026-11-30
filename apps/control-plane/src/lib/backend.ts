@@ -1,4 +1,4 @@
-import { verifyAuditChain, type VerifyReport } from "@mcpshield/audit";
+import { readLatestSignedCheckpoint, verifyAuditChain, type VerifyReport } from "@mcpshield/audit";
 import {
   auditEvents,
   createDatabase,
@@ -11,7 +11,9 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
+import { readActivity, type ActivityRead, type EventRow } from "./activity";
 import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
+import { getEvidenceKeys } from "./evidence-keys";
 import { VOCABULARY, type AuditHead, type Vocabulary } from "./fixtures";
 import { formatCount } from "./format";
 import { readOperators, type OperatorAccountRow, type OperatorsRead } from "./operators";
@@ -75,6 +77,8 @@ const DECISIONS_DEADLINE_MS = 2_500;
  * read is index-served only while it stays "the newest N by sequence".
  */
 export const DECISIONS_LIMIT = 50;
+/** Rows the activity table shows per page; it pages back by sequence number. */
+const ACTIVITY_LIMIT = 100;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -315,6 +319,66 @@ async function readOperatorAccounts(db: Database): Promise<readonly OperatorAcco
   );
 }
 
+/** The newest rows of the chain, flat and newest first; the table under the activity screen. */
+async function readEvents(
+  db: Database,
+  limit: number,
+  before: number | undefined,
+): Promise<readonly EventRow[]> {
+  const rows = await db.transaction(
+    async (tx) => {
+      // Constants, not input: SET takes no bind parameters and `before` is bound below.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(DECISIONS_STATEMENT_TIMEOUT_MS)}`),
+      );
+      const base = tx
+        .select({
+          sequenceNumber: auditEvents.sequenceNumber,
+          requestId: auditEvents.requestId,
+          eventType: auditEvents.eventType,
+          toolName: auditEvents.toolName,
+          recordedAt: auditEvents.recordedAt,
+          payload: sql<string>`${auditEvents.payload}::text`,
+        })
+        .from(auditEvents);
+      const filtered =
+        before === undefined
+          ? base
+          : base.where(sql`${auditEvents.sequenceNumber} < ${BigInt(before)}`);
+      return filtered.orderBy(desc(auditEvents.sequenceNumber)).limit(limit);
+    },
+    { accessMode: "read only" },
+  );
+  return rows.map((row) => ({
+    sequenceNumber: row.sequenceNumber,
+    requestId: row.requestId,
+    eventType: row.eventType,
+    toolName: row.toolName,
+    recordedAt: row.recordedAt,
+    payload: parsePayload(row.payload),
+  }));
+}
+
+/** The newest signed checkpoint of the chain, for the metric tile; `null` when there is none. */
+export type CheckpointHead = {
+  readonly sequenceNumber: number;
+  readonly recordedAt: string;
+} | null;
+
+async function readCheckpointHead(db: Database): Promise<CheckpointHead> {
+  const keys = getEvidenceKeys();
+  if (!keys.ok) {
+    return null;
+  }
+  const checkpoint = await readLatestSignedCheckpoint(db, { verifier: keys.verifier });
+  return checkpoint === undefined
+    ? null
+    : {
+        sequenceNumber: checkpoint.checkpoint.sequenceNumber,
+        recordedAt: checkpoint.checkpoint.recordedAt,
+      };
+}
+
 /** A payload this screen cannot read is a row it leaves out, never a page that fails. */
 function parsePayload(text: string): unknown {
   try {
@@ -401,6 +465,10 @@ export type Backend = {
    * bank's policy register is the last place a sample belongs.
    */
   operators(): Promise<Sourced<OperatorsRead>>;
+  /** The newest rows of the chain, newest first; the table on the activity screen. */
+  events(before?: number): Promise<Sourced<ActivityRead>>;
+  /** The newest signed checkpoint, for the chain-state metric tile. */
+  checkpointHead(): Promise<Sourced<CheckpointHead>>;
 };
 
 export function createBackend(deps: BackendDeps): Backend {
@@ -526,6 +594,40 @@ export function createBackend(deps: BackendDeps): Backend {
           deps.readOperators ?? ((url: string) => readOperatorAccounts(sharedDatabase(url)));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: readOperators(rows) };
+      } catch {
+        return { source: "unavailable" };
+      }
+    },
+    events: async (before) => {
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      // The query-string value is attacker-controlled, so a before that is not a sane sequence
+      // number is read as "the newest page" rather than trusted into the query.
+      const bounded =
+        typeof before === "number" && Number.isSafeInteger(before) && before > 1
+          ? before
+          : undefined;
+      try {
+        const rows = await withDeadline(
+          readEvents(sharedDatabase(deps.database.value), ACTIVITY_LIMIT, bounded),
+          DECISIONS_DEADLINE_MS,
+        );
+        return { source: "live", data: readActivity(rows, ACTIVITY_LIMIT) };
+      } catch {
+        return { source: "unavailable" };
+      }
+    },
+    checkpointHead: async () => {
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      try {
+        const head = await withDeadline(
+          readCheckpointHead(sharedDatabase(deps.database.value)),
+          HEAD_DEADLINE_MS,
+        );
+        return { source: "live", data: head };
       } catch {
         return { source: "unavailable" };
       }
