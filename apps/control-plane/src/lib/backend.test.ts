@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readDatabaseConfig, readModelConfig } from "@/env";
 
 import { createBackend, parseId, showsDemoData, type AuditStore } from "./backend";
+import type { PolicyVersionDetailRow } from "./policies";
 import { AUDIT_HEAD_FIXTURE } from "./fixtures";
 import { formatCount } from "./format";
 
@@ -72,6 +73,12 @@ describe("loaders", () => {
     await expect(demo.policies()).resolves.toEqual({ source: "unavailable" });
     const broken = createBackend({ database: { kind: "invalid" } });
     await expect(broken.policies()).resolves.toEqual({ source: "unavailable" });
+  });
+
+  it("never answer one version from a fixture either", async () => {
+    await expect(demo.policy(1)).resolves.toEqual({ source: "unavailable" });
+    const broken = createBackend({ database: { kind: "invalid" } });
+    await expect(broken.policy(1)).resolves.toEqual({ source: "unavailable" });
   });
 
   it.each(["nope", "Credit-Dossier", "../credit-dossier", "", 42, undefined])(
@@ -219,5 +226,76 @@ describe("formatCount", () => {
   it("formats like the design regardless of the host locale", () => {
     expect(formatCount(14_392)).toBe("14,392");
     expect(formatCount(14_392n)).toBe("14,392");
+  });
+});
+
+describe("one version of the register", () => {
+  const ROW: PolicyVersionDetailRow = {
+    versionNumber: 4n,
+    requirementText: "Credit officers may read the dossier of clients in their own branch.",
+    irHash: "a".repeat(32),
+    bundleDigest: "b".repeat(64),
+    authorSub: "aigerim@bank.example",
+    approverSub: null,
+    approvedAt: null,
+    createdAt: new Date("2026-11-20T08:30:00.000Z"),
+    signatureKeyId: null,
+    signatureValue: null,
+  };
+
+  function backendReading(
+    read: (
+      databaseUrl: string,
+      versionNumber: number,
+    ) => Promise<PolicyVersionDetailRow | undefined>,
+  ) {
+    return createBackend({ database: DATABASE, readPolicy: read });
+  }
+
+  it("asks for the version in the URL and shapes the row it gets", async () => {
+    const asked: number[] = [];
+    const loaded = await backendReading((_url, versionNumber) => {
+      asked.push(versionNumber);
+      return Promise.resolve(ROW);
+    }).policy(4);
+    expect(asked).toEqual([4]);
+    expect(loaded.source).toBe("live");
+    if (loaded.source !== "live") {
+      return;
+    }
+    expect(loaded.data?.versionNumber).toBe(4);
+    expect(loaded.data?.status).toBe("pending");
+  });
+
+  it("tells a missing version from a register that did not answer", async () => {
+    // These two must not read the same. One is a 404; the other is a screen that says the
+    // register is unreachable, and showing 404 for it would claim the version does not exist.
+    await expect(backendReading(() => Promise.resolve(undefined)).policy(9)).resolves.toEqual({
+      source: "live",
+      data: undefined,
+    });
+    await expect(
+      backendReading(() => Promise.reject(new Error("connect ECONNREFUSED"))).policy(9),
+    ).resolves.toEqual({ source: "unavailable" });
+  });
+
+  it("gives up rather than hang a page on a read that never settles", async () => {
+    await expect(
+      backendReading(() => new Promise<never>(() => undefined)).policy(1),
+    ).resolves.toEqual({ source: "unavailable" });
+  }, 10_000);
+
+  it("names the live server only when it is enforcing this version's IR", async () => {
+    const read = (): Promise<PolicyVersionDetailRow> => Promise.resolve(ROW);
+    const mine = await backendReading(read).policy(4, {
+      irHash: ROW.irHash,
+      serverLabel: "credit-dossier",
+    });
+    const other = await backendReading(read).policy(4, {
+      irHash: "c".repeat(32),
+      serverLabel: "credit-dossier",
+    });
+    expect(mine.source === "live" ? mine.data?.deployedServer : undefined).toBe("credit-dossier");
+    expect(other.source === "live" ? other.data?.deployedServer : undefined).toBeUndefined();
   });
 });

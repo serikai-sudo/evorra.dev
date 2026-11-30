@@ -8,8 +8,16 @@ import {
   hashPrefix,
   policyName,
   policyStatus,
+  parseVersionNumber,
+  POLICY_STATUS_LABEL,
+  POLICY_STATUS_TONE,
   requirementHash,
+  safeRequirementText,
+  toPolicyDetail,
   toPolicySummary,
+  utcInstant,
+  type PolicyStatus,
+  type PolicyVersionDetailRow,
   type PolicyVersionRow,
 } from "./policies";
 
@@ -104,13 +112,19 @@ describe("the status of a version", () => {
     expect(policyStatus({ approverSub: "dana@bank.example", irHash: IR_HASH })).toBe("approved");
   });
 
-  it("is deployed when the live server is enforcing this very IR", () => {
+  it("is deployed when an approved version is the one the live server enforces", () => {
     expect(
       policyStatus({ approverSub: "dana@bank.example", irHash: IR_HASH, deployedIrHash: IR_HASH }),
     ).toBe("deployed");
-    // Deployed outranks approved: both are true, and the more specific fact is the useful one.
+  });
+
+  it("stays pending when the endpoint enforces the IR of a version nobody approved", () => {
+    // The endpoint compiles its policy from the application's own sample rule, not from the
+    // register, so a version proposed a second ago can carry the IR address the endpoint is
+    // already serving. Reading that as "deployed" would have this screen state that four eyes
+    // was satisfied while the same screen shows the approver missing.
     expect(policyStatus({ approverSub: null, irHash: IR_HASH, deployedIrHash: IR_HASH })).toBe(
-      "deployed",
+      "pending",
     );
   });
 
@@ -146,9 +160,13 @@ describe("a row of the list", () => {
     expect(approved.status).toBe("approved");
   });
 
-  it("names the server only for the version that server is enforcing", () => {
+  it("names the server for whichever version it enforces, approved or not", () => {
     const deployed = { irHash: IR_HASH, serverLabel: "credit-dossier" };
-    expect(toPolicySummary(row(), deployed).deployedServer).toBe("credit-dossier");
+    // The match is a fact about the endpoint and is reported on its own. What it does not do is
+    // move the status: this row is still awaiting approval.
+    const pending = toPolicySummary(row(), deployed);
+    expect(pending.deployedServer).toBe("credit-dossier");
+    expect(pending.status).toBe("pending");
     expect(
       toPolicySummary(row({ irHash: OTHER_IR_HASH }), deployed).deployedServer,
     ).toBeUndefined();
@@ -187,5 +205,174 @@ describe("the counters above the table", () => {
     ] as const;
     expect(countPolicies(policies)).toEqual({ deployed: 1, drafts: 2, blocked: 1 });
     expect(countPolicies([])).toEqual({ deployed: 0, drafts: 0, blocked: 0 });
+  });
+});
+
+function detailRow(overrides: Partial<PolicyVersionDetailRow> = {}): PolicyVersionDetailRow {
+  return { ...row(), signatureKeyId: null, signatureValue: null, ...overrides };
+}
+
+/** 64 bytes, as the register's CHECK demands of a signature. */
+const SIGNATURE = new Uint8Array(64).fill(7);
+const KEY_ID = "f".repeat(32);
+
+describe("the rule as the detail screen renders it", () => {
+  it("keeps the operator's line breaks and drops everything invisible", () => {
+    expect(safeRequirementText("Credit officers may read dossiers.\nNot after 18:00.")).toBe(
+      "Credit officers may read dossiers.\nNot after 18:00.",
+    );
+    // A right to left override would reorder the words after it; a tab or a vertical tab would
+    // move the text without being visible in the row it came from.
+    expect(safeRequirementText("Read\u202edossier\tnow\u000bhere")).toBe("Readdossiernowhere");
+    expect(safeRequirementText("Read\u200bdossier")).toBe("Readdossier");
+    expect(safeRequirementText("line\r\nbreak")).toBe("line\nbreak");
+    expect(safeRequirementText("  padded  \n  lines  ")).toBe("padded\n  lines");
+  });
+
+  it("answers with nothing for anything that is not text", () => {
+    for (const value of [undefined, null, 42, {}, []]) {
+      expect(safeRequirementText(value), JSON.stringify(value)).toBe("");
+    }
+  });
+});
+
+describe("one version in full", () => {
+  it("is pending and unsigned when only the author has acted", () => {
+    const detail = toPolicyDetail(detailRow(), undefined);
+    expect(detail.status).toBe("pending");
+    expect(detail.signed).toBe(false);
+    expect(detail.signatureKeyId).toBeUndefined();
+    expect(detail.approverSub).toBeUndefined();
+    expect(detail.approvedAt).toBeUndefined();
+    expect(detail.createdAt).toBe("2026-11-20T08:30:00.000Z");
+    expect(detail.requirementText).toContain("Credit officers");
+  });
+
+  it("is signed only when the key and the bytes are both there", () => {
+    expect(
+      toPolicyDetail(
+        detailRow({
+          approverSub: "dana@bank.example",
+          approvedAt: new Date("2026-11-21T09:15:00.000Z"),
+          signatureKeyId: KEY_ID,
+          signatureValue: SIGNATURE,
+        }),
+        undefined,
+      ),
+    ).toMatchObject({
+      status: "approved",
+      signed: true,
+      signatureKeyId: KEY_ID,
+      approverSub: "dana@bank.example",
+      approvedAt: "2026-11-21T09:15:00.000Z",
+    });
+    // The schema keeps the four approval columns all null or all set, so a half-signed row is not
+    // reachable; if one ever appears, it is not called signed.
+    for (const half of [
+      { signatureKeyId: KEY_ID, signatureValue: null },
+      { signatureKeyId: null, signatureValue: SIGNATURE },
+    ]) {
+      const detail = toPolicyDetail(detailRow(half), undefined);
+      expect(detail.signed, JSON.stringify(Object.keys(half))).toBe(false);
+      expect(detail.signatureKeyId).toBeUndefined();
+    }
+  });
+
+  it("carries the full digests, not prefixes, because this is where they are compared", () => {
+    const detail = toPolicyDetail(detailRow(), undefined);
+    expect(detail.irHash).toHaveLength(32);
+    expect(detail.bundleDigest).toHaveLength(64);
+    expect(detail.requirementHash).toHaveLength(64);
+    expect(detail.requirementHash).toBe(requirementHash(detailRow().requirementText));
+  });
+
+  it("names the server it is enforced by, without calling an unapproved version deployed", () => {
+    const deployed = { irHash: IR_HASH, serverLabel: "credit-dossier" };
+    expect(toPolicyDetail(detailRow(), deployed)).toMatchObject({
+      status: "pending",
+      deployedServer: "credit-dossier",
+    });
+    expect(
+      toPolicyDetail(
+        detailRow({
+          approverSub: "dana@bank.example",
+          approvedAt: new Date("2026-11-21T09:15:00.000Z"),
+          signatureKeyId: KEY_ID,
+          signatureValue: SIGNATURE,
+        }),
+        deployed,
+      ),
+    ).toMatchObject({ status: "deployed", deployedServer: "credit-dossier" });
+    expect(
+      toPolicyDetail(detailRow({ irHash: OTHER_IR_HASH }), deployed).deployedServer,
+    ).toBeUndefined();
+  });
+
+  it("is frozen and derived the same way every time", () => {
+    const first = toPolicyDetail(detailRow(), undefined);
+    expect(Object.isFrozen(first)).toBe(true);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect(JSON.stringify(toPolicyDetail(detailRow(), undefined))).toBe(JSON.stringify(first));
+    }
+  });
+
+  it("never carries the signature bytes", () => {
+    const detail = toPolicyDetail(
+      detailRow({
+        approverSub: "dana@bank.example",
+        approvedAt: new Date("2026-11-21T09:15:00.000Z"),
+        signatureKeyId: KEY_ID,
+        signatureValue: SIGNATURE,
+      }),
+      undefined,
+    );
+    expect(JSON.stringify(detail)).not.toContain("7,7,7");
+    expect(Object.keys(detail)).not.toContain("signatureValue");
+  });
+});
+
+describe("the version number in a URL", () => {
+  it("accepts the spelling the register uses and nothing else", () => {
+    expect(parseVersionNumber("1")).toBe(1);
+    expect(parseVersionNumber("9007199254740991")).toBe(9_007_199_254_740_991);
+    for (const value of [
+      "0",
+      "01",
+      "+1",
+      "-1",
+      "1.0",
+      "1e3",
+      " 1",
+      "1 ",
+      "",
+      "abc",
+      "١",
+      "9007199254740992",
+      "10000000000000000",
+      1,
+      undefined,
+      null,
+      {},
+    ]) {
+      expect(parseVersionNumber(value), JSON.stringify(value)).toBeUndefined();
+    }
+  });
+});
+
+describe("an instant on a screen", () => {
+  it("is UTC to the second, with no locale in it", () => {
+    expect(utcInstant("2026-11-21T09:15:30.123Z")).toBe("2026-11-21 09:15:30 UTC");
+    expect(utcInstant(undefined)).toBe("—");
+    for (const value of ["", "not a date", "2026-13-40T00:00:00Z"]) {
+      expect(utcInstant(value), value).toBe("—");
+    }
+  });
+});
+
+describe("the status vocabulary", () => {
+  it("covers every status once, on both screens", () => {
+    const statuses: readonly PolicyStatus[] = ["approved", "pending", "deployed", "blocked"];
+    expect(Object.keys(POLICY_STATUS_TONE).sort()).toEqual([...statuses].sort());
+    expect(Object.keys(POLICY_STATUS_LABEL).sort()).toEqual([...statuses].sort());
   });
 });

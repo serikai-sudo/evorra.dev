@@ -50,18 +50,49 @@ test("write a policy: vocabulary, then a real check that stops all 20 attacks", 
 
   await expect(page.getByRole("heading", { level: 1, name: "Write a policy" })).toBeVisible();
   const vocabulary = page.getByRole("complementary", { name: "Your vocabulary" });
-  await expect(vocabulary).toContainText("Read credit dossier (credit-dossier-read)");
+  await expect(vocabulary).toContainText("Read credit dossier");
+  await expect(vocabulary).toContainText("credit-dossier-read");
   await expect(vocabulary).toContainText("Branches · 42");
 
-  // No verdict is shown before a check has run.
+  // No verdict and no propose button before a check has run.
   await expect(page.getByText("All 20 stopped")).toHaveCount(0);
+  await expect(page.getByTestId("propose-button")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Check and build" }).click();
-  await expect(page.getByText("All 20 stopped")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("All 20 stopped")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("rule-card")).toHaveCount(3);
   await expect(page.getByTestId("attack-tile")).toHaveCount(6);
-  await expect(page.getByText("4 of 4 attempts stopped")).toHaveCount(2);
-  await expect(page.getByRole("button", { name: /Deploy this policy/ })).toBeVisible();
+  await expect(page.getByText("4 of 4 stopped")).toHaveCount(2);
+  await expect(page.getByTestId("propose-button")).toBeVisible();
+});
+
+test("proposing with no register configured records nothing and says so", async ({ page }) => {
+  await page.goto("/policies/new");
+  await page.getByRole("button", { name: "Check and build" }).click();
+  await expect(page.getByTestId("propose-button")).toBeVisible({ timeout: 60_000 });
+
+  // This suite runs with no DATABASE_URL. The press must come back saying nothing was recorded,
+  // not redirect to a list that would then have nothing in it.
+  await page.getByTestId("propose-button").click();
+  await expect(page.getByTestId("propose-result")).toContainText("Nothing was recorded", {
+    timeout: 60_000,
+  });
+  await expect(page).toHaveURL(/\/policies\/new$/);
+});
+
+test("one version: unavailable without a register, 404 for a number the register cannot hold", async ({
+  page,
+}) => {
+  // A version that cannot be read is not a version that does not exist, and the screen says which.
+  await page.goto("/policies/1");
+  await expect(
+    page.getByRole("heading", { name: "The policy register is unavailable" }),
+  ).toBeVisible();
+
+  for (const path of ["/policies/0", "/policies/01", "/policies/abc", "/policies/1.0"]) {
+    const response = await page.goto(path);
+    expect(response?.status(), path).toBe(404);
+  }
 });
 
 test("live server: title, live table of seven decisions, audit card", async ({ page }) => {

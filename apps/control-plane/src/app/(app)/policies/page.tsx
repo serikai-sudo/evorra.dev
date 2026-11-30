@@ -9,30 +9,21 @@ import type { JSX } from "react";
 import { ScreenHeader } from "@/components/app-shell";
 import { getBackend, type DeployedPolicy } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
-import { bareIrHash, countPolicies, type PolicyStatus, type PolicySummary } from "@/lib/policies";
+import {
+  bareIrHash,
+  countPolicies,
+  LIVE_SERVER_ID,
+  POLICY_STATUS_LABEL,
+  POLICY_STATUS_TONE,
+  utcInstant,
+  type PolicySummary,
+} from "@/lib/policies";
 import { hasRole, readSession } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Policies" };
 
 /** The register and the state of the live server are read per request, never at build time. */
 export const dynamic = "force-dynamic";
-
-/** The one server this deployment serves; the registry of servers arrives with deploy. */
-const LIVE_SERVER_ID = "credit-dossier";
-
-const STATUS_TONE: Readonly<Record<PolicyStatus, StatusTone>> = {
-  deployed: "ok",
-  approved: "accent",
-  pending: "warn",
-  blocked: "err",
-};
-
-const STATUS_LABEL: Readonly<Record<PolicyStatus, string>> = {
-  deployed: "deployed",
-  approved: "approved",
-  pending: "awaiting approval",
-  blocked: "blocked by gate",
-};
 
 /**
  * Whether the MCP endpoint is serving, read from the composition only if it is already up.
@@ -56,17 +47,6 @@ function deployedPolicy(): DeployedPolicy | undefined {
   const live = getLiveServerSnapshot();
   const irHash = bareIrHash(live?.irId);
   return irHash === undefined ? undefined : { irHash, serverLabel: LIVE_SERVER_ID };
-}
-
-/** UTC to the minute. An auditor comparing a row with a signed artifact needs no local time. */
-function instant(iso: string | undefined): string {
-  if (iso === undefined) {
-    return "—";
-  }
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? "—"
-    : `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 export default async function PoliciesPage(): Promise<JSX.Element> {
@@ -191,8 +171,8 @@ function Register({ policies }: { readonly policies: readonly PolicySummary[] })
                     </MonoLabel>
                   </td>
                   <td className="px-5 py-4">
-                    <StatusPill tone={STATUS_TONE[policy.status]}>
-                      {STATUS_LABEL[policy.status]}
+                    <StatusPill tone={POLICY_STATUS_TONE[policy.status]}>
+                      {POLICY_STATUS_LABEL[policy.status]}
                     </StatusPill>
                   </td>
                   {/* No run is recorded against a version, so this column has nothing to say. */}
@@ -201,7 +181,7 @@ function Register({ policies }: { readonly policies: readonly PolicySummary[] })
                     #{policy.versionNumber}
                   </td>
                   <td className="px-5 py-4 font-mono text-[12.5px] text-ink-muted">
-                    {instant(policy.approvedAt)}
+                    {utcInstant(policy.approvedAt)}
                   </td>
                 </tr>
               ))}

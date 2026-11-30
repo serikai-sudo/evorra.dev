@@ -8,6 +8,13 @@ import {
 } from "@mcpshield/policy-compiler";
 import type { ValidationBundle } from "@mcpshield/policy-engine";
 import {
+  canonicalDigest,
+  canonicalJson,
+  cedarLowering,
+  contentId,
+  liftToIR,
+} from "@mcpshield/security-ir";
+import {
   createSecurityGate,
   type AttackCategory,
   type AttackTarget,
@@ -85,7 +92,23 @@ export type CheckState =
       /** Server wall clock (ms since epoch) when the check finished. */
       readonly checkedAt: number;
       readonly demoModel: boolean;
+      /**
+       * What the register needs to record this policy, produced by the same run the gate
+       * attacked. Absent when the compiled policy could not be lifted, or when the lowering of
+       * the lifted IR is not byte for byte the bundle the compiler produced: a version whose IR
+       * address and bundle digest described two different compilations would be a false record,
+       * so there is nothing to propose.
+       */
+      readonly artifacts?: PolicyArtifacts;
     };
+
+/** The two addresses a row of the register carries, in the spelling its columns use. */
+export type PolicyArtifacts = {
+  /** 32 hex digits, without the `ir-` prefix. */
+  readonly irHash: string;
+  /** 64 hex digits. */
+  readonly bundleDigest: string;
+};
 
 // --- Demo model and gate target ------------------------------------------------------------
 
@@ -314,8 +337,10 @@ export function createPolicyChecker(deps: PolicyCheckerDeps): PolicyChecker {
       sampleTarget({ policies: compiled.policies, schema: compiled.schema }, vocabulary),
     );
     const durationMs = monotonic() - started;
+    const bundle = { policies: compiled.policies, schema: compiled.schema };
     return {
       status: "checked",
+      ...(artifactsOf(proposal, context, bundle) ?? {}),
       rules: explainProposal(proposal, vocabulary),
       cedar: Object.entries(compiled.policies)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
@@ -347,41 +372,32 @@ export function createPolicyChecker(deps: PolicyCheckerDeps): PolicyChecker {
   };
 }
 
-// --- Deploy --------------------------------------------------------------------------------
-
-export type DeployState =
-  | { readonly status: "idle" }
-  /** The fresh check did not pass (or needs answers): nothing goes live. */
-  | { readonly status: "not_ready" }
-  | { readonly status: "busy" }
-  | { readonly status: "invalid" }
-  | { readonly status: "unavailable" };
-
 /**
- * v1 has no runtime to start servers (step `pep`): a passing deploy opens the demo server.
- * Nothing changes on deploy, so there is nothing to audit yet.
+ * Lifts the accepted proposal and checks that lowering it reproduces the bundle the compiler
+ * built. Both are needed: the IR address identifies the policy and the bundle digest identifies
+ * this compilation of it, and the register stores both so a regulator can match a row against a
+ * signed artifact. A mismatch yields nothing rather than a pair that disagrees.
  */
-export const DEMO_SERVER_PATH = "/servers/credit-dossier";
-
-/**
- * Deployment requires a fresh, passing check of the text submitted with the deploy request;
- * an earlier result shown in the browser is never trusted.
- */
-export function deployDecision(outcome: CheckState): "deploy" | DeployState {
-  if (outcome.status === "checked" && outcome.gate.passed) {
-    return "deploy";
+function artifactsOf(
+  proposal: unknown,
+  context: CompilerContext,
+  bundle: ValidationBundle,
+): { readonly artifacts: PolicyArtifacts } | undefined {
+  const lifted = liftToIR(proposal, context);
+  if (!lifted.ok) {
+    return undefined;
   }
-  switch (outcome.status) {
-    case "busy":
-    case "invalid":
-    case "unavailable":
-      return { status: outcome.status };
-    case "idle":
-    case "rejected":
-    case "needs_clarification":
-    case "checked":
-      return { status: "not_ready" };
+  const lowered = cedarLowering.lower(lifted.ir);
+  if (!lowered.ok || canonicalJson(lowered.output) !== canonicalJson(bundle)) {
+    return undefined;
   }
+  const address = contentId("ir", lifted.ir);
+  return {
+    artifacts: {
+      irHash: address.slice("ir-".length),
+      bundleDigest: canonicalDigest(bundle),
+    },
+  };
 }
 
 let processChecker: PolicyChecker | undefined;

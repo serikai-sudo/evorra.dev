@@ -6,7 +6,7 @@ import {
   slugSchema,
   type Database,
 } from "@mcpshield/db";
-import { desc, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
@@ -21,7 +21,14 @@ import {
   type Vocabulary,
 } from "./fixtures";
 import { formatCount } from "./format";
-import { toPolicySummary, type PolicySummary, type PolicyVersionRow } from "./policies";
+import {
+  toPolicyDetail,
+  toPolicySummary,
+  type PolicyDetail,
+  type PolicySummary,
+  type PolicyVersionDetailRow,
+  type PolicyVersionRow,
+} from "./policies";
 
 /**
  * Data loaders for Server Components. Every result says where it came from:
@@ -156,6 +163,45 @@ async function readPolicyVersions(db: Database): Promise<readonly PolicyVersionR
 }
 
 /**
+ * One version of the register, in full.
+ *
+ * A separate query rather than a filter over the list: the list is capped at the newest hundred
+ * versions, so an older version would be missing from it while being perfectly real, and the
+ * detail screen would answer 404 for a row that exists.
+ */
+async function readPolicyVersion(
+  db: Database,
+  versionNumber: number,
+): Promise<PolicyVersionDetailRow | undefined> {
+  const rows = await db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return tx
+        .select({
+          versionNumber: policyVersions.versionNumber,
+          requirementText: policyVersions.requirementText,
+          irHash: policyVersions.irHash,
+          bundleDigest: policyVersions.bundleDigest,
+          authorSub: policyVersions.authorSub,
+          approverSub: policyVersions.approverSub,
+          approvedAt: policyVersions.approvedAt,
+          createdAt: policyVersions.createdAt,
+          signatureKeyId: policyVersions.signatureKeyId,
+          signatureValue: policyVersions.signatureValue,
+        })
+        .from(policyVersions)
+        .where(eq(policyVersions.versionNumber, BigInt(versionNumber)))
+        .limit(1);
+    },
+    { accessMode: "read only" },
+  );
+  return rows[0];
+}
+
+/**
  * One pool per URL for the whole process. The audit card reads through it, and so does the live
  * MCP server's audit sink and checkpoint writer (`./mcp-server`): a second pool would double the
  * connections to the same database and, worse, serialise the hash chain against itself across two
@@ -186,6 +232,10 @@ export type BackendDeps = {
   readonly database: OptionalConfig<string>;
   readonly openAuditStore?: (databaseUrl: string) => AuditStore;
   readonly readPolicies?: (databaseUrl: string) => Promise<readonly PolicyVersionRow[]>;
+  readonly readPolicy?: (
+    databaseUrl: string,
+    versionNumber: number,
+  ) => Promise<PolicyVersionDetailRow | undefined>;
 };
 
 /** Which policy the live server is enforcing, when the composition is already running. */
@@ -203,6 +253,15 @@ export type Backend = {
    * be the thing that starts a worker.
    */
   policies(deployed?: DeployedPolicy): Promise<Sourced<readonly PolicySummary[]>>;
+  /**
+   * One version. `live` with `undefined` data means the register answered and has no such
+   * version, which the page turns into a 404; `unavailable` means it did not answer, which is a
+   * different thing and must not read as "no such policy".
+   */
+  policy(
+    versionNumber: number,
+    deployed?: DeployedPolicy,
+  ): Promise<Sourced<PolicyDetail | undefined>>;
   vocabulary(): FromFixture<Vocabulary>;
   /** `undefined` for an invalid or unknown id. */
   server(id: unknown): FromFixture<ServerDetail> | undefined;
@@ -260,6 +319,26 @@ export function createBackend(deps: BackendDeps): Backend {
           deps.readPolicies ?? ((url: string) => readPolicyVersions(sharedDatabase(url)));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: rows.map((row) => toPolicySummary(row, deployed)) };
+      } catch {
+        return { source: "unavailable" };
+      }
+    },
+    policy: async (versionNumber, deployed) => {
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      try {
+        const read =
+          deps.readPolicy ??
+          ((url: string, version: number) => readPolicyVersion(sharedDatabase(url), version));
+        const row = await withDeadline(
+          read(deps.database.value, versionNumber),
+          POLICIES_DEADLINE_MS,
+        );
+        return {
+          source: "live",
+          data: row === undefined ? undefined : toPolicyDetail(row, deployed),
+        };
       } catch {
         return { source: "unavailable" };
       }

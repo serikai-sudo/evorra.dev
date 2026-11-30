@@ -47,8 +47,14 @@ export default defineConfig({
     },
     {
       name: "operator",
-      testIgnore: /public\.spec\.ts/,
+      testIgnore: /(public|reviewer)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/operator.json" },
+    },
+    // A session that may read and may not change the register.
+    {
+      name: "reviewer",
+      testMatch: /reviewer\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/reviewer.json" },
     },
   ],
   // Runs the production builds (turbo: test:e2e depends on both builds).
