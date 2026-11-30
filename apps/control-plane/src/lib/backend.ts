@@ -1,5 +1,11 @@
 import { verifyAuditChain, type VerifyReport } from "@mcpshield/audit";
-import { auditEvents, createDatabase, slugSchema, type Database } from "@mcpshield/db";
+import {
+  auditEvents,
+  createDatabase,
+  policyVersions,
+  slugSchema,
+  type Database,
+} from "@mcpshield/db";
 import { desc, sql } from "drizzle-orm";
 
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
@@ -7,18 +13,15 @@ import { readDatabaseConfig, type OptionalConfig } from "@/env";
 import {
   AUDIT_HEAD_FIXTURE,
   EVIDENCE_PACKS,
-  POLICIES,
-  POLICY_FILTERS,
   SERVERS,
   VOCABULARY,
   type AuditHead,
   type EvidencePack,
-  type PolicyFilter,
-  type PolicySummary,
   type ServerDetail,
   type Vocabulary,
 } from "./fixtures";
 import { formatCount } from "./format";
+import { toPolicySummary, type PolicySummary, type PolicyVersionRow } from "./policies";
 
 /**
  * Data loaders for Server Components. Every result says where it came from:
@@ -52,6 +55,10 @@ export type AuditVerifyState = { readonly status: "idle" } | AuditVerification;
 
 const HEAD_STATEMENT_TIMEOUT_MS = 2_000;
 const HEAD_DEADLINE_MS = 2_500;
+const POLICIES_STATEMENT_TIMEOUT_MS = 2_000;
+const POLICIES_DEADLINE_MS = 2_500;
+/** The newest versions the list shows; the register grows without bound. */
+const POLICIES_LIMIT = 100;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -116,6 +123,39 @@ async function readHead(db: Database): Promise<LiveAuditHead> {
 }
 
 /**
+ * The newest versions of the signed policy register.
+ *
+ * Read only and bounded, like every read this file makes from a page: a screen must not be able
+ * to hold a write lock or to run without a deadline. Ordered by version number, which the writer
+ * assigns as "last plus one", so the newest change is first.
+ */
+async function readPolicyVersions(db: Database): Promise<readonly PolicyVersionRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return tx
+        .select({
+          versionNumber: policyVersions.versionNumber,
+          requirementText: policyVersions.requirementText,
+          irHash: policyVersions.irHash,
+          bundleDigest: policyVersions.bundleDigest,
+          authorSub: policyVersions.authorSub,
+          approverSub: policyVersions.approverSub,
+          approvedAt: policyVersions.approvedAt,
+          createdAt: policyVersions.createdAt,
+        })
+        .from(policyVersions)
+        .orderBy(desc(policyVersions.versionNumber))
+        .limit(POLICIES_LIMIT);
+    },
+    { accessMode: "read only" },
+  );
+}
+
+/**
  * One pool per URL for the whole process. The audit card reads through it, and so does the live
  * MCP server's audit sink and checkpoint writer (`./mcp-server`): a second pool would double the
  * connections to the same database and, worse, serialise the hash chain against itself across two
@@ -145,17 +185,24 @@ export function postgresAuditStore(databaseUrl: string): AuditStore {
 export type BackendDeps = {
   readonly database: OptionalConfig<string>;
   readonly openAuditStore?: (databaseUrl: string) => AuditStore;
+  readonly readPolicies?: (databaseUrl: string) => Promise<readonly PolicyVersionRow[]>;
 };
 
+/** Which policy the live server is enforcing, when the composition is already running. */
+export type DeployedPolicy = { readonly irHash: string; readonly serverLabel: string };
+
 /**
- * Loaders typed `FromFixture` have no backend in the product yet (policy registry, `pep`,
- * `evidence`); when one arrives the type widens to `Sourced` and every page must handle it.
+ * Loaders typed `FromFixture` have no backend in the product yet (`pep`, `evidence`); when one
+ * arrives the type widens to `Sourced` and every page must handle it.
  */
 export type Backend = {
-  policies(): FromFixture<{
-    readonly policies: readonly PolicySummary[];
-    readonly filters: readonly PolicyFilter[];
-  }>;
+  /**
+   * The signed policy register. `deployed` is passed in rather than read here: the only way to
+   * know which policy is live is to ask the composition, and this module must not import it, both
+   * because that would be a cycle through `sharedDatabase` and because reading a list must never
+   * be the thing that starts a worker.
+   */
+  policies(deployed?: DeployedPolicy): Promise<Sourced<readonly PolicySummary[]>>;
   vocabulary(): FromFixture<Vocabulary>;
   /** `undefined` for an invalid or unknown id. */
   server(id: unknown): FromFixture<ServerDetail> | undefined;
@@ -202,10 +249,21 @@ export function createBackend(deps: BackendDeps): Backend {
   };
 
   return {
-    policies: () => ({
-      source: "fixture",
-      data: { policies: POLICIES, filters: POLICY_FILTERS },
-    }),
+    policies: async (deployed) => {
+      // No fixture branch at all. The register exists, so an answer that is not from it would be
+      // invented data on a screen whose whole subject is what the bank actually approved.
+      if (deps.database.kind !== "present") {
+        return { source: "unavailable" };
+      }
+      try {
+        const read =
+          deps.readPolicies ?? ((url: string) => readPolicyVersions(sharedDatabase(url)));
+        const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
+        return { source: "live", data: rows.map((row) => toPolicySummary(row, deployed)) };
+      } catch {
+        return { source: "unavailable" };
+      }
+    },
     vocabulary: () => ({ source: "fixture", data: VOCABULARY }),
     server: (value) => {
       const id = parseId(value);

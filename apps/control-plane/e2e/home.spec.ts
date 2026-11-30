@@ -22,20 +22,25 @@ test("an operator sees every screen framed by the same navigation", async ({ pag
   await expect(page).toHaveURL(/\/activity$/);
 });
 
-test("policies: title, four policy cards, demo notice and a healthy API", async ({ page }) => {
+test("policies: the register, and no sample policies when there is no database", async ({
+  page,
+}) => {
   await page.goto("/policies");
 
   await expect(page.getByRole("heading", { level: 1, name: "Policies" })).toBeVisible();
-  const cards = page.getByTestId("policy-card");
-  await expect(cards).toHaveCount(4);
-  await expect(cards.nth(0)).toContainText("Credit dossier · branch officers");
-  await expect(cards.nth(0)).toContainText("14,392");
-  await expect(cards.nth(3)).toHaveAttribute("data-status", "blocked");
+  // This suite runs with no DATABASE_URL, so the register cannot be read. The screen has to say
+  // that rather than fall back to the four demo policies it used to show: a list of rules the
+  // bank never approved is worse than an empty one.
+  await expect(
+    page.getByRole("heading", { name: "The policy register is unavailable" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("policy-row")).toHaveCount(0);
+  await expect(page.getByTestId("demo-notice")).toHaveCount(0);
 
-  await expect(page.getByTestId("demo-notice")).toBeVisible();
-  const indicator = page.getByTestId("health-indicator");
-  await expect(indicator).toHaveAttribute("data-status", "ok");
-  await expect(indicator).toHaveText("API: ok");
+  // The session this suite holds is an admin, so the write action is in the HTML.
+  await expect(page.getByRole("link", { name: "+ New policy" })).toBeVisible();
+  // Nothing has called /api/mcp, so the pill says so instead of claiming the endpoint is down.
+  await expect(page.getByText("api · not started")).toBeVisible();
 });
 
 test("write a policy: vocabulary, then a real check that stops all 20 attacks", async ({

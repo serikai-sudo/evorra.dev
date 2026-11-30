@@ -518,6 +518,7 @@ export function readRequestProvenance(transportContext: unknown): RequestProvena
 // --- Process singleton --------------------------------------------------------------------------
 
 let instance: Promise<LiveServerResult> | undefined;
+let settled: LiveMcpServer | undefined;
 
 /**
  * The composition for this process, built once. A failure is remembered too: a deployment whose
@@ -525,6 +526,23 @@ let instance: Promise<LiveServerResult> | undefined;
  * worker while the first one is still starting.
  */
 export function getLiveMcpServer(): Promise<LiveServerResult> {
-  instance ??= createLiveMcpServer();
+  instance ??= createLiveMcpServer().then((result) => {
+    if (result.ok) {
+      settled = result.live;
+    }
+    return result;
+  });
   return instance;
+}
+
+/**
+ * The composition, but only if it is already running.
+ *
+ * A screen that merely wants to know which policy is deployed must not be the thing that starts a
+ * worker thread, opens Postgres and seals a manifest. A promise cannot be read synchronously, so
+ * the result is recorded when it settles and this answers `undefined` until then. The caller shows
+ * what it knows and claims nothing about what it does not.
+ */
+export function getLiveServerSnapshot(): LiveMcpServer | undefined {
+  return settled;
 }

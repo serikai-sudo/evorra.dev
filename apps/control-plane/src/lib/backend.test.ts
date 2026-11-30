@@ -59,15 +59,19 @@ describe("loaders", () => {
   const demo = createBackend({ database: { kind: "absent" } });
 
   it("serve demo data, labelled as fixtures", () => {
-    expect(demo.policies().data.policies.map((policy) => policy.id)).toEqual([
-      "credit-dossier",
-      "payments-reconciliation",
-      "aml-alerts",
-      "loans-export",
-    ]);
     expect(demo.server("credit-dossier")?.data.activity).toHaveLength(7);
     expect(demo.evidence("credit-dossier")?.data.files).toHaveLength(6);
-    expect(showsDemoData(demo.policies())).toBe(true);
+    expect(showsDemoData(demo.server("credit-dossier") as { readonly source: "fixture" })).toBe(
+      true,
+    );
+  });
+
+  it("never answer the policy list from a fixture", async () => {
+    // The register exists, so there is nothing to stand in for it. An unconfigured database is
+    // a screen that says so, not a screen showing rules the bank never approved.
+    await expect(demo.policies()).resolves.toEqual({ source: "unavailable" });
+    const broken = createBackend({ database: { kind: "invalid" } });
+    await expect(broken.policies()).resolves.toEqual({ source: "unavailable" });
   });
 
   it.each(["nope", "Credit-Dossier", "../credit-dossier", "", 42, undefined])(
