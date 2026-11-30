@@ -25,13 +25,13 @@ do not need to set them in the dashboard.
 The screens degrade honestly without any of these — a loader with no backend reads "unavailable",
 never demo data — so the site builds and runs with **none** set. Add them to turn features on:
 
-| Variable | Turns on |
-| --- | --- |
-| `DATABASE_URL` | Policies, Governance, Activity, Agents (reads Postgres) |
-| `MCPSHIELD_EVIDENCE_PRIVATE_KEY`, `MCPSHIELD_EVIDENCE_PUBLIC_KEY` | Signing and the Evidence report |
-| `MCPSHIELD_IDENTITY_PUBLIC_KEY`, `MCPSHIELD_IDENTITY_AUDIENCE`, `MCPSHIELD_IDENTITY_TRUSTED_ISSUERS` | The live `/api/mcp` server |
-| `MCPSHIELD_OPERATOR_SESSION_KEY`, `MCPSHIELD_OPERATOR_AUDIENCE`, `MCPSHIELD_OPERATOR_TRUSTED_ISSUERS`, `MCPSHIELD_OPERATOR_TOTP_KEY` | Operator sign in, MFA, RBAC, approvals |
-| `MCPSHIELD_PEP_WORKER_PATH` | Absolute path to `packages/pep/dist/worker.mjs` for the live PDP worker |
+| Variable                                                                                                                             | Turns on                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                                                       | Policies, Governance, Activity, Agents (reads Postgres)                 |
+| `MCPSHIELD_EVIDENCE_PRIVATE_KEY`, `MCPSHIELD_EVIDENCE_PUBLIC_KEY`                                                                    | Signing and the Evidence report                                         |
+| `MCPSHIELD_IDENTITY_PUBLIC_KEY`, `MCPSHIELD_IDENTITY_AUDIENCE`, `MCPSHIELD_IDENTITY_TRUSTED_ISSUERS`                                 | The live `/api/mcp` server                                              |
+| `MCPSHIELD_OPERATOR_SESSION_KEY`, `MCPSHIELD_OPERATOR_AUDIENCE`, `MCPSHIELD_OPERATOR_TRUSTED_ISSUERS`, `MCPSHIELD_OPERATOR_TOTP_KEY` | Operator sign in, MFA, RBAC, approvals                                  |
+| `MCPSHIELD_PEP_WORKER_PATH`                                                                                                          | Absolute path to `packages/pep/dist/worker.mjs` for the live PDP worker |
 
 See `.env.example` for every variable and its format. Never commit real values; set them in the
 Vercel dashboard. The database (Postgres) and the in-process Cedar worker are not something Vercel's
