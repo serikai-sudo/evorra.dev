@@ -894,56 +894,48 @@ handoff, беседа помечена `handoff`; статус для непод
 - `upstream_outcome` «ok» означает исход upstream-а, а не запроса: если после успешного вызова
   падает запись аудита, фабрика отдаёт deny, а `tool_runs` уже сказал `ok`.
 
-### control-plane: 4 экрана
+### control-plane: экраны, операторский контур и живые источники
 
-Экраны по утверждённому дизайну (artboards `project/*.dc.html`):
+Семь экранов на дизайне (artboards `project/*.dc.html`), auth операторского контура (шаг 20a в UI) и живые источники везде, где бэкенд существует. Единственная оставшаяся fixture — словарь инструментов (`VOCABULARY`), потому что реестра инструментов для чтения ещё нет.
 
-- `/policies` — список политик;
-- `/policies/new` — правило → компиляция → 20 атак → deploy;
-- `/servers/[id]` — живой сервер;
-- `/evidence/[id]` — отчёт для регулятора.
+- **Роуты и источник каждого:**
+  - `/` — публичный лендинг (hero, пять шагов пайплайна, demo-`VerifySlab` с меткой «example output», секция агентов, CTA); источника данных нет, только утверждения;
+  - `/docs` — публичная документация (вышла из `(app)`-группы: лендинг на неё ссылается, и посетителя без аккаунта нельзя было бросать на `/signin`); пять тезисных секций, внутренние ссылки;
+  - `/signin`, `/signin/totp` — вход и второй фактор (см. ниже);
+  - `/policies` — список из `policy_versions`; статус `deployed`, если IR версии = `getLiveServerSnapshot()?.irId`;
+  - `/policies/[versionNumber]` — одна версия; `unapproved-but-enforced` отсылает на `/governance`;
+  - `/policies/new` — правило → реальный `createPolicyCompiler` + `createSecurityGate` → `Propose` (пишет pending-версию в реестр);
+  - `/servers/[id]` — живой сервер (метрики, decisions из `audit_events`, 25 доменов из `live.coverage`);
+  - `/evidence/[id]` — `passport-v2` из `buildLivePassport`, перепроверенный `verifyPassport` на каждый рендер;
+  - `/governance` — операторы и four-eyes-утверждение версий (шаг 20b в UI, см. ниже);
+  - `/activity` — цепочка `audit_events` + кнопка verify (`verifyAuditChain`); три `MetricTile`, страницы по sequence;
+  - `/agents` — честные счётчики восьми таблиц A1a; с guard-метками из миграции `0005`;
+  - `/api/mcp` (POST, Ed25519-identity перед PDP), `/api/metrics` (Prometheus), `/api/evidence` (GET, отдаёт собранный паспорт, сам не собирает).
 
-`/` → 307 на `/policies`, `/activity` — заглушка. Копирайт, числа и имена — дословно из дизайна.
+- **`Sourced<T>` (`src/lib/backend.ts`):** `fixture` (бэкенда нет), `live`, `unavailable` (бэкенд настроен, но упал/таймаут). Fail-closed: `DATABASE_URL` не настроен или невалиден → `unavailable`, **никогда** fixture. Единственный `FromFixture`-loader — `vocabulary()`.
 
-- **Стили — `@mcpshield/ui/styles/index.css`:**
-  - `typography.css` — 7 `@font-face`, latin-subset (Inter 400–700, Instrument Serif 400, JetBrains Mono 400/500), `font-display: swap`, ≈ 157 КБ. Файлы берутся из `@fontsource/*` через `url("~@fontsource/…")`: это module request, его разрешает css-loader Next из зависимостей приложения и копирует в `.next/static/media`. CDN и `next/font/google` нет;
-  - `tokens.css` — `@theme` с `--color-*: initial`: стандартной палитры Tailwind нет, существуют только 21 цвет (`beige-*`, `swamp-*`, `brick-*`, `ochre-*`, `ink-*`, `night-*`), плюс семантические алиасы shadcn. Фон страницы `beige-page` `#FFFCF7` — тёплый белый вместо бежевого из artboards (решение заказчика); `beige-bg` `#F5EEE0` остался для плиток внутри карточек, шапки таблицы и светлого текста на тёмном. Тёмной темы в дизайне нет.
-- **Код:**
-  - `src/lib` — loader-ы, fixtures, компиляция, объяснение правил; бизнес-логики в компонентах нет;
-  - `src/components` — презентационные компоненты и три клиентских острова (`policy-composer`, `live-feed`, `audit-verify`);
-  - иконки — inline SVG из artboards (`icons.tsx`), без библиотек.
-- **Источник данных виден всегда** (`src/lib/backend.ts`):
-  - `fixture` — только если backend не настроен (нет env) или его ещё нет в продукте (реестр политик, `pep`, `evidence`). Такие loader-ы типизированы `FromFixture`, и при появлении backend тип расширится до `Sourced`;
-  - backend настроен, но упал или вышел по дедлайну → `unavailable`, **никогда** fixture;
-  - страница с fixture-данными показывает «Demo data» в футере, там же health-индикатор api.
-- **Audit:**
-  - `DATABASE_URL` есть → голова цепочки из `audit_events`: read-only транзакция, `statement_timeout` 2 с, дедлайн 2,5 с;
-  - «Verify the log now» вызывает `verifyAuditChain`; результат приходит как состояние action, не через URL, чтобы ссылка не могла подделать «nothing tampered». Параллельные запросы делят одну проверку (один полный скан за раз). Пустая цепочка → «no entries», а не ✓; нарушение без номера записи → «tampered» без выдуманного номера;
-  - пул `createDatabase` (`@mcpshield/db`) слушает `error`: обрыв простаивающего соединения при рестарте БД не роняет процесс, а запросы падают и отдаются как `unavailable`;
-  - строки «Signed by» и «Last checked …» показываются только в демо-режиме: у цепочки v1 нет ключа подписи.
-- **«Check and build»** — Server Action:
-  - zod на `FormData`, читается только поле `requirement` (≤ 2000 символов);
-  - single-flight на процесс (параллельный вызов → `busy`);
-  - реальный `createPolicyCompiler`, затем реальный `createSecurityGate().run` in-memory;
-  - модель: `createOpenAiCompatibleModel`, если задан `MCPSHIELD_MODEL_*` (всё или ничего; невалидно → `unavailable`, без отката на демо); иначе детерминированная демо-модель, которая знает только эталонное правило и на остальное отвечает фиксированным вопросом;
-  - наружу уходит только сериализуемое состояние без текстов исключений;
-  - результат показывается только после реальной проверки.
-- **Plain English** (`src/lib/explain.ts`) строится детерминированно из принятого компилятором proposal: шаблоны, повторный zod-разбор поддерживаемого подмножества. Порядок: allow, затем block по списку действий. Неподдерживаемая конструкция → «can't describe», и экран отсылает к «For engineers» (Cedar-текст). Ничего не угадывается.
-- **Оракул gate** (`sampleTarget`) задан для словаря дизайна и эталонного правила: legit — Credit Officer своего филиала в рабочие часы; unprivileged — Support Desk; forbidden — banking secrecy, вне часов, чужой филиал, `journal-close`, `fx-rates`. Правило, которое не разрешает легитимный вызов, проваливает позитивный контроль → `inconclusive` → deploy закрыт. Доступ сверх сценария оракул не атакует: с подключённой моделью экран прямо пишет, что судит только по эталонному сценарию (находка ревью).
-- **«Deploy this policy»:**
-  - заново выполняет compile + gate на отправленном тексте и не доверяет результату в браузере;
-  - только `passed` → redirect на демо-сервер;
-  - в v1 сервер не запускается (шаг `pep`), действие ничего не меняет, поэтому audit-события нет.
-- **Live feed:** `force-dynamic` + `router.refresh()` раз в 2 с (пауза кнопкой и при скрытой вкладке). JSON-эндпоинта и клиентского fetch нет.
-- **Внешние пакеты в рантайме:** `@cedar-policy/cedar-wasm` (читает `.wasm` через `__dirname`) и `pg` — в `serverExternalPackages` и прямых зависимостях приложения, чтобы Node разрешил их из `.next/server`.
+- **Операторский контур (шаг 20a) теперь в контуре.** Трёхслойный RBAC: `(app)/layout.tsx` (Server Component на Node, не middleware — нужен `node:crypto` для Ed25519/scrypt) читает сессию и фильтрует навигацию (запрещённый пункт **отсутствует** в HTML, а не `disabled`); страница делает `notFound()` для недостаточной роли; **каждый Server Action проверяет роль сам**, потому что перед POST-эндпоинтом middleware нет. Сессия — `operator-token-v1` в httpOnly-cookie, проверяется тем же resolver-ом (подпись, audience, issuer, TTL, `mfaVerified`). Вход: `signInWithPassword` (scrypt + equal-work на отказе) → temp-cookie → `verifyMfa` (TOTP RFC 6238, окно ±1) → `operator-token`. Rate-limit — in-memory LRU по IP. Логин и отказ пишутся как `operator_login` в общую аудит-цепочку.
+
+- **Governance и four-eyes.** `approvePolicyVersion` (`policy-register.ts`) — одна транзакция: `SELECT ... FOR UPDATE` версии, проверка «уже утверждена / само-утверждение / утверждающий активен в реестре», Ed25519-подпись (подписывающий проверяет её своим verifier до записи — несовпавшая пара ключей иначе дала бы неперепроверяемое утверждение, а approval финален), затем четыре approval-колонки одним UPDATE. Лок решает гонку двух утверждающих. Read committed (лок даёт взаимное исключение; serializable превратил бы ожидание в serialization failure). `policy_approved` пишется после строки; отказ цепочки → `unlogged`. Создание оператора — admin-only и только роль `reviewer`: тот, кто создал аккаунт, видит его первый пароль, а сменить его в этой сборке нельзя, так что утверждающий аккаунт дал бы одному человеку две пары глаз; `admin` не выдаётся и потому, что создание не попадает в цепочку (нет типа события).
+
+- **Домен 20 в паспорте следует за реестром.** `buildLivePassport` ищет через `readSignedPolicyVersion` утверждённую подписанную версию той политики, чей IR обслуживает сервер (сверка по `bareIrHash`), перепроверяет её подпись и только тогда вкладывает секцию `policyVersion` и ставит аттестацию `controlPlaneIntegrity`. Нет такой версии → секции нет, домен 20 читается `not_enforced`. `sealPassportV2` отказывается подписать аттестацию без документа, так что они не расходятся.
+
+- **Activity verify** переиспользует `verifyAuditChain`; работает **неанкорно** (как и было на экране сервера): пересчитывает хэши, но сам по себе не отличает подлинную цепочку от пересобранной тем, у кого есть запись в таблицу. Тайл показывает последний подписанный чекпойнт (`readLatestSignedCheckpoint` через evidence-verifier) как внешний якорь; вшить этот чекпойнт в сам вызов verify — следующий шаг.
+
+- **Стили:** `@mcpshield/ui/styles/index.css` (7 `@font-face` latin-subset из `@fontsource/*`, `@theme` без стандартной палитры Tailwind). Из первого дизайна остались только `swamp-500`/`brick-500` (их читает `rich-text.tsx` композитора); `night-*`, `ochre-*`, `ink-900/600`, `font-serif`, `--color-success/destructive` ушли вместе с экранами, которые их использовали. Иконки — inline SVG. Внешние рантайм-пакеты: `@cedar-policy/cedar-wasm` и `pg` в `serverExternalPackages`.
+
+- **Хостинг (`DEPLOY.md`):** на Vercel деплоится только `apps/control-plane` (Next.js); `apps/api` — NestJS-бэкенд, не веб-приложение Vercel. Root Directory = `apps/control-plane`, Node.js Version = **24.x** (`engine-strict=true` иначе валит `pnpm install`), `vercel.json` переопределяет install/build на запуск из корня воркспейса + сборку worker-бандла pep. Экраны деградируют честно без env, так что публичный лендинг и `/docs` рендерятся без бэкенда вовсе.
+
 - **Ограничения v1:**
-  - у **экранов** нет auth, поэтому сервис слушает только `127.0.0.1`. CSRF для Server Actions проверяет Next (Origin против Host). Примитивы операторского контура готовы (шаг 20a, см. «operator-identity»), но контур ими ещё не пользуется: login, RBAC на действиях и реестр версий включает шаг 20b. У **MCP-эндпоинта** `/api/mcp` auth есть с шага 5.0 — Ed25519-identity агента перед PDP (см. «live-composition»); у `/api/metrics` её нет;
-  - инертны (`aria-disabled`): «Pause server», «Rotate signing key», вкладки сервера, «Download the report», «Rebuild from latest activity», чипы фильтров;
-  - live-строки activity из `audit_events` — следующий шаг: в событиях нет отображаемых имён и задержки;
-  - `verifyAuditChain` без `expectedHead`: отрезанный хвост не обнаруживается (см. audit, ограничения v1).
-- **Тесты:**
-  - unit (`src/lib/*.test.ts`, vitest, без сети): эталон → 20/20, текст правил побайтно равен дизайну, permissive-правило не деплоится, fail-closed для env, модели, БД, gate;
-  - e2e (`e2e/home.spec.ts`): 4 экрана, реальный клик «Check and build» → «All 20 stopped», 404 на неизвестные id.
+  - создание оператора **не** в аудит-цепочке (нет типа события, миграций шаг не добавляет), поэтому UI не выдаёт `admin` — единственная непрослеживаемая запись не должна давать полные права;
+  - сессия несёт роли 15 минут и **не** перепроверяется против аккаунта при каждом запросе (resolver без доступа к БД); деактивированный оператор сохраняет права до истечения токена — approval и invite закрыли это, читая `active` под локом, но прочие действия нет;
+  - один живой сервер под одной политикой; утверждение версии **не** разворачивает её на `/api/mcp` — это шаг deploy;
+  - QR для TOTP-enrollment не рисуется (офлайн нет библиотеки сверить вывод): invite показывает пароль, base32-seed группами по 4 и `otpauth://`-строку один раз;
+  - `apps/api` не имеет UI-поверхности, обслуживает только `GET /health`; консоль от него не зависит;
+  - один evidence-ключ на пять артефактов, различаются доменными префиксами; ротации нет;
+  - activity verify неанкорен (см. выше); у `/api/metrics` и `/api/evidence` своей auth нет (loopback).
+
+- **Тесты:** unit (`src/lib/*.test.ts`, vitest, без сети) — чистые view-модели и решения (governance, invite, approval, активность, agents-view, операторы); integration (`test:integration`, живой Postgres) — реестр, four-eyes в схеме, одна цепочка на операторов и агентов; e2e (`e2e/*.spec.ts`) — публичные страницы, редиректы без сессии, admin/reviewer роли, реальный «Check and build» → «All 20 stopped».
 
 ### security-ir: единое представление и четыре слоя
 
