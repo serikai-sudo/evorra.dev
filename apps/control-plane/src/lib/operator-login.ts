@@ -13,7 +13,13 @@ import type { OperatorAuthResult } from "./operator-auth";
  */
 
 export type LoginDecision =
-  { readonly accepted: true; readonly roles: readonly string[] } | { readonly accepted: false };
+  | {
+      readonly accepted: true;
+      readonly roles: readonly string[];
+      /** Whether a second step follows: false only for the hosted demo's self-service accounts. */
+      readonly mfaRequired: boolean;
+    }
+  | { readonly accepted: false };
 
 const REFUSED: LoginDecision = Object.freeze({ accepted: false });
 
@@ -38,7 +44,7 @@ export async function decidePassword(
   if (!matches || account === undefined || !account.active) {
     return REFUSED;
   }
-  return { accepted: true, roles: account.roles };
+  return { accepted: true, roles: account.roles, mfaRequired: account.mfaRequired };
 }
 
 /**
@@ -63,6 +69,11 @@ export async function decideTotp(
   if (account === undefined || !account.active) {
     return REFUSED;
   }
+  // An account with no seed has no second factor to pass; the only way a pending token names
+  // one is a row that changed under it, and the answer to that is a refusal, not a free pass.
+  if (account.totpSecret === null) {
+    return REFUSED;
+  }
   const seed = auth.secrets.unwrap(account.totpSecret, account.sub);
   if (!seed.ok) {
     return REFUSED;
@@ -70,5 +81,5 @@ export async function decideTotp(
   if (!verifyTotp(seed.secretBase32, code, now, { window: 1 }).valid) {
     return REFUSED;
   }
-  return { accepted: true, roles: account.roles };
+  return { accepted: true, roles: account.roles, mfaRequired: account.mfaRequired };
 }

@@ -1,18 +1,20 @@
 "use server";
 
-import { signOperatorToken, verifyOperatorToken } from "@mcpshield/identity";
+import { hashPassword, signOperatorToken, verifyOperatorToken } from "@mcpshield/identity";
 import { randomUUID } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { readDatabaseConfig } from "@/env";
+import { getAuthMode } from "@/lib/auth-mode";
 import { sharedDatabase } from "@/lib/backend";
 import { canonicalSubject } from "@/lib/operator-accounts";
-import { decidePassword, decideTotp } from "@/lib/operator-login";
+import { decidePassword, decideTotp, type LoginDecision } from "@/lib/operator-login";
 import { recordLogin } from "@/lib/operator-audit";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { createRateLimiter, LOGIN_LIMIT } from "@/lib/rate-limit";
+import { domainAllowed, provisionSelfServiceAccount } from "@/lib/self-service";
 import { MFA_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
 /**
@@ -38,6 +40,12 @@ const credentials = z.object({
   password: z.string().min(1).max(1024),
 });
 
+/** A new password has a floor; an existing one is checked, not judged. */
+const signup = z.object({
+  email: z.string().min(1).max(256),
+  password: z.string().min(12).max(1024),
+});
+
 const totpCode = z.object({ code: z.string().regex(/^\d{6}$/) });
 
 export type SignInState =
@@ -59,9 +67,15 @@ const UNAVAILABLE: SignInState = {
   status: "error",
   message: "Sign in is unavailable right now.",
 };
+/** One sentence for a taken address, a domain outside the allowlist and a malformed form alike. */
+const CREATE_FAILED: SignInState = {
+  status: "error",
+  message: "Could not create an account with those details.",
+};
 
 const passwordLimiter = createRateLimiter(LOGIN_LIMIT);
 const mfaLimiter = createRateLimiter(LOGIN_LIMIT);
+const signupLimiter = createRateLimiter(LOGIN_LIMIT);
 
 /**
  * The caller's address, for the counter only. A forwarded header can be set by anyone when no
@@ -92,6 +106,46 @@ function ready(): Ready | undefined {
   return { db: sharedDatabase(database.value), auth };
 }
 
+/**
+ * Mints the session and sends the person to the console. The tail of every successful sign in —
+ * after the second factor, after a password alone for an account that has no second factor, and
+ * after a sign up — so the cookie is set in exactly one place and in exactly one way.
+ */
+async function startSession(
+  context: Ready,
+  sub: string,
+  roles: readonly string[],
+): Promise<SignInState> {
+  const now = Date.now();
+  const session = signOperatorToken(
+    {
+      iss: context.auth.issuer,
+      sub,
+      aud: context.auth.audience,
+      iat: now,
+      exp: now + SESSION_TTL_MS,
+      roles,
+      mfaVerified: true,
+      jti: randomUUID(),
+    },
+    context.auth.signer,
+  );
+  if (!session.ok) {
+    return UNAVAILABLE;
+  }
+  const store = await cookies();
+  const secure = await secureCookies();
+  store.set(SESSION_COOKIE, session.token, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure,
+    path: "/",
+    maxAge: SESSION_TTL_MS / 1000,
+  });
+  store.delete(MFA_COOKIE);
+  redirect("/policies");
+}
+
 export async function signInWithPassword(
   _previous: SignInState,
   form: FormData,
@@ -118,16 +172,23 @@ export async function signInWithPassword(
     return THROTTLED;
   }
 
-  let accepted: boolean;
+  let decision: LoginDecision;
   try {
-    accepted = (await decidePassword(context.db, sub, parsed.data.password)).accepted;
+    decision = await decidePassword(context.db, sub, parsed.data.password);
   } catch {
     return UNAVAILABLE;
   }
 
-  await recordLogin(context.db, sub, accepted ? "success" : "invalid_credentials");
-  if (!accepted) {
+  await recordLogin(context.db, sub, decision.accepted ? "success" : "invalid_credentials");
+  if (!decision.accepted) {
     return REFUSED;
+  }
+  if (!decision.mfaRequired) {
+    // A self-service account of the hosted demo: it holds no seed, so there is no second step
+    // to send it to. `mfaVerified` in its token means this deployment's policy for the account
+    // is satisfied, which is what the resolver asks. An operator's row never arrives here with
+    // the flag off: the register ties it to the presence of a seed and refuses to change either.
+    return startSession(context, sub, decision.roles);
   }
 
   const now = Date.now();
@@ -194,35 +255,70 @@ export async function verifyMfa(_previous: SignInState, form: FormData): Promise
   if (!decision.accepted) {
     return REFUSED;
   }
-  const roles = decision.roles;
+  return startSession(context, sub, decision.roles);
+}
 
-  const now = Date.now();
-  const session = signOperatorToken(
-    {
-      iss: context.auth.issuer,
-      sub,
-      aud: context.auth.audience,
-      iat: now,
-      exp: now + SESSION_TTL_MS,
-      roles,
-      mfaVerified: true,
-      jti: randomUUID(),
-    },
-    context.auth.signer,
-  );
-  if (!session.ok) {
-    return UNAVAILABLE;
+/**
+ * Email self-signup, hosted mode only. The account it creates may read and nothing more; the
+ * rules — one address, one spelling; never an address the register already holds; only the
+ * domains the deployment allows — live in `provisionSelfServiceAccount`, and the form learns one
+ * sentence whichever of them refused.
+ *
+ * Known limitation of this version: the address is not verified by mail. Hosted mode is a demo
+ * with `reviewer` as its ceiling; a bank's deployment runs in operator mode and never serves this.
+ */
+export async function signUpWithEmail(
+  _previous: SignInState,
+  form: FormData,
+): Promise<SignInState> {
+  const mode = getAuthMode();
+  if (mode.kind !== "hosted") {
+    // The form is not rendered in operator mode; a hand-made submission learns nothing.
+    return REFUSED;
   }
-  const secure = await secureCookies();
-  store.set(SESSION_COOKIE, session.token, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure,
-    path: "/",
-    maxAge: SESSION_TTL_MS / 1000,
+  const parsed = signup.safeParse({
+    email: form.get("email"),
+    password: form.get("password"),
   });
-  store.delete(MFA_COOKIE);
-  redirect("/policies");
+  if (!parsed.success) {
+    return CREATE_FAILED;
+  }
+  const context = ready();
+  if (context === undefined) {
+    return { status: "misconfigured" };
+  }
+  const sub = canonicalSubject(parsed.data.email);
+  if (sub === undefined) {
+    return CREATE_FAILED;
+  }
+  if (!signupLimiter.take(await callerKey()).allowed) {
+    await recordLogin(context.db, sub, "rate_limited");
+    return THROTTLED;
+  }
+  // Policy before work: an address outside the allowlist is refused before a scrypt is spent on
+  // it. The register checks the same rule again before it inserts.
+  if (!domainAllowed(sub, mode.allowedDomains)) {
+    return CREATE_FAILED;
+  }
+  const hashed = hashPassword(parsed.data.password);
+  if (!hashed.ok) {
+    return CREATE_FAILED;
+  }
+  const account = await provisionSelfServiceAccount(
+    context.db,
+    { provider: "password", sub, passwordHash: hashed.encoded },
+    mode.allowedDomains,
+  );
+  if (!account.ok) {
+    if (account.code === "unavailable") {
+      return UNAVAILABLE;
+    }
+    // A taken address — possibly an operator's. The person learns nothing; the trail does.
+    await recordLogin(context.db, sub, "invalid_credentials");
+    return CREATE_FAILED;
+  }
+  await recordLogin(context.db, sub, "success");
+  return startSession(context, sub, account.roles);
 }
 
 /**

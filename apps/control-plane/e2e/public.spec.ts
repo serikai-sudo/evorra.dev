@@ -60,3 +60,36 @@ test("the sign in page asks for both factors in order", async ({ page }) => {
   // The second factor is a separate page, so the password form cannot be the whole login.
   await expect(page.getByLabel("Six digit code")).toHaveCount(0);
 });
+
+test("in operator mode the sign in page is the operator page: no self service, no Google", async ({
+  page,
+  request,
+}) => {
+  // The bank's deployment: `AUTH_PUBLIC_SIGNUP` is not set. The sentence is the one the page
+  // carried before hosted mode existed, and the hosted affordances are absent from the HTML, not
+  // hidden in it.
+  await page.goto("/signin");
+  await expect(
+    page.getByText("Operator accounts only. There is no self service here.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("google-sign-in")).toHaveCount(0);
+  await expect(page.getByText("Continue with Google")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
+  await expect(page.getByTestId("sign-in-problem")).toHaveCount(0);
+  // A query string meant for hosted mode changes nothing here.
+  await page.goto("/signin?google=failed");
+  await expect(page.getByTestId("sign-in-problem")).toHaveCount(0);
+
+  const signup = await page.goto("/signin/signup");
+  expect(signup?.status()).toBe(404);
+
+  for (const path of ["/api/auth/google", "/api/auth/google/callback?code=x&state=y"]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(303);
+    expect(response.headers()["location"], path).toBe("/signin");
+    expect(
+      response.headersArray().filter((header) => header.name.toLowerCase() === "set-cookie"),
+      path,
+    ).toEqual([]);
+  }
+});

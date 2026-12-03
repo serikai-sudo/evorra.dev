@@ -4,6 +4,7 @@ import {
   OpenAiCompatibleModelEnvSchema,
   type OpenAiCompatibleModelEnv,
 } from "@mcpshield/policy-compiler";
+import { z } from "zod";
 
 /**
  * An optional backend: `absent` is the explicit demo mode (fixtures, labelled as such);
@@ -42,4 +43,123 @@ export function readModelConfig(source: EnvSource): OptionalConfig<OpenAiCompati
   const subset = Object.fromEntries(MODEL_ENV_KEYS.map((key) => [key, source[key]]));
   const parsed = OpenAiCompatibleModelEnvSchema.safeParse(subset);
   return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
+}
+
+/*
+ * Hosted demo sign-in (opt-in). Everything below is read only when `AUTH_PUBLIC_SIGNUP=1`; see
+ * `lib/auth-mode.ts` for the rule that turns these readers into a mode. An empty string counts
+ * as unset for all of them, so a `.env` copied from the template with blank lines stays in
+ * operator mode rather than failing closed for a reason nobody typed.
+ */
+
+export const GOOGLE_ENV_KEYS = [
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "GOOGLE_REDIRECT_URI",
+] as const;
+
+export type GoogleOAuthEnv = {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly redirectUri: string;
+};
+
+/** The only path the callback is served at; a redirect URI pointing anywhere else is a misconfiguration. */
+export const GOOGLE_CALLBACK_PATH = "/api/auth/google/callback";
+
+const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" ? undefined : value;
+}
+
+function parseUrl(value: string): URL | undefined {
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+}
+
+/** No credentials, no query, no fragment: a URL that is only an origin and a path. */
+function isBareUrl(url: URL): boolean {
+  return url.username === "" && url.password === "" && url.search === "" && url.hash === "";
+}
+
+/** `https` anywhere, `http` only on loopback: the rule `MCPSHIELD_MODEL_BASE_URL` follows too. */
+function isRedirectUri(value: string): boolean {
+  const url = parseUrl(value);
+  if (url === undefined || !isBareUrl(url) || url.pathname !== GOOGLE_CALLBACK_PATH) {
+    return false;
+  }
+  return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+}
+
+const googleEnvSchema = z
+  .object({
+    GOOGLE_CLIENT_ID: z.string().min(1).max(256).regex(PRINTABLE_ASCII),
+    GOOGLE_CLIENT_SECRET: z.string().min(1).max(1024).regex(PRINTABLE_ASCII),
+    GOOGLE_REDIRECT_URI: z.string().min(1).max(2048).refine(isRedirectUri),
+  })
+  .transform((env) => ({
+    clientId: env.GOOGLE_CLIENT_ID,
+    clientSecret: env.GOOGLE_CLIENT_SECRET,
+    redirectUri: env.GOOGLE_REDIRECT_URI,
+  }));
+
+/** All or nothing, like the model: one `GOOGLE_*` set means Google is configured and must parse. */
+export function readGoogleConfig(source: EnvSource): OptionalConfig<GoogleOAuthEnv> {
+  const subset = Object.fromEntries(GOOGLE_ENV_KEYS.map((key) => [key, nonEmpty(source[key])]));
+  if (GOOGLE_ENV_KEYS.every((key) => subset[key] === undefined)) {
+    return { kind: "absent" };
+  }
+  const parsed = googleEnvSchema.safeParse(subset);
+  return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
+}
+
+/**
+ * Where the three Google endpoints live instead of Google. Loopback only, by construction: the
+ * knob exists so a test can stand in for Google on `127.0.0.1`, and a production deployment must
+ * not be able to point the token exchange — and with it the client secret — at a third party.
+ */
+export function readOAuthEndpointOverride(source: EnvSource): OptionalConfig<string> {
+  const raw = nonEmpty(source["GOOGLE_OAUTH_ENDPOINT_OVERRIDE"]);
+  if (raw === undefined) {
+    return { kind: "absent" };
+  }
+  const url = raw.length <= 2048 ? parseUrl(raw) : undefined;
+  if (
+    url === undefined ||
+    url.protocol !== "http:" ||
+    !isLoopbackHost(url.hostname) ||
+    url.pathname !== "/" ||
+    !isBareUrl(url)
+  ) {
+    return { kind: "invalid" };
+  }
+  return { kind: "present", value: url.origin };
+}
+
+/** Lower-case registrable names with at least two labels, as `canonicalSubject` would produce. */
+const DOMAIN_NAME =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/** `AUTH_SIGNUP_ALLOWED_DOMAINS`: comma separated, 1..32 entries; set, it bounds who may self-provision. */
+export function readSignupAllowedDomains(source: EnvSource): OptionalConfig<readonly string[]> {
+  const raw = nonEmpty(source["AUTH_SIGNUP_ALLOWED_DOMAINS"]);
+  if (raw === undefined) {
+    return { kind: "absent" };
+  }
+  if (raw.length > 4096) {
+    return { kind: "invalid" };
+  }
+  const parts = raw.split(",").map((part) => part.trim());
+  if (parts.length > 32 || !parts.every((part) => DOMAIN_NAME.test(part))) {
+    return { kind: "invalid" };
+  }
+  return { kind: "present", value: Object.freeze([...new Set(parts)]) };
 }

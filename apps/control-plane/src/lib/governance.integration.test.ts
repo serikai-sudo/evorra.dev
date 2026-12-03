@@ -497,7 +497,8 @@ describe("creating an operator, on a real register", () => {
     // The only thing that makes an enrolment real: the two secrets the screen printed are the two
     // the login path accepts. The password through a full scrypt, the seed through RFC 6238.
     const first = await decidePassword(database(), created.sub, created.temporaryPassword);
-    expect(first).toEqual({ accepted: true, roles: ["reviewer"] });
+    // An invited operator holds a seed, so the password alone is not the whole login.
+    expect(first).toEqual({ accepted: true, roles: ["reviewer"], mfaRequired: true });
     expect(await decidePassword(database(), created.sub, "wrong-password-x")).toEqual({
       accepted: false,
     });
@@ -512,7 +513,7 @@ describe("creating an operator, on a real register", () => {
     const now = Date.now();
     expect(
       await decideTotp(database(), auth, created.sub, totpCodeFor(created.secretBase32, now), now),
-    ).toEqual({ accepted: true, roles: ["reviewer"] });
+    ).toEqual({ accepted: true, roles: ["reviewer"], mfaRequired: true });
     expect(await decideTotp(database(), auth, created.sub, "000000", now)).toEqual({
       accepted: false,
     });

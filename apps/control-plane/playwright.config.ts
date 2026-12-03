@@ -47,7 +47,9 @@ export default defineConfig({
     },
     {
       name: "operator",
-      testIgnore: /(public|reviewer)\.spec\.ts/,
+      // A project's own `testIgnore` replaces the config's, so the hosted suites — which have
+      // their own configs, servers and ports — are listed here, not at the top level.
+      testIgnore: [/(public|reviewer)\.spec\.ts/, /[\\/]e2e[\\/]hosted(-db)?[\\/]/],
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/operator.json" },
     },
     // A session that may read and may not change the register.

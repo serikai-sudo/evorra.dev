@@ -4,7 +4,12 @@ import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import type { JSX } from "react";
 import { useActionState } from "react";
 
-import { signInWithPassword, verifyMfa, type SignInState } from "@/app/signin/actions";
+import {
+  signInWithPassword,
+  signUpWithEmail,
+  verifyMfa,
+  type SignInState,
+} from "@/app/signin/actions";
 
 const IDLE: SignInState = { status: "idle" };
 
@@ -95,6 +100,49 @@ export function TotpForm(): JSX.Element {
         {pending ? "Checking…" : "Verify and sign in"}
       </button>
       <MonoLabel>refreshes every 30s · RFC 6238</MonoLabel>
+    </form>
+  );
+}
+
+/** Hosted mode only; the page that renders it does not exist in operator mode. */
+export function SignUpForm(): JSX.Element {
+  const [state, action, pending] = useActionState(signUpWithEmail, IDLE);
+  return (
+    <form action={action} className="flex flex-col gap-4">
+      <Problem state={state} />
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-medium text-ink-muted">Work email</span>
+        <input
+          name="email"
+          type="email"
+          autoComplete="username"
+          required
+          maxLength={256}
+          className={FIELD}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-medium text-ink-muted">
+          Password (12 or more characters)
+        </span>
+        <input
+          name="password"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={12}
+          maxLength={1024}
+          className={FIELD}
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={pending}
+        className="mt-1 rounded-lg bg-accent px-4 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong disabled:opacity-60"
+      >
+        {pending ? "Creating…" : "Create account"}
+      </button>
+      <MonoLabel>reviewer role · no second factor · demo only</MonoLabel>
     </form>
   );
 }

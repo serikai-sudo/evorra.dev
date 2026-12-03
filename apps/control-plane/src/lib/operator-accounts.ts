@@ -7,11 +7,18 @@ import { eq } from "drizzle-orm";
  * page, a log or a response body.
  */
 
+/** How a row authenticates; the register's CHECK admits exactly these two values. */
+export type AccountProvider = "password" | "google";
+
 export type OperatorAccount = {
   readonly sub: string;
   readonly email: string;
   readonly passwordHash: string;
-  readonly totpSecret: Uint8Array;
+  /** NULL for an account that holds no second factor (hosted demo accounts, migration 0006). */
+  readonly totpSecret: Uint8Array | null;
+  readonly provider: AccountProvider;
+  /** Whether a correct password must be followed by a code; tied to `totpSecret` by CHECK. */
+  readonly mfaRequired: boolean;
   readonly roles: readonly string[];
   readonly active: boolean;
 };
@@ -59,6 +66,8 @@ export async function findOperatorAccount(
       email: operatorAccounts.email,
       passwordHash: operatorAccounts.passwordHash,
       totpSecret: operatorAccounts.totpSecret,
+      provider: operatorAccounts.provider,
+      mfaRequired: operatorAccounts.mfaRequired,
       roles: operatorAccounts.roles,
       active: operatorAccounts.active,
     })
@@ -74,6 +83,10 @@ export async function findOperatorAccount(
     email: row.email,
     passwordHash: row.passwordHash,
     totpSecret: row.totpSecret,
+    // Anything but the Google marker is read as a password row: that is the stricter reading,
+    // because a password row has to present a scrypt record, which such a row cannot.
+    provider: row.provider === "google" ? "google" : "password",
+    mfaRequired: row.mfaRequired,
     roles: Array.isArray(row.roles)
       ? row.roles.filter((r): r is string => typeof r === "string")
       : [],
