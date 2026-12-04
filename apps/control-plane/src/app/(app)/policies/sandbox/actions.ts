@@ -94,10 +94,7 @@ export async function analyzePolicy(
 }
 
 /** "Run this stage": the corpus, the prover, the coverage map or the passport. Never writes. */
-export async function computeStage(
-  _previous: StageState,
-  formData: FormData,
-): Promise<StageState> {
+export async function computeStage(_previous: StageState, formData: FormData): Promise<StageState> {
   if (!(await signedIn())) {
     return { status: "forbidden" };
   }

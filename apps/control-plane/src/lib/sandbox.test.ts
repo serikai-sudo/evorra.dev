@@ -1,8 +1,4 @@
-import {
-  createEd25519VerifierFromKeys,
-  verifyPassport,
-  type Verifier,
-} from "@mcpshield/evidence";
+import { createEd25519VerifierFromKeys, verifyPassport, type Verifier } from "@mcpshield/evidence";
 import type { CompileProposal, LanguageModel } from "@mcpshield/policy-compiler";
 import {
   createSecurityGate,
@@ -317,9 +313,7 @@ describe("what the prover is asked", () => {
     expect(properties[0]).toEqual({ kind: "no_privilege_escalation" });
     expect(new Set(properties.map((property) => property.kind)).size).toBe(5);
     expect(canonicalJson(proofPropertiesFor(ir))).toBe(canonicalJson(properties));
-    const named = properties.flatMap((property) =>
-      "tool" in property ? [property.tool] : [],
-    );
+    const named = properties.flatMap((property) => ("tool" in property ? [property.tool] : []));
     expect(named).toEqual([...named].sort());
   });
 });

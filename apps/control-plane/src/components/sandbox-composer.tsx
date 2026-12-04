@@ -84,9 +84,7 @@ function Outcome({ state }: { readonly state: AnalyzeState }): JSX.Element | nul
             <>
               This rule could not be built from the vocabulary on the right. Rephrase it and try
               again.{" "}
-              <span className="font-mono text-sm">
-                ({(state.decline.codes ?? []).join(", ")})
-              </span>
+              <span className="font-mono text-sm">({(state.decline.codes ?? []).join(", ")})</span>
             </>
           )}
         </Alert>

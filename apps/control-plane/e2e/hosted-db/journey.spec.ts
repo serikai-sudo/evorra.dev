@@ -50,6 +50,8 @@ async function setPersona(
 
 async function signInWithPassword(page: Page, email: string, password: string): Promise<void> {
   await page.goto("/signin");
+  // Hosted mode opens on the choice of door; the password form is one click in.
+  await page.getByRole("button", { name: "Sign in with email" }).click();
   await page.getByLabel("Work email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Continue to two-factor" }).click();

@@ -372,11 +372,7 @@ export function resetSandbox(): void {
 
 export type StageName = "attacks" | "proof" | "coverage" | "passport";
 
-export type StageFailure =
-  | "score_failed"
-  | "proof_failed"
-  | "coverage_failed"
-  | "passport_failed";
+export type StageFailure = "score_failed" | "proof_failed" | "coverage_failed" | "passport_failed";
 
 export type StageOutcome =
   | { readonly kind: "done" }
@@ -555,7 +551,11 @@ async function seal(
       // attestation it has no signed document for, and this is the honest empty set.
       attestations: {},
     },
-    { signer: keys.signer, verifier: keys.verifier, clock: { now: deps.clock ?? (() => new Date()) } },
+    {
+      signer: keys.signer,
+      verifier: keys.verifier,
+      clock: { now: deps.clock ?? (() => new Date()) },
+    },
   );
   if (!sealed.ok) {
     // A refusal is a result, not a failure: why a policy cannot carry a passport is the one thing
@@ -682,8 +682,7 @@ export type ProofRow = {
   readonly checked: number;
   readonly reason: string | undefined;
   readonly counterexample:
-    | { readonly kind: "request" | "pair" | "flow"; readonly rules: readonly string[] }
-    | undefined;
+    { readonly kind: "request" | "pair" | "flow"; readonly rules: readonly string[] } | undefined;
 };
 
 export type ProofView = {

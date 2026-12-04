@@ -166,8 +166,8 @@ export function SandboxView({
             policy={policy.irId}
             cost="One statement per tool and per data class, each exhausted: seconds of CPU."
           >
-            A refuted statement is information, not a defect: &ldquo;this tool is reachable&rdquo; is
-            what a permit is for.
+            A refuted statement is information, not a defect: &ldquo;this tool is reachable&rdquo;
+            is what a permit is for.
           </StageCard>
         ) : (
           <ProofPanel view={stages.proof} />
@@ -559,9 +559,7 @@ function CoveragePanel({ view }: { readonly view: CoverageView }): JSX.Element {
               // In the report's order.
               <li key={index} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
                 <span className="font-mono text-sm text-ink-strong">{blocker.reason}</span>
-                <span className="font-mono text-sm break-all text-ink-muted">
-                  {blocker.detail}
-                </span>
+                <span className="font-mono text-sm break-all text-ink-muted">{blocker.detail}</span>
               </li>
             ))}
           </ul>

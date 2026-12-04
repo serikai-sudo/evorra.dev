@@ -3,6 +3,7 @@
 import { Alert } from "@mcpshield/ui/components/alert";
 import { Button } from "@mcpshield/ui/components/button";
 import { Field, Input } from "@mcpshield/ui/components/field";
+import { PasswordInput } from "@mcpshield/ui/components/password-input";
 import type { JSX } from "react";
 import { useActionState } from "react";
 
@@ -39,10 +40,9 @@ export function SignInForm(): JSX.Element {
       </Field>
       <Field label="Password" required>
         {(control) => (
-          <Input
+          <PasswordInput
             {...control}
             name="password"
-            type="password"
             autoComplete="current-password"
             maxLength={1024}
           />
@@ -96,10 +96,9 @@ export function SignUpForm(): JSX.Element {
       </Field>
       <Field label="Password (12 or more characters)" required>
         {(control) => (
-          <Input
+          <PasswordInput
             {...control}
             name="password"
-            type="password"
             autoComplete="new-password"
             minLength={12}
             maxLength={1024}

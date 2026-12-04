@@ -8,8 +8,7 @@ import { readSession } from "@/lib/session";
 
 /** What the button shows after a press. `recorded` is absent: the action redirects on it. */
 export type ProposeSampleState =
-  | { readonly status: "idle" }
-  | Exclude<ProposeOutcome, { readonly status: "recorded" }>;
+  { readonly status: "idle" } | Exclude<ProposeOutcome, { readonly status: "recorded" }>;
 
 /**
  * "Propose the built-in sample policy": one press, no rule to type and no model to connect.

@@ -33,6 +33,7 @@ export {
 } from "./components/field";
 export { MetricTile } from "./components/metric-tile";
 export { MonoLabel } from "./components/mono-label";
+export { PasswordInput } from "./components/password-input";
 export { highestRole, ROLE_ORDER, RoleChip, type OperatorRoleName } from "./components/role-chip";
 export { Section } from "./components/section";
 export { StarField } from "./components/star-field";

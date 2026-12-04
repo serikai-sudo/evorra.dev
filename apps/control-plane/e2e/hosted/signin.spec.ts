@@ -30,21 +30,37 @@ test.beforeEach(async ({ request }) => {
   await request.get(`${FAKE}/__reset`);
 });
 
-test("the sign in page offers Google and self signup, and still asks operators for both factors", async ({
+test("the sign in page asks which door first, and the email door is the operator form", async ({
   page,
 }) => {
   await page.goto("/signin");
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   await expect(page.getByText(HOSTED_COPY, { exact: true })).toBeVisible();
+  // All three ways in are offered at once, and none of them is a password field yet.
   await expect(page.getByTestId("google-sign-in")).toHaveText("Continue with Google");
   await expect(page.getByRole("link", { name: "Create an account" })).toHaveAttribute(
     "href",
     "/signin/signup",
   );
-  // The operator path is the same form as before.
+  await expect(page.getByRole("button", { name: "Sign in with email" })).toBeVisible();
+  await expect(page.getByLabel("Work email")).toHaveCount(0);
+
+  // The operator path is the same form as before, one click in.
+  await page.getByRole("button", { name: "Sign in with email" }).click();
   await expect(page.getByLabel("Work email")).toBeVisible();
   await expect(page.getByLabel("Password")).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue to two-factor" })).toBeVisible();
+  // The password is hidden until asked for, and the toggle is a button, not a second field.
+  await expect(page.getByLabel("Password")).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(page.getByLabel("Password")).toHaveAttribute("type", "text");
+  await expect(page.getByRole("button", { name: "Hide password" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Back, and the choice is there again: nothing was navigated.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("button", { name: "Sign in with email" })).toBeVisible();
   await expect(page.getByTestId("sign-in-problem")).toHaveCount(0);
 });
 

@@ -7,12 +7,15 @@ import { BrandMark } from "@/components/nav-icons";
 const CLAIMS = ["MFA", "RBAC", "AIR-GAPPED", "FOUR-EYES"];
 
 /**
- * The photo and the gradient over it. One CSS background, not an image component: nothing is
- * optimised or fetched at build time, which an air-gapped install cannot do, and if the file is
- * missing the `bg-cosmos-bg` colour under it is what shows, with the same white text on it.
+ * The blue, drawn in CSS. Three layers and no image: there is no file to ship, nothing to fetch
+ * and nothing to miss, which is what an air-gapped install wants, and the two soft lights are the
+ * accent of the palette rather than a photo that no longer matches it. `bg-cosmos-bg` stays under
+ * it as the flat colour, so a browser that drops the gradient still gets white text on dark blue.
  */
 const COSMOS =
-  "linear-gradient(135deg, rgba(10, 27, 51, 0.72), rgba(12, 64, 102, 0.55)), url(/auth-cosmos.jpg)";
+  "radial-gradient(1100px 520px at 12% 8%, rgba(14,134,219,0.30), transparent 62%)," +
+  "radial-gradient(820px 520px at 88% 92%, rgba(10,78,128,0.50), transparent 60%)," +
+  "linear-gradient(160deg, #0a1b33 0%, #0a2340 55%, #0c2c4d 100%)";
 
 /**
  * The left half of the sign-in pages. Server-rendered; nothing here changes with the mode.
