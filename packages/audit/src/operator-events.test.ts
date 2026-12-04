@@ -8,6 +8,7 @@ import { AuditError } from "./errors";
 import { prepareEvent, storedPayload } from "./event";
 import { computeEventHash, genesisHash } from "./hash";
 import { buildOperatorEvent, operatorRequestId, recordOperatorAction } from "./operator-events";
+import { buildChain } from "./test-chain";
 import type { AuditEvent, AuditRecord, AuditSink, OperatorEvent } from "./types";
 import { checkChainSegment, type ChainRow } from "./verify";
 
@@ -239,6 +240,250 @@ describe("operator events: in the chain beside agent events", () => {
     };
     const segment = checkChainSegment([tampered], { nextSequence: 1n, prevHash: genesisHash() });
     expect(segment.hardBreak?.reason).toBe("column_mismatch");
+  });
+});
+
+describe("account events: who may sign in at all", () => {
+  const ADMIN = "director@bank.example";
+  const MEMBER = "newcomer@bank.example";
+
+  function invited(overrides: Record<string, unknown> = {}): OperatorEvent {
+    return buildOperatorEvent({
+      kind: "operator_invited",
+      operatorSub: ADMIN,
+      subjectSub: MEMBER,
+      roles: ["operator"],
+      outcome: "success",
+      now: () => FIXED,
+      ...overrides,
+    });
+  }
+
+  it("builds each kind with exactly the fields its shape declares", () => {
+    const withRoles = ["kind", "operatorSub", "outcome", "requestId", "roles", "subjectSub"];
+    expect(Object.keys(invited()).sort()).toEqual([...withRoles, "timestamp"].sort());
+    expect(Object.keys(invited({ kind: "operator_activated" })).sort()).toEqual(
+      [...withRoles, "timestamp"].sort(),
+    );
+    const changed = invited({
+      kind: "role_changed",
+      roles: undefined,
+      fromRoles: ["reviewer"],
+      toRoles: ["operator"],
+    });
+    expect(Object.keys(changed).sort()).toEqual(
+      [
+        "fromRoles",
+        "kind",
+        "operatorSub",
+        "outcome",
+        "requestId",
+        "subjectSub",
+        "timestamp",
+        "toRoles",
+      ].sort(),
+    );
+    const deactivated = invited({ kind: "operator_deactivated", roles: undefined });
+    expect(Object.keys(deactivated).sort()).toEqual(
+      ["kind", "operatorSub", "outcome", "requestId", "subjectSub", "timestamp"].sort(),
+    );
+  });
+
+  it("canonicalizes with a null tool column, naming actor and subject", () => {
+    const prepared = prepareEvent(invited());
+    expect(prepared.columns.toolName).toBeNull();
+    expect(prepared.columns.eventType).toBe("operator_invited");
+    expect(JSON.parse(prepared.canonical)).toEqual({
+      kind: "operator_invited",
+      operatorSub: ADMIN,
+      outcome: "success",
+      requestId: prepared.columns.requestId,
+      roles: ["operator"],
+      subjectSub: MEMBER,
+      timestamp: new Date(FIXED).toISOString(),
+    });
+    const stored = storedPayload(prepared, new Date(FIXED + 5));
+    expect(computeEventHash(genesisHash(), stored.payload)).toHaveLength(32);
+  });
+
+  it("records a self-activation, where the actor is the subject", () => {
+    // The invitee activates their own account from the one-time link, so both names are theirs.
+    const prepared = prepareEvent(
+      invited({ kind: "operator_activated", operatorSub: MEMBER, roles: ["reviewer"] }),
+    );
+    expect(prepared.columns.eventType).toBe("operator_activated");
+    expect(prepared.columns.toolName).toBeNull();
+  });
+
+  it("keeps both sides of a role change, so a demotion is not read as a promotion", () => {
+    const changed = invited({
+      kind: "role_changed",
+      roles: undefined,
+      fromRoles: ["reviewer"],
+      toRoles: ["operator"],
+    });
+    expect(JSON.parse(prepareEvent(changed).canonical)).toMatchObject({
+      fromRoles: ["reviewer"],
+      toRoles: ["operator"],
+    });
+  });
+
+  // Structure is `buildOperatorEvent`'s job: a field belonging to another kind is refused rather
+  // than dropped, because a caller that passed one believes it was recorded.
+  it.each([
+    ["no subject at all", { subjectSub: undefined }],
+    ["an empty subject", { subjectSub: "" }],
+    ["a subject that is not a string", { subjectSub: 42 }],
+    ["no roles on an invitation", { roles: undefined }],
+    ["an unknown role", { roles: ["superuser"] }],
+    ["a duplicate role", { roles: ["operator", "operator"] }],
+    ["an empty role list", { roles: [] }],
+    ["four roles", { roles: ["reviewer", "operator", "admin", "reviewer"] }],
+    ["roles that are not an array", { roles: "operator" }],
+    ["a policy version on an account action", { versionNumber: 7, irHash: "a".repeat(32) }],
+    [
+      "a role change where only one side is named",
+      { kind: "role_changed", roles: undefined, fromRoles: ["reviewer"] },
+    ],
+    [
+      "a role change that also names a flat role list",
+      { kind: "role_changed", fromRoles: ["reviewer"], toRoles: ["operator"] },
+    ],
+    ["a deactivation that names roles", { kind: "operator_deactivated" }],
+  ])("refuses %s", (_label, overrides) => {
+    expect(() => invited(overrides)).toThrow("invalid_event");
+  });
+
+  it("refuses an account field on a login or a policy action", () => {
+    expect(() =>
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: ADMIN,
+        subjectSub: MEMBER,
+        outcome: "success",
+        now: () => FIXED,
+      }),
+    ).toThrow("invalid_event");
+    expect(() => operatorEvent({ subjectSub: MEMBER } as never)).toThrow("invalid_event");
+  });
+
+  // Form is the schema's job: the subject is spelled the one way the whole system spells an
+  // identity, because the trail is read by matching those strings against each other.
+  it.each([
+    ["an uppercase subject", "Newcomer@bank.example"],
+    ["a decomposed subject", "café@bank.example"],
+    ["a bidi override in the subject", "new‮comer@bank.example"],
+    ["a zero-width space in the subject", "new​comer@bank.example"],
+    ["something that is not an address", "newcomer"],
+  ])("refuses %s", (_label, subjectSub) => {
+    // It passes the structural check and is stopped by the schema, like `operatorSub`.
+    expect(() => prepareEvent(invited({ subjectSub }))).toThrow("invalid_event");
+  });
+
+  it("accepts the canonical spelling of an accented subject", () => {
+    const composed = "café@bank.example";
+    expect(prepareEvent(invited({ subjectSub: composed })).columns.eventType).toBe(
+      "operator_invited",
+    );
+  });
+
+  it("has no field for the invitation link, the password or the seed", () => {
+    for (const extra of [
+      { claimToken: "7f3a9b2e" },
+      { link: "https://acme.evorra.app/claim/7f3a9b2e" },
+      { password: "correct horse battery staple" },
+      { totpSecret: "JBSWY3DPEHPK3PXP" },
+    ]) {
+      expect(() => prepareEvent({ ...invited(), ...extra }), JSON.stringify(extra)).toThrow(
+        "invalid_event",
+      );
+    }
+  });
+
+  // The writer calls `prepareEvent`, not `buildOperatorEvent`: a caller can hand-build a record
+  // and pass it to `record()` directly, so the schema is what actually keeps the chain clean.
+  // These go straight at it, with no help from the builder's own checks.
+  it.each([
+    ["an empty role list", { roles: [] }],
+    ["four roles", { roles: ["reviewer", "operator", "admin", "reviewer"] }],
+    ["a duplicate role", { roles: ["operator", "operator"] }],
+    ["an unknown role", { roles: ["superuser"] }],
+    ["roles that are not an array", { roles: "operator" }],
+    ["no subject", { subjectSub: undefined }],
+    ["a subject that is not a string", { subjectSub: 42 }],
+  ])("refuses %s even when the builder is bypassed", (_label, overrides) => {
+    expect(() => prepareEvent({ ...invited(), ...overrides })).toThrow("invalid_event");
+  });
+
+  it("refuses a hand-built role change or deactivation of the wrong shape", () => {
+    const base = {
+      ...invited({
+        kind: "role_changed",
+        roles: undefined,
+        fromRoles: ["reviewer"],
+        toRoles: ["operator"],
+      }),
+    };
+    // One side only.
+    expect(() => prepareEvent({ ...base, toRoles: undefined })).toThrow("invalid_event");
+    // A flat role list alongside the two sides.
+    expect(() => prepareEvent({ ...base, roles: ["operator"] })).toThrow("invalid_event");
+    // A deactivation carries no roles at all.
+    const closed = invited({ kind: "operator_deactivated", roles: undefined });
+    expect(() => prepareEvent({ ...closed, roles: ["operator"] })).toThrow("invalid_event");
+    // And the well-formed originals still pass, so the refusals above are about the defect.
+    expect(prepareEvent(base).columns.eventType).toBe("role_changed");
+    expect(prepareEvent(closed).columns.eventType).toBe("operator_deactivated");
+  });
+
+  it("links into the one chain beside policy and agent records", () => {
+    const agent: AuditEvent = {
+      kind: "authorize",
+      requestId: "11111111-2222-4333-8444-555555555555",
+      toolName: "credit-dossier-read",
+      decision: "allow",
+      reasons: ["permit-0001"],
+      agentId: "credit-bot",
+      timestamp: new Date(FIXED + 3_000),
+    };
+    const at = (offset: number) => () => FIXED + offset;
+    const mixed: readonly AuditRecord[] = [
+      operatorEvent({ kind: "policy_proposed", versionNumber: 7, now: at(1_000) }),
+      invited({ now: at(2_000) }),
+      agent,
+      invited({ kind: "operator_activated", operatorSub: MEMBER, now: at(4_000) }),
+      invited({
+        kind: "role_changed",
+        roles: undefined,
+        fromRoles: ["operator"],
+        toRoles: ["reviewer"],
+        now: at(5_000),
+      }),
+      invited({ kind: "operator_deactivated", roles: undefined, now: at(6_000) }),
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: ADMIN,
+        outcome: "success",
+        now: at(7_000),
+      }),
+    ];
+
+    const rows = buildChain(mixed);
+    const segment = checkChainSegment(rows, { nextSequence: 1n, prevHash: genesisHash() });
+    expect(segment.hardBreak).toBeUndefined();
+    expect(segment.checked).toBe(7);
+    expect(rows.map((row) => row.eventType)).toEqual([
+      "policy_proposed",
+      "operator_invited",
+      "authorize",
+      "operator_activated",
+      "role_changed",
+      "operator_deactivated",
+      "operator_login",
+    ]);
+    // Only the agent row names a tool; the six operator rows carry NULL, as the CHECK of
+    // migration 0007 requires of them.
+    expect(rows.filter((row) => row.toolName === null)).toHaveLength(6);
   });
 });
 
