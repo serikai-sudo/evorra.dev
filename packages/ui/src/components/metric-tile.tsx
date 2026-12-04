@@ -23,22 +23,20 @@ export function MetricTile({
 }): ReactNode {
   return (
     <Card className={cn("px-5 py-4", className)} padded={false}>
-      <div className="text-[11.5px] font-medium tracking-[0.02em] text-ink-soft uppercase">
-        {label}
-      </div>
+      <div className="text-label font-medium text-ink-soft uppercase">{label}</div>
       <div
         className={cn(
-          "mt-2 font-display text-[26px] leading-none font-bold tabular-nums",
+          "mt-2 font-display text-h2 font-bold tabular-nums",
           tone === "ink" && "text-ink-strong",
           tone === "accent" && "text-accent",
-          tone === "ok" && "text-ok-fg",
+          tone === "ok" && "text-success-fg",
           tone === "err" && "text-err-fg",
         )}
       >
         {value}
       </div>
       {hint === undefined ? null : (
-        <div className="mt-1.5 font-mono text-[11.5px] text-ink-dim">{hint}</div>
+        <div className="mt-1.5 font-mono text-sm text-ink-dim">{hint}</div>
       )}
     </Card>
   );

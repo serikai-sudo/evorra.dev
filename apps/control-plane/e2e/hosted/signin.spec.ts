@@ -170,8 +170,9 @@ test("the sign up form with no register behind it creates nobody and says so", a
   await page.getByLabel("Work email").fill("newcomer@demo.example");
   await page.getByLabel("Password (12 or more characters)").fill("a long enough password");
   await page.getByRole("button", { name: "Create account" }).click();
+  // Plain words for the person at the form: no key names, no variable names.
   await expect(page.getByTestId("sign-in-problem")).toHaveText(
-    "This deployment cannot sign anyone in. Its operator keys are missing or malformed.",
+    "Sign-in is switched off on this deployment: it is not fully set up yet. Ask the administrator who runs it.",
   );
   await expect(page).toHaveURL(/\/signin\/signup$/u);
   expect(

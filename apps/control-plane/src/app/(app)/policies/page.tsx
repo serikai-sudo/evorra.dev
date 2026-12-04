@@ -1,12 +1,15 @@
+import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill, type StatusTone } from "@mcpshield/ui/components/status-pill";
+import { TableScroll } from "@mcpshield/ui/components/table-scroll";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
+import { Unavailable } from "@/components/unavailable";
 import { getBackend, type DeployedPolicy } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
 import {
@@ -68,7 +71,7 @@ export default async function PoliciesPage(): Promise<JSX.Element> {
             {mayWrite ? (
               <Link
                 href="/policies/new"
-                className="rounded-lg bg-accent px-4 py-2 text-[13.5px] font-medium text-beige-surface hover:bg-accent-strong"
+                className={buttonClassName({ variant: "primary", size: "sm" })}
               >
                 + New policy
               </Link>
@@ -77,25 +80,17 @@ export default async function PoliciesPage(): Promise<JSX.Element> {
         }
       />
 
-      <div className="px-10 py-8">
-        {loaded.source === "unavailable" ? <Unavailable /> : <Register policies={loaded.data} />}
+      <div className="px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
+        {loaded.source === "unavailable" ? (
+          <Unavailable title="The policy register is unavailable" reason={loaded.reason}>
+            It shows nothing rather than sample policies: a list of rules your bank never approved
+            would be worse than an empty one.
+          </Unavailable>
+        ) : (
+          <Register policies={loaded.data} />
+        )}
       </div>
     </>
-  );
-}
-
-function Unavailable(): JSX.Element {
-  return (
-    <Card>
-      <h2 className="font-display text-[18px] font-semibold text-ink-strong">
-        The policy register is unavailable
-      </h2>
-      <p className="mt-2 max-w-[70ch] text-[14px] text-ink-muted">
-        This screen reads `policy_versions`, and the database is either not configured or did not
-        answer. It shows nothing rather than sample policies: a list of rules your bank never
-        approved would be worse than an empty one.
-      </p>
-    </Card>
   );
 }
 
@@ -120,73 +115,73 @@ function Register({ policies }: { readonly policies: readonly PolicySummary[] })
 
       {policies.length === 0 ? (
         <Card className="mt-8">
-          <h2 className="font-display text-[18px] font-semibold text-ink-strong">
-            No policies yet
-          </h2>
-          <p className="mt-2 max-w-[70ch] text-[14px] text-ink-muted">
+          <h2 className="font-display text-h3 font-semibold text-ink-strong">No policies yet</h2>
+          <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
             The register is empty. A policy appears here once an operator compiles a rule and
             proposes it, and it becomes approved once a second operator signs it off.
           </p>
         </Card>
       ) : (
         <Card className="mt-8 overflow-hidden" padded={false}>
-          <table className="w-full border-collapse text-left">
-            <caption className="sr-only">Policy versions, newest first</caption>
-            <thead>
-              <tr className="border-b border-beige-line bg-beige-bg text-[11.5px] tracking-[0.04em] text-ink-soft uppercase">
-                <th scope="col" className="px-5 py-3 font-medium">
-                  Policy
-                </th>
-                <th scope="col" className="px-5 py-3 font-medium">
-                  Status
-                </th>
-                <th scope="col" className="px-5 py-3 font-medium">
-                  Last gate
-                </th>
-                <th scope="col" className="px-5 py-3 font-medium">
-                  Version
-                </th>
-                <th scope="col" className="px-5 py-3 font-medium">
-                  Updated
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {policies.map((policy) => (
-                <tr
-                  key={policy.versionNumber}
-                  data-testid="policy-row"
-                  data-status={policy.status}
-                  className="border-b border-beige-line-soft last:border-b-0 hover:bg-beige-bg"
-                >
-                  <td className="px-5 py-4">
-                    <Link
-                      href={`/policies/${String(policy.versionNumber)}`}
-                      className="font-medium text-ink-strong hover:text-accent"
-                    >
-                      {policy.name}
-                    </Link>
-                    <MonoLabel className="mt-1 normal-case">
-                      ir-{policy.irHashPrefix} · by {policy.authorSub}
-                    </MonoLabel>
-                  </td>
-                  <td className="px-5 py-4">
-                    <StatusPill tone={POLICY_STATUS_TONE[policy.status]}>
-                      {POLICY_STATUS_LABEL[policy.status]}
-                    </StatusPill>
-                  </td>
-                  {/* No run is recorded against a version, so this column has nothing to say. */}
-                  <td className="px-5 py-4 font-mono text-[12.5px] text-ink-dim">not recorded</td>
-                  <td className="px-5 py-4 font-mono text-[12.5px] text-ink-muted">
-                    #{policy.versionNumber}
-                  </td>
-                  <td className="px-5 py-4 font-mono text-[12.5px] text-ink-muted">
-                    {utcInstant(policy.approvedAt)}
-                  </td>
+          <TableScroll label="Policy versions">
+            <table className="w-full border-collapse text-left">
+              <caption className="sr-only">Policy versions, newest first</caption>
+              <thead>
+                <tr className="border-b border-line bg-surface-2 text-label text-ink-soft uppercase">
+                  <th scope="col" className="px-5 py-3 font-medium">
+                    Policy
+                  </th>
+                  <th scope="col" className="px-5 py-3 font-medium">
+                    Status
+                  </th>
+                  <th scope="col" className="px-5 py-3 font-medium">
+                    Last gate
+                  </th>
+                  <th scope="col" className="px-5 py-3 font-medium">
+                    Version
+                  </th>
+                  <th scope="col" className="px-5 py-3 font-medium">
+                    Updated
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {policies.map((policy) => (
+                  <tr
+                    key={policy.versionNumber}
+                    data-testid="policy-row"
+                    data-status={policy.status}
+                    className="border-b border-line-soft last:border-b-0 hover:bg-surface-2"
+                  >
+                    <td className="px-5 py-4">
+                      <Link
+                        href={`/policies/${String(policy.versionNumber)}`}
+                        className="rounded text-body font-medium text-ink-strong hover:text-accent"
+                      >
+                        {policy.name}
+                      </Link>
+                      <MonoLabel className="mt-1 normal-case">
+                        ir-{policy.irHashPrefix} · by {policy.authorSub}
+                      </MonoLabel>
+                    </td>
+                    <td className="px-5 py-4">
+                      <StatusPill tone={POLICY_STATUS_TONE[policy.status]}>
+                        {POLICY_STATUS_LABEL[policy.status]}
+                      </StatusPill>
+                    </td>
+                    {/* No run is recorded against a version, so this column has nothing to say. */}
+                    <td className="px-5 py-4 font-mono text-sm text-ink-dim">not recorded</td>
+                    <td className="px-5 py-4 font-mono text-sm text-ink-muted">
+                      #{policy.versionNumber}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-sm whitespace-nowrap text-ink-muted">
+                      {utcInstant(policy.approvedAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
         </Card>
       )}
     </>

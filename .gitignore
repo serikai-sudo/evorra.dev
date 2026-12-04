@@ -31,3 +31,6 @@ pnpm-debug.log*
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# local review notes, never committed
+auth-review.md

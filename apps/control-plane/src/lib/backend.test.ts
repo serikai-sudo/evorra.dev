@@ -11,6 +11,11 @@ import type { readOperators } from "./operators";
 
 const DATABASE = { kind: "present", value: "postgres://u:p@127.0.0.1:5432/d" } as const;
 
+/** The three honest answers a loader gives when it has no data, each naming why. */
+const NOT_CONFIGURED = { source: "unavailable", reason: "not_configured" } as const;
+const MISCONFIGURED = { source: "unavailable", reason: "misconfigured" } as const;
+const DID_NOT_ANSWER = { source: "unavailable", reason: "did_not_answer" } as const;
+
 /** An audit store whose reads fail or never settle: no database and no network in unit tests. */
 function failingStore(behaviour: "throws" | "hangs"): AuditStore {
   const fail = () =>
@@ -71,24 +76,25 @@ describe("loaders", () => {
   it("never answer the policy list from a fixture", async () => {
     // The register exists, so there is nothing to stand in for it. An unconfigured database is
     // a screen that says so, not a screen showing rules the bank never approved.
-    await expect(demo.policies()).resolves.toEqual({ source: "unavailable" });
+    await expect(demo.policies()).resolves.toEqual(NOT_CONFIGURED);
     const broken = createBackend({ database: { kind: "invalid" } });
-    await expect(broken.policies()).resolves.toEqual({ source: "unavailable" });
+    await expect(broken.policies()).resolves.toEqual(MISCONFIGURED);
   });
 
   it("never answer one version from a fixture either", async () => {
-    await expect(demo.policy(1)).resolves.toEqual({ source: "unavailable" });
+    await expect(demo.policy(1)).resolves.toEqual(NOT_CONFIGURED);
     const broken = createBackend({ database: { kind: "invalid" } });
-    await expect(broken.policy(1)).resolves.toEqual({ source: "unavailable" });
+    await expect(broken.policy(1)).resolves.toEqual(MISCONFIGURED);
   });
 
   it("never answer the decisions or the audit head from a fixture", async () => {
     // The chain exists, and a fingerprint nobody computed, shown where an operator checks whether
     // the log was tampered with, is the worst possible place for demo data.
-    for (const backend of [demo, createBackend({ database: { kind: "invalid" } })]) {
-      await expect(backend.decisions()).resolves.toEqual({ source: "unavailable" });
-      await expect(backend.auditHead()).resolves.toEqual({ source: "unavailable" });
-    }
+    await expect(demo.decisions()).resolves.toEqual(NOT_CONFIGURED);
+    await expect(demo.auditHead()).resolves.toEqual(NOT_CONFIGURED);
+    const broken = createBackend({ database: { kind: "invalid" } });
+    await expect(broken.decisions()).resolves.toEqual(MISCONFIGURED);
+    await expect(broken.auditHead()).resolves.toEqual(MISCONFIGURED);
   });
 
   it("parses route ids strictly", () => {
@@ -102,7 +108,7 @@ describe("loaders", () => {
 describe("audit head", () => {
   it("is unavailable with no database, and never a fingerprint nobody computed", async () => {
     const backend = createBackend({ database: { kind: "absent" } });
-    expect(await backend.auditHead()).toEqual({ source: "unavailable" });
+    expect(await backend.auditHead()).toEqual(NOT_CONFIGURED);
     // `verifyAudit` still answers `demo` here: it is the one place where saying "there is nothing
     // real to verify" is the whole message, and the screen renders it as unavailable.
     expect(await backend.verifyAudit()).toEqual({ status: "demo" });
@@ -110,7 +116,7 @@ describe("audit head", () => {
 
   it("is unavailable, not the fixture, when the configuration is invalid", async () => {
     const backend = createBackend({ database: { kind: "invalid" } });
-    expect(await backend.auditHead()).toEqual({ source: "unavailable" });
+    expect(await backend.auditHead()).toEqual(MISCONFIGURED);
     expect(await backend.verifyAudit()).toEqual({ status: "unavailable" });
   });
 
@@ -119,7 +125,7 @@ describe("audit head", () => {
       database: DATABASE,
       openAuditStore: () => failingStore("throws"),
     });
-    expect(await backend.auditHead()).toEqual({ source: "unavailable" });
+    expect(await backend.auditHead()).toEqual(DID_NOT_ANSWER);
     expect(await backend.verifyAudit()).toEqual({ status: "unavailable" });
   });
 
@@ -129,7 +135,7 @@ describe("audit head", () => {
       openAuditStore: () => failingStore("hangs"),
     });
     const started = performance.now();
-    expect(await backend.auditHead()).toEqual({ source: "unavailable" });
+    expect(await backend.auditHead()).toEqual(DID_NOT_ANSWER);
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
@@ -282,13 +288,13 @@ describe("one version of the register", () => {
     });
     await expect(
       backendReading(() => Promise.reject(new Error("connect ECONNREFUSED"))).policy(9),
-    ).resolves.toEqual({ source: "unavailable" });
+    ).resolves.toEqual(DID_NOT_ANSWER);
   });
 
   it("gives up rather than hang a page on a read that never settles", async () => {
     await expect(
       backendReading(() => new Promise<never>(() => undefined)).policy(1),
-    ).resolves.toEqual({ source: "unavailable" });
+    ).resolves.toEqual(DID_NOT_ANSWER);
   }, 10_000);
 
   it("names the live server only when it is enforcing this version's IR", async () => {
@@ -383,13 +389,13 @@ describe("the decisions the screen reads", () => {
         database: DATABASE,
         readDecisions: () => Promise.reject(new Error("connect ECONNREFUSED")),
       }).decisions(),
-    ).resolves.toEqual({ source: "unavailable" });
+    ).resolves.toEqual(DID_NOT_ANSWER);
     await expect(
       createBackend({
         database: DATABASE,
         readDecisions: () => new Promise<never>(() => undefined),
       }).decisions(),
-    ).resolves.toEqual({ source: "unavailable" });
+    ).resolves.toEqual(DID_NOT_ANSWER);
   }, 10_000);
 
   it("answers an empty chain as empty, not as unavailable", async () => {
@@ -456,9 +462,12 @@ describe("who may change a policy", () => {
   it("is unavailable with no database, and never a sample team", async () => {
     // A made-up person beside a role that may change a bank's policy is the worst demo data in
     // the product, so this loader has no fixture branch at all.
-    for (const database of [{ kind: "absent" }, { kind: "invalid" }] as const) {
-      expect(await createBackend({ database }).operators()).toEqual({ source: "unavailable" });
-    }
+    expect(await createBackend({ database: { kind: "absent" } }).operators()).toEqual(
+      NOT_CONFIGURED,
+    );
+    expect(await createBackend({ database: { kind: "invalid" } }).operators()).toEqual(
+      MISCONFIGURED,
+    );
   });
 
   it("is unavailable when the read fails or hangs, and says nothing more", async () => {
@@ -466,13 +475,13 @@ describe("who may change a policy", () => {
       database: DATABASE,
       readOperators: () => Promise.reject(new Error("relation operator_accounts does not exist")),
     });
-    expect(await throwing.operators()).toEqual({ source: "unavailable" });
+    expect(await throwing.operators()).toEqual(DID_NOT_ANSWER);
 
     const hanging = createBackend({
       database: DATABASE,
       readOperators: () => new Promise(() => undefined),
     });
-    expect(await hanging.operators()).toEqual({ source: "unavailable" });
+    expect(await hanging.operators()).toEqual(DID_NOT_ANSWER);
   });
 
   it("answers an empty register as empty rather than as unavailable", async () => {

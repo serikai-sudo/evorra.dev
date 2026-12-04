@@ -2,7 +2,10 @@ import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 
-/** A section label in the mono face: small, spaced, upper case. */
+/**
+ * A section label in the mono face: the `label` step of the scale, spaced, upper case. For the
+ * name of a block, never for data: data uses `sm` or larger.
+ */
 export function MonoLabel({
   children,
   className,
@@ -16,8 +19,8 @@ export function MonoLabel({
   return (
     <div
       className={cn(
-        "font-mono text-[12px] tracking-[0.06em] uppercase",
-        tone === "page" ? "text-ink-dim" : "text-cosmos-text-dim",
+        "font-mono text-label uppercase",
+        tone === "page" ? "text-ink-soft" : "text-cosmos-text-muted",
         className,
       )}
     >

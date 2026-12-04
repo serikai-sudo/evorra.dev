@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): JSX.Element {
   return (
     <html lang="en">
-      <body className="flex min-h-screen flex-col bg-beige-page font-body text-ink antialiased">
+      <body className="flex min-h-screen flex-col bg-page font-body text-body text-ink antialiased">
         {children}
       </body>
     </html>

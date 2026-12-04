@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import { useActionState, type JSX } from "react";
 import { useFormStatus } from "react-dom";
 
@@ -24,15 +25,9 @@ const REFUSAL: Readonly<Record<string, string>> = {
 function BuildButton(): JSX.Element {
   const { pending } = useFormStatus();
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      aria-busy={pending}
-      data-testid="build-passport"
-      className="cursor-pointer rounded-lg bg-accent px-4 py-2 text-[13.5px] font-semibold text-beige-surface hover:bg-accent-strong disabled:cursor-default disabled:opacity-70"
-    >
+    <Button type="submit" size="sm" loading={pending} data-testid="build-passport">
       {pending ? "Running the attacks…" : "Build the report"}
-    </button>
+    </Button>
   );
 }
 
@@ -42,7 +37,7 @@ export function PassportBuild(): JSX.Element {
     <form action={build} className="flex flex-col items-end gap-1.5">
       <BuildButton />
       {state.status === "idle" || state.status === "built" ? null : (
-        <p role="alert" data-testid="build-result" className="text-right text-xs text-err-fg">
+        <p role="alert" data-testid="build-result" className="text-right text-sm text-err-fg">
           {state.status === "forbidden"
             ? "This session may read the report but not produce one."
             : // The code names the step that refused; the sentence is for the ones worth a word.

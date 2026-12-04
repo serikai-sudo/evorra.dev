@@ -3,74 +3,82 @@
  * Import via `@mcpshield/ui/styles/index.css` after `@import "tailwindcss";`.
  *
  * The palette is deny-by-default: `--color-*: initial` removes Tailwind's default colors, so only
- * the design's colors exist as utilities (`bg-beige-page`, `text-ink-muted`, `bg-accent`, ...).
- * A color that is not declared here cannot be used by a class name, which is why every new shade
- * has to be added rather than written inline.
+ * the design's colors exist as utilities (`bg-page`, `text-ink-muted`, `bg-accent`, ...). A color
+ * that is not declared here cannot be used by a class name, which is why every new shade has to
+ * be added rather than written inline. `styles.test.ts` pins the set.
+ *
+ * Violet on white. Every `fg` token passes WCAG AA (4.5:1) on `page`/`surface`, and `ink-dim`, the
+ * dimmest text, is 6.0:1, so there is no "decorative" text colour that fails on a label.
  *
  * There is no dark theme. The dark surfaces in this design are cosmos panels: local blocks with
  * their own token set (`--color-cosmos-*`), not a second theme for the whole page.
+ *
+ * The type scale lives in `typography.css`, next to the faces it sizes.
  */
 
 @theme {
   --color-*: initial;
 
-  /* Beige base. `beige-page` is the page itself; `beige-surface` is every card on top of it. */
-  --color-beige-page: #f2e9db;
-  --color-beige-surface: #fbf6ec;
-  --color-beige-line: #e7dcc8;
-  --color-beige-line-strong: #ddcfb6;
-  --color-beige-line-soft: #efe7d6;
-  /* Wells inside cards, table headers, light text on a dark panel. */
-  --color-beige-bg: #f5eee0;
-  --color-beige-divider: #ede3d1;
+  /* Surfaces. `page` is the page itself; `surface` is every card; `surface-2` the wells inside. */
+  --color-page: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f5ff;
+  --color-line: #ece9f7;
+  --color-line-strong: #ded7f2;
+  --color-line-soft: #f1eefa;
+  --color-divider: #eeeaf8;
 
-  /* Text, from strongest to dimmest. */
-  --color-ink-strong: #1b1526;
-  --color-ink: #2a2338;
-  --color-ink-muted: #5b5068;
-  --color-ink-soft: #7a6e86;
-  --color-ink-dim: #8c7fa8;
+  /* Ink, from strongest to dimmest. All five pass AA on white (ink-dim: 6.0:1). */
+  --color-ink-strong: #1a1530;
+  --color-ink: #2e2745;
+  --color-ink-muted: #4a4360;
+  --color-ink-soft: #5b5274;
+  --color-ink-dim: #6b6388;
 
-  /* Nuclear violet: the one accent. Actions, active navigation, enforced domains. */
+  /* The violet scale behind the accent. Named steps for the rare place the accent needs a shade. */
+  --color-violet-50: #f5f3ff;
+  --color-violet-100: #ede9fe;
+  --color-violet-200: #ddd6fe;
+  --color-violet-300: #c4b5fd;
+  --color-violet-400: #a78bfa;
+  --color-violet-500: #8b5cf6;
+  --color-violet-600: #7c3aed;
+  --color-violet-700: #6d28d9;
+  --color-violet-800: #5b21b6;
+  --color-violet-900: #4c1d95;
+
+  /* The one accent: actions, active navigation, enforced domains. */
   --color-accent: #7c3aed;
   --color-accent-strong: #6d28d9;
-  --color-accent-soft: #f1e7ff;
-  --color-accent-ring: #d8c6f7;
-  --color-accent-glow: rgba(124, 58, 237, 0.45);
+  --color-accent-soft: #f3efff;
+  --color-accent-ring: #a78bfa;
+  /* Addition to the brief's set: text on an accent surface. `white` does not exist (closed palette). */
+  --color-accent-fg: #ffffff;
 
-  /* Cosmos panel: a dark block inside the beige page, never the page background. */
-  --color-cosmos-bg: #0e0a1f;
-  --color-cosmos-bg-deep: #07050f;
-  --color-cosmos-line: #241a45;
-  --color-cosmos-line-strong: #33265c;
-  --color-cosmos-text: #ede7ff;
-  --color-cosmos-text-muted: #b8acd8;
-  --color-cosmos-text-dim: #9a8dc0;
-  --color-cosmos-accent-glow: rgba(157, 92, 255, 0.4);
-  --color-cosmos-star: #b98bff;
-  /* Pass lines inside a verify slab. Green has to stay readable on #0E0A1F. */
-  --color-cosmos-ok: #6fe6b6;
-  --color-cosmos-err: #ff9a8a;
+  /* Semantic states: a text colour that passes AA on white, a tint behind it, a line around it. */
+  --color-success-fg: #047857;
+  --color-success-bg: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-warn-fg: #a65b12;
+  --color-warn-bg: #fff7ed;
+  --color-warn-line: #fed7aa;
+  --color-err-fg: #b42318;
+  --color-err-bg: #fef3f2;
+  --color-err-line: #fecdca;
+  --color-info-fg: #6d28d9;
+  --color-info-bg: #f3efff;
+  --color-info-line: #ddd6fe;
 
-  /* Semantic states. Each is a background plus the text color that belongs on it. */
-  --color-ok-bg: #e6f5ec;
-  --color-ok-fg: #0e6f50;
-  --color-ok-dot: #1ba06a;
-  --color-warn-bg: #f0e7d4;
-  --color-warn-fg: #8a6b1e;
-  --color-err-bg: #f7e1dc;
-  --color-err-fg: #b4342b;
-  --color-info-bg: #e3eeff;
-  --color-info-fg: #2457b8;
-
-  /*
-   * What is left of the first design's palette. One thing still reads it: the rule cards of the
-   * composer, through `rich-text.tsx`. The rest went with the screens that used them — the whole
-   * `night-*` family and `ochre-*` with the evidence terminal card, and `ink-900`/`ink-600` with
-   * the activity stub, which now sits on the shell like every other screen.
-   */
-  --color-swamp-500: #5e7046;
-  --color-brick-500: #b74b3d;
+  /* Cosmos: the dark panel over the auth photo, and the fallback when the photo is missing. */
+  --color-cosmos-bg: #160b33;
+  --color-cosmos-text: #ffffff;
+  --color-cosmos-text-muted: #cfc6ec;
+  --color-cosmos-star: #ffffff;
+  --color-cosmos-line: rgba(255, 255, 255, 0.14);
+  /* Additions to the brief's set: pass/fail lines of a verify slab. `success-fg` is 2.1:1 on the
+     cosmos background, so a slab needs its own light pair (both > 10:1 on #160b33). */
+  --color-cosmos-ok: #6ee7b7;
+  --color-cosmos-err: #fca5a5;
 
   /* Headings. */
   --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -86,10 +94,10 @@
 
 /* Semantic aliases (shadcn conventions) onto the palette. */
 @theme inline {
-  --color-background: var(--color-beige-page);
+  --color-background: var(--color-page);
   --color-foreground: var(--color-ink);
   --color-muted-foreground: var(--color-ink-muted);
-  --color-border: var(--color-beige-line);
+  --color-border: var(--color-line);
 }
 
 @layer base {
@@ -105,9 +113,9 @@
   body {
     color: var(--color-foreground);
     font-family: var(--font-body);
-    /* The design sets type on every block, so the body size is only a floor. */
+    /* `body` of the type scale. Every block sets its own step; this is only the floor. */
     font-size: 14px;
-    line-height: 1.55;
+    line-height: 22px;
   }
 
   h1,
@@ -116,5 +124,15 @@
   h4 {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
+  }
+
+  /*
+   * The focus ring every control gets unless a primitive draws its own (the primitives use the
+   * same colour as a box-shadow ring and switch this outline off). A keyboard user never loses
+   * the cursor on a bare link or a browser-default control.
+   */
+  :focus-visible {
+    outline: 2px solid var(--color-accent-ring);
+    outline-offset: 2px;
   }
 }

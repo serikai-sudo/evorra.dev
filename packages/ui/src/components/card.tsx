@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 
 /**
- * The one surface every panel sits on. A card is lighter than the page behind it, so the page
- * reads as the background and the card as the thing you work with.
+ * The one surface every panel sits on. On a white page a card is told apart by its line and a
+ * faint shadow rather than by a darker page behind it.
  */
 export function Card({
   children,
@@ -19,9 +19,8 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-2xl border border-beige-line bg-beige-surface",
-        "shadow-[0_1px_2px_rgba(27,21,38,0.04),0_10px_26px_rgba(27,21,38,0.03)]",
-        padded && "p-6",
+        "rounded-2xl border border-line bg-surface shadow-sm",
+        padded && "p-5 sm:p-6",
         className,
       )}
     >

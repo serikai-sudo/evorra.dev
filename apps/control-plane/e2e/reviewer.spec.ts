@@ -24,15 +24,28 @@ test("the navigation offers no screen that changes anything", async ({ page }) =
 });
 
 test("the composer is not reachable by its URL either", async ({ page }) => {
+  // A 403 inside the shell, not a bare 404: the screen exists, this role may not use it, and the
+  // page says what the role can do instead of pretending the address is empty.
   const response = await page.goto("/policies/new");
-  expect(response?.status()).toBe(404);
+  expect(response?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Operator access required" }),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page.getByTestId("propose-button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Check and build" })).toHaveCount(0);
 });
 
 test("governance is not reachable by its URL either", async ({ page }) => {
   // A reviewer may read what was approved, on the policy screens. Who may approve, and the button
   // that does it, belong to an operator, and the action checks the role again on the server.
   const response = await page.goto("/governance");
-  expect(response?.status()).toBe(404);
+  expect(response?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Operator access required" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("approve-button")).toHaveCount(0);
+  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
 });
 
 test("the report can be read, but not produced", async ({ page }) => {

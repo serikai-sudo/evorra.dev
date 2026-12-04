@@ -78,18 +78,36 @@ export function NavIcon({ name }: { readonly name: NavIconName }): JSX.Element {
   return <Svg>{SHAPES[name]}</Svg>;
 }
 
-/** The mark in the sidebar header: a bird carrying a star, as the brand uses it. */
-export function BrandMark({ size = 22 }: { readonly size?: number }): JSX.Element {
+/** The two states of the drawer toggle on a narrow screen: three lines, and a cross. */
+export function MenuIcon({ open }: { readonly open: boolean }): JSX.Element {
   return (
     <svg
       aria-hidden="true"
-      width={size}
-      height={size}
+      width={20}
+      height={20}
       viewBox="0 0 24 24"
-      fill="currentColor"
-      stroke="none"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
     >
-      <path d="M2.6 18.4c2.6-3 5-5 7.3-6.2-2 .2-4 1-6 2.4 1.9-2.7 4-4.6 6.3-5.6-1.6-.2-3.2.2-4.8 1.2C7.2 7.6 9 5.9 11 4.6c.5 2.4 1.9 4.2 4 5.3.9.5 1.6 1.1 2.1 1.9.4-.5 1-.9 1.7-1.1l-.5-1.6 1.1 1.2 1.6-.5-1.1 1.2.9 1.4-1.5-.6-1.2 1.1.2-1.6c-.8.2-1.4.6-1.8 1.2-.8 1.3-2.2 2.3-4.2 3-2.3.8-5.3 1.7-9.7 2.9Z" />
+      {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+    </svg>
+  );
+}
+
+/**
+ * The brand mark: a four-point sparkle. `currentColor`, so it is violet on the white shell and
+ * white on the cosmos panel of the sign-in page. The same glyph, on a violet square, is the app
+ * icon in `src/app/icon.svg`.
+ */
+export function BrandMark({ size = 22 }: { readonly size?: number }): JSX.Element {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <path
+        d="M12 2 C12.9 7.9 15.6 10.6 22 12 C15.6 13.4 12.9 16.1 12 22 C11.1 16.1 8.4 13.4 2 12 C8.4 10.6 11.1 7.9 12 2 Z"
+        fill="currentColor"
+      />
     </svg>
   );
 }

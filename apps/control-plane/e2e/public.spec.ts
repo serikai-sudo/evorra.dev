@@ -54,11 +54,39 @@ test("the landing has an agents section and its nav points at this page", async 
 test("the sign in page asks for both factors in order", async ({ page }) => {
   await page.goto("/signin");
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+  // One `h1` on the page: the panel's headline is a paragraph, so a screen reader meets the
+  // page's own title first.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole("complementary", { name: "About evorra" })).toBeVisible();
   await expect(page.getByLabel("Work email")).toBeVisible();
   await expect(page.getByLabel("Password")).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue to two-factor" })).toBeVisible();
   // The second factor is a separate page, so the password form cannot be the whole login.
   await expect(page.getByLabel("Six digit code")).toHaveCount(0);
+  // The page speaks to an operator, not to whoever set the deployment up: no variable names.
+  for (const jargon of ["MCPSHIELD_", "RFC 6238", "audience", "trusted issuers"]) {
+    await expect(page.getByText(jargon, { exact: false }), jargon).toHaveCount(0);
+  }
+});
+
+test("the second factor page carries the same panel, and one h1", async ({ page }) => {
+  // The three auth pages share one layout. Before 2A the TOTP page dropped the panel and the
+  // sign in page put an `h2` before its `h1`.
+  await page.goto("/signin/totp");
+  await expect(page.getByRole("heading", { level: 1, name: "Second factor" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole("complementary", { name: "About evorra" })).toBeVisible();
+  await expect(page.getByLabel("Six digit code")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Verify and sign in" })).toBeVisible();
+});
+
+test("an unknown public address is a styled 404, not the framework's", async ({ page }) => {
+  const response = await page.goto("/no-such-page");
+  expect(response?.status()).toBe(404);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "There is nothing at this address" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
 });
 
 test("in operator mode the sign in page is the operator page: no self service, no Google", async ({

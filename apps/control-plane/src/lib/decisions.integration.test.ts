@@ -377,6 +377,6 @@ describe("the decisions loader over a real chain", () => {
     const loaded = await createBackend({
       database: { kind: "present", value: target.toString() },
     }).decisions();
-    expect(loaded).toEqual({ source: "unavailable" });
+    expect(loaded).toEqual({ source: "unavailable", reason: "did_not_answer" });
   }, 30_000);
 });

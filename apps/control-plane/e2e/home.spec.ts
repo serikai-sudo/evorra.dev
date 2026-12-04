@@ -15,7 +15,8 @@ test("an operator sees every screen framed by the same navigation", async ({ pag
   ]) {
     await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
   }
-  await expect(page.getByText("e2e.operator@bank.example")).toBeVisible();
+  // The address is also the text of its tooltip, so it is addressed by its test id, not by text.
+  await expect(page.getByTestId("operator-email")).toHaveText("e2e.operator@bank.example");
   await expect(page.getByText("admin", { exact: true })).toBeVisible();
 
   await nav.getByRole("link", { name: "Activity", exact: true }).click();

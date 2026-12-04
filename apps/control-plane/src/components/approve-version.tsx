@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import { useActionState, type JSX } from "react";
 
@@ -53,23 +54,21 @@ const TONE: Readonly<Record<Exclude<ApproveState["status"], "idle">, "ok" | "war
 export function ApproveVersion({ versionNumber }: { readonly versionNumber: number }): JSX.Element {
   const [state, action, pending] = useActionState(approvePolicyVersion, IDLE);
   return (
-    <form action={action} className="flex flex-col items-end gap-2">
+    <form action={action} className="flex flex-col gap-2 sm:items-end">
       <input type="hidden" name="versionNumber" value={versionNumber} />
-      <button
+      <Button
         type="submit"
-        disabled={pending || state.status === "approved"}
-        aria-busy={pending}
+        size="sm"
+        loading={pending}
+        disabled={state.status === "approved"}
         data-testid="approve-button"
-        className="cursor-pointer rounded-lg bg-accent px-3.5 py-2 text-[12.5px] font-semibold text-beige-surface hover:bg-accent-strong disabled:cursor-default disabled:opacity-60"
       >
         {pending ? "Signing…" : "Approve"}
-      </button>
+      </Button>
       {state.status === "idle" ? null : (
-        <div data-testid="approve-result" className="flex flex-col items-end gap-1.5">
+        <div data-testid="approve-result" className="flex flex-col gap-1.5 sm:items-end">
           <StatusPill tone={TONE[state.status]}>{state.status.replace(/_/gu, " ")}</StatusPill>
-          <p className="max-w-[34ch] text-right text-[12.5px] leading-snug text-ink-muted">
-            {TEXT[state.status]}
-          </p>
+          <p className="max-w-[34ch] text-sm text-ink-muted sm:text-right">{TEXT[state.status]}</p>
         </div>
       )}
     </form>

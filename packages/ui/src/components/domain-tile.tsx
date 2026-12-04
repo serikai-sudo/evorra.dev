@@ -12,9 +12,9 @@ import { cn } from "../lib/utils";
 export type DomainTone = "proven" | "enforced" | "open";
 
 const TONE: Readonly<Record<DomainTone, string>> = {
-  proven: "border-ok-dot/40 bg-ok-bg text-ok-fg",
+  proven: "border-success-line bg-success-bg text-success-fg",
   enforced: "border-accent-ring bg-accent-soft text-accent-strong",
-  open: "border-beige-line-strong bg-beige-bg text-ink-soft",
+  open: "border-line-strong bg-surface-2 text-ink-soft",
 };
 
 export function DomainTile({
@@ -31,11 +31,9 @@ export function DomainTile({
 }): ReactNode {
   return (
     <div className={cn("rounded-xl border px-3 py-2.5", TONE[tone], className)}>
-      <div className="font-mono text-[11px] tracking-[0.06em] opacity-70">{id}</div>
-      <div className="mt-1 text-[12px] leading-tight font-semibold">{label}</div>
-      <div className="mt-1.5 font-mono text-[10.5px] tracking-[0.05em] uppercase opacity-80">
-        {tone}
-      </div>
+      <div className="font-mono text-label">{id}</div>
+      <div className="mt-1 text-sm leading-tight font-semibold">{label}</div>
+      <div className="mt-1.5 font-mono text-label uppercase">{tone}</div>
     </div>
   );
 }

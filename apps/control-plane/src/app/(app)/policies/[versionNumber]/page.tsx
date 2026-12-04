@@ -1,13 +1,15 @@
 import { Card } from "@mcpshield/ui/components/card";
+import { Fact, Facts } from "@mcpshield/ui/components/facts";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { JSX, ReactNode } from "react";
+import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
+import { Unavailable } from "@/components/unavailable";
 import { getBackend } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
 import {
@@ -25,30 +27,7 @@ export const metadata: Metadata = { title: "Policy version" };
 /** The register and the state of the live server are read per request, never at build time. */
 export const dynamic = "force-dynamic";
 
-function Field({
-  label,
-  children,
-  mono = false,
-}: {
-  readonly label: string;
-  readonly children: ReactNode;
-  readonly mono?: boolean;
-}): JSX.Element {
-  return (
-    <div className="border-b border-beige-line-soft py-3 last:border-b-0 sm:grid sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-4">
-      <dt className="text-[13px] text-ink-muted">{label}</dt>
-      <dd
-        className={
-          mono
-            ? "mt-1 overflow-x-auto font-mono text-[12.5px] break-all text-ink-strong sm:mt-0"
-            : "mt-1 text-[13.5px] text-ink-strong sm:mt-0"
-        }
-      >
-        {children}
-      </dd>
-    </div>
-  );
-}
+const BACK = { label: "Policies", href: "/policies" } as const;
 
 export default async function PolicyVersionPage({
   params,
@@ -73,18 +52,12 @@ export default async function PolicyVersionPage({
   if (loaded.source === "unavailable") {
     return (
       <>
-        <ScreenHeader title={`Version #${String(versionNumber)}`} />
-        <div className="px-10 py-8">
-          <Card>
-            <h2 className="font-display text-[18px] font-semibold text-ink-strong">
-              The policy register is unavailable
-            </h2>
-            <p className="mt-2 max-w-[70ch] text-[14px] text-ink-muted">
-              This screen reads one row of `policy_versions`, and the database is either not
-              configured or did not answer. It shows nothing rather than a version your bank never
-              approved.
-            </p>
-          </Card>
+        <ScreenHeader title={`Version #${String(versionNumber)}`} back={BACK} />
+        <div className="px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
+          <Unavailable title="The policy register is unavailable" reason={loaded.reason}>
+            This screen reads one version of the register. It shows nothing rather than a version
+            your bank never approved.
+          </Unavailable>
         </div>
       </>
     );
@@ -137,6 +110,7 @@ function Detail({
         title={policy.name}
         subtitle={`Version #${String(policy.versionNumber)} of the signed policy register.`}
         mono={`ir-${policy.irHash}`}
+        breadcrumbs={[BACK, { label: `Version #${String(policy.versionNumber)}` }]}
         actions={
           <StatusPill tone={POLICY_STATUS_TONE[policy.status]}>
             {POLICY_STATUS_LABEL[policy.status]}
@@ -144,7 +118,7 @@ function Detail({
         }
       />
 
-      <div className="flex flex-col gap-6 px-10 py-8">
+      <div className="flex flex-col gap-6 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
         <div className="grid gap-4 sm:grid-cols-3">
           <MetricTile
             label="Four eyes"
@@ -179,39 +153,47 @@ function Detail({
           />
         </div>
 
-        <Card className="px-7 py-6">
+        <Card>
           <MonoLabel>The rule, as it was written</MonoLabel>
           {/*
            * The register does not constrain this column, so the text is rendered as text and
            * never as markup, and `policies.ts` strips the invisible characters out of the name.
            * Pre-wrap keeps the operator's own line breaks without letting them become layout.
            */}
-          <p className="mt-3 max-w-[80ch] text-[15px] leading-[1.6] whitespace-pre-wrap text-ink-strong">
+          <p className="mt-3 max-w-[80ch] text-body-lg whitespace-pre-wrap text-ink-strong">
             {policy.requirementText}
           </p>
         </Card>
 
-        <Card className="px-7 py-6">
+        <Card>
           <MonoLabel className="mb-2">What a regulator can match</MonoLabel>
-          <dl>
-            <Field label="Requirement digest" mono>
+          <Facts layout="rows">
+            <Fact label="Requirement digest" mono copy={policy.requirementHash} row>
               {policy.requirementHash}
-            </Field>
-            <Field label="IR address" mono>
+            </Fact>
+            <Fact label="IR address" mono copy={`ir-${policy.irHash}`} row>
               ir-{policy.irHash}
-            </Field>
-            <Field label="Cedar bundle digest" mono>
+            </Fact>
+            <Fact label="Cedar bundle digest" mono copy={policy.bundleDigest} row>
               {policy.bundleDigest}
-            </Field>
-            <Field label="Proposed by">{policy.authorSub}</Field>
-            <Field label="Proposed at">{utcInstant(policy.createdAt)}</Field>
-            <Field label="Approved by">{policy.approverSub ?? "— not yet approved"}</Field>
-            <Field label="Approved at">{utcInstant(policy.approvedAt)}</Field>
-            <Field label="Signing key" mono>
+            </Fact>
+            <Fact label="Proposed by" row>
+              {policy.authorSub}
+            </Fact>
+            <Fact label="Proposed at" row>
+              {utcInstant(policy.createdAt)}
+            </Fact>
+            <Fact label="Approved by" row>
+              {policy.approverSub ?? "— not yet approved"}
+            </Fact>
+            <Fact label="Approved at" row>
+              {utcInstant(policy.approvedAt)}
+            </Fact>
+            <Fact label="Signing key" mono row>
               {policy.signatureKeyId ?? "—"}
-            </Field>
-          </dl>
-          <p className="mt-4 border-t border-beige-line-soft pt-4 text-[13px] leading-[1.55] text-ink-muted">
+            </Fact>
+          </Facts>
+          <p className="mt-4 border-t border-line-soft pt-4 text-sm text-ink-muted">
             The three digests are what a signed policy version covers. The requirement digest is
             computed from the text above, so a regulator holding their own copy of the rule can
             check it matches without this screen handing them the text.
@@ -219,11 +201,11 @@ function Detail({
         </Card>
 
         {policy.signed ? null : (
-          <Card className="px-7 py-6">
-            <h2 className="font-display text-[17px] font-bold text-ink-strong">
+          <Card>
+            <h2 className="font-display text-h3 font-bold text-ink-strong">
               Not approved, so not signed
             </h2>
-            <p className="mt-2 max-w-[75ch] text-[13.5px] leading-[1.55] text-ink-muted">
+            <p className="mt-2 max-w-[75ch] text-body text-ink-muted">
               A version carries a signature only once a second operator approves it, and the
               register refuses an approver who is the author. Approving is a governance action and
               is not on this screen yet.
@@ -231,7 +213,7 @@ function Detail({
             {enforcedWithoutApproval(policy) ? (
               <p
                 data-testid="unapproved-but-enforced"
-                className="mt-3 max-w-[75ch] text-[13.5px] leading-[1.55] text-err-fg"
+                className="mt-3 max-w-[75ch] text-body text-err-fg"
               >
                 The endpoint is already enforcing this version&apos;s rules. In this version it
                 compiles its policy from the application itself and not from the register, so an

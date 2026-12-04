@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import type { JSX } from "react";
 
 import { signOut } from "@/app/signin/actions";
@@ -11,9 +12,9 @@ import { signOut } from "@/app/signin/actions";
 export function SignOutButton(): JSX.Element {
   return (
     <form action={signOut}>
-      <button type="submit" className="text-[12px] text-ink-soft hover:text-ink">
+      <Button type="submit" variant="ghost" size="sm" className="min-h-10">
         Sign out
-      </button>
+      </Button>
     </form>
   );
 }

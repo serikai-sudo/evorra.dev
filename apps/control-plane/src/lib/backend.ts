@@ -36,10 +36,29 @@ import {
  */
 export type FromFixture<T> = { readonly source: "fixture"; readonly data: T };
 
+/**
+ * Why a backend that exists gave no data. Required on every `unavailable`, so no loader can leave
+ * a screen guessing: `not_configured` — the deployment has no such backend set up; `misconfigured`
+ * — it is set up and does not parse; `did_not_answer` — it is set up and the read failed or timed
+ * out. No value of the configuration ever travels with it.
+ */
+export type UnavailableReason = "not_configured" | "misconfigured" | "did_not_answer";
+
+export type Unavailable = { readonly source: "unavailable"; readonly reason: UnavailableReason };
+
 export type Sourced<T> =
-  | FromFixture<T>
-  | { readonly source: "live"; readonly data: T }
-  | { readonly source: "unavailable" };
+  FromFixture<T> | { readonly source: "live"; readonly data: T } | Unavailable;
+
+/** The backend is configured but a read of it failed or timed out. */
+const DID_NOT_ANSWER: Unavailable = { source: "unavailable", reason: "did_not_answer" };
+
+/** The backend is not usable before any read: not set up, or set up wrongly. */
+function unavailableFor(config: { readonly kind: "absent" | "invalid" }): Unavailable {
+  return {
+    source: "unavailable",
+    reason: config.kind === "absent" ? "not_configured" : "misconfigured",
+  };
+}
 
 /** Live head of the audit chain, or `null` when the chain is empty. */
 export type LiveAuditHead = AuditHead | null;
@@ -551,7 +570,7 @@ export function createBackend(deps: BackendDeps): Backend {
       // No fixture branch at all. The register exists, so an answer that is not from it would be
       // invented data on a screen whose whole subject is what the bank actually approved.
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       try {
         const read =
@@ -559,12 +578,12 @@ export function createBackend(deps: BackendDeps): Backend {
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: rows.map((row) => toPolicySummary(row, deployed)) };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     policy: async (versionNumber, deployed) => {
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       try {
         const read =
@@ -579,13 +598,13 @@ export function createBackend(deps: BackendDeps): Backend {
           data: row === undefined ? undefined : toPolicyDetail(row, deployed),
         };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     vocabulary: () => ({ source: "fixture", data: VOCABULARY }),
     decisions: async (limit = DECISIONS_LIMIT) => {
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       const bounded = Number.isSafeInteger(limit)
         ? Math.min(Math.max(limit, 1), DECISIONS_LIMIT)
@@ -597,7 +616,7 @@ export function createBackend(deps: BackendDeps): Backend {
         const rows = await withDeadline(read(deps.database.value, bounded), DECISIONS_DEADLINE_MS);
         return { source: "live", data: groupDecisions(rows) };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     auditHead: async () => {
@@ -607,13 +626,13 @@ export function createBackend(deps: BackendDeps): Backend {
         // worst possible place for demo data.
         case "absent":
         case "invalid":
-          return { source: "unavailable" };
+          return unavailableFor(deps.database);
         case "present":
           try {
             const head = auditStore(deps.database.value).head();
             return { source: "live", data: await withDeadline(head, HEAD_DEADLINE_MS) };
           } catch {
-            return { source: "unavailable" };
+            return DID_NOT_ANSWER;
           }
       }
     },
@@ -625,7 +644,7 @@ export function createBackend(deps: BackendDeps): Backend {
     },
     operators: async () => {
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       try {
         const read =
@@ -633,12 +652,12 @@ export function createBackend(deps: BackendDeps): Backend {
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: readOperators(rows) };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     events: async (before) => {
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       // The query-string value is attacker-controlled, so a before that is not a sane sequence
       // number is read as "the newest page" rather than trusted into the query.
@@ -653,12 +672,12 @@ export function createBackend(deps: BackendDeps): Backend {
         );
         return { source: "live", data: readActivity(rows, ACTIVITY_LIMIT) };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     checkpointHead: async () => {
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       try {
         const head = await withDeadline(
@@ -667,14 +686,14 @@ export function createBackend(deps: BackendDeps): Backend {
         );
         return { source: "live", data: head };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
     agentTables: async () => {
       // No zeros without a database: zero reads as "we looked and there is nothing", and here we
       // did not look.
       if (deps.database.kind !== "present") {
-        return { source: "unavailable" };
+        return unavailableFor(deps.database);
       }
       try {
         const counts = await withDeadline(
@@ -683,7 +702,7 @@ export function createBackend(deps: BackendDeps): Backend {
         );
         return { source: "live", data: counts };
       } catch {
-        return { source: "unavailable" };
+        return DID_NOT_ANSWER;
       }
     },
   };

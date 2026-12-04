@@ -179,6 +179,6 @@ describe("the policy list over a real register", () => {
     const url = new URL(database?.url ?? "");
     url.pathname = "/cp_policies_does_not_exist";
     const loaded = await backendFor(url.toString()).policies();
-    expect(loaded).toEqual({ source: "unavailable" });
+    expect(loaded).toEqual({ source: "unavailable", reason: "did_not_answer" });
   }, 30_000);
 });

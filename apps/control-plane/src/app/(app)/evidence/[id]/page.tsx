@@ -1,14 +1,17 @@
 import { verifyPassport, type VerifyReport } from "@mcpshield/evidence";
+import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { DomainTile } from "@mcpshield/ui/components/domain-tile";
+import { Fact, Facts } from "@mcpshield/ui/components/facts";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
+import { Section } from "@mcpshield/ui/components/section";
 import { StatusPill, type StatusTone } from "@mcpshield/ui/components/status-pill";
+import { TableScroll } from "@mcpshield/ui/components/table-scroll";
 import { VerifySlab } from "@mcpshield/ui/components/verify-slab";
-import { cn } from "@mcpshield/ui/lib/utils";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import type { JSX, ReactNode } from "react";
+import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
 import { PassportBuild } from "@/components/passport-build";
@@ -85,15 +88,15 @@ export default async function EvidencePage({
         }
       />
 
-      <div className="grid gap-6 px-10 py-8 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid gap-6 px-5 py-6 sm:px-8 lg:px-10 lg:py-8 xl:grid-cols-[minmax(0,1fr)_340px]">
         {state.kind === "built" && verification !== undefined ? (
           <>
             <div className="flex min-w-0 flex-col gap-6">
               {state.staleAttempt === undefined ? null : (
-                <p data-testid="stale-attempt" className="text-[13px] text-warn-fg">
+                <p data-testid="stale-attempt" className="text-sm text-warn-fg">
                   A later attempt to produce a report refused at{" "}
-                  <span className="font-mono text-[12.5px]">{state.staleAttempt.code}</span>. The
-                  document below is the one that was signed, and it is unchanged.
+                  <span className="font-mono">{state.staleAttempt.code}</span>. The document below
+                  is the one that was signed, and it is unchanged.
                 </p>
               )}
               <Verdict
@@ -105,7 +108,7 @@ export default async function EvidencePage({
               <Coverage view={coverageView(state.passport.coverage)} />
               <Invariants rows={invariantRows(state.passport.coverage)} />
             </div>
-            <aside className="flex flex-col gap-6">
+            <aside className="flex min-w-0 flex-col gap-6">
               <TheFile state={state} />
               <Nested
                 rows={nestedRows(state.passport)}
@@ -189,26 +192,6 @@ function stateLabel(state: PassportState, report: VerifyReport | undefined): str
   return STATE_LABEL[state.kind];
 }
 
-function Section({
-  title,
-  note,
-  children,
-}: {
-  readonly title: string;
-  readonly note?: string;
-  readonly children: ReactNode;
-}): JSX.Element {
-  return (
-    <section>
-      <h2 className="font-display text-[20px] leading-[1.2] font-bold text-ink-strong">{title}</h2>
-      {note === undefined ? null : (
-        <p className="mt-1.5 max-w-[80ch] text-[13px] leading-[1.55] text-ink-muted">{note}</p>
-      )}
-      <div className="mt-3.5">{children}</div>
-    </section>
-  );
-}
-
 /** Nothing to describe, and the reason it is nothing. */
 function NoReport({
   state,
@@ -218,22 +201,22 @@ function NoReport({
   readonly verifiable: boolean;
 }): JSX.Element {
   return (
-    <Card className="px-7 py-6">
-      <h2 className="font-display text-[18px] font-semibold text-ink-strong">
+    <Card>
+      <h2 className="font-display text-h3 font-semibold text-ink-strong">
         {state.kind === "built"
           ? "The report cannot be checked here"
           : state.kind === "failed"
             ? "The report could not be produced"
             : "No report has been built"}
       </h2>
-      <p className="mt-2 max-w-[80ch] text-[14px] leading-[1.6] text-ink-muted">
+      <p className="mt-2 max-w-[80ch] text-body text-ink-muted">
         {state.kind === "built" && !verifiable ? (
           "A report exists, and this process no longer holds the key it was signed with, so it cannot be verified here. It is shown only once it can be checked: a document presented without a verification would be asking to be taken on trust, which is the one thing this screen is for not doing."
         ) : state.kind === "failed" ? (
           <>
-            The last attempt refused at <span className="font-mono text-[13px]">{state.code}</span>.
-            The code names the step that refused and nothing else: not the variable at fault, not
-            the policy, not the keys.
+            The last attempt refused at <span className="font-mono text-sm">{state.code}</span>. The
+            code names the step that refused and nothing else: not the variable at fault, not the
+            policy, not the keys.
           </>
         ) : state.kind === "building" ? (
           "A report is being produced. It compiles the rule, lowers it to four layers, runs twenty attacks against the result, reads the latest signed checkpoint and signs the lot, so it takes a few seconds."
@@ -262,21 +245,23 @@ function Verdict({
     >
       <VerifySlab lines={lines} verdict={report.valid ? "VALID" : "REJECTED"} />
       {failures.length === 0 ? null : (
-        <Card className="mt-4 px-6 py-5" data-testid="verify-failures">
-          <MonoLabel>What did not check out</MonoLabel>
-          <ul className="mt-3 flex flex-col gap-2.5">
-            {failures.map((failure, index) => (
-              // The verifier deduplicates its failures, so the pair is unique; the index keeps
-              // the key stable even if that ever changes.
-              <li key={`${String(index)}:${failure.code}`}>
-                <div className="font-mono text-[12.5px] text-err-fg">
-                  {failure.code} · {failure.detail}
-                </div>
-                <div className="mt-0.5 text-[13px] text-ink-muted">{failure.text}</div>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        <div className="mt-4" data-testid="verify-failures">
+          <Card>
+            <MonoLabel>What did not check out</MonoLabel>
+            <ul className="mt-3 flex flex-col gap-2.5">
+              {failures.map((failure, index) => (
+                // The verifier deduplicates its failures, so the pair is unique; the index keeps
+                // the key stable even if that ever changes.
+                <li key={`${String(index)}:${failure.code}`}>
+                  <div className="font-mono text-sm text-err-fg">
+                    {failure.code} · {failure.detail}
+                  </div>
+                  <div className="mt-0.5 text-sm text-ink-muted">{failure.text}</div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
       )}
     </Section>
   );
@@ -289,21 +274,21 @@ function Claims({ rows }: { readonly rows: readonly ClaimRow[] }): JSX.Element {
       title="What this proves"
       note="Each line is a claim the document either carries or does not. One it does not carry is left here saying so: a guarantee that is missing is worth as much to a reader as one that holds."
     >
-      <Card className="px-7 py-6">
+      <Card>
         <ul className="flex flex-col gap-4">
           {rows.map((row) => (
             <li
               key={row.label}
               data-testid="claim"
               data-carried={row.carried}
-              className="flex gap-3.5"
+              className="flex flex-wrap gap-x-3.5 gap-y-1.5 sm:flex-nowrap"
             >
               <StatusPill tone={row.carried ? "ok" : "warn"} className="mt-0.5 shrink-0">
                 {row.carried ? "carried" : "not carried"}
               </StatusPill>
-              <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-medium text-ink-strong">{row.label}</div>
-                <div className="mt-0.5 text-[13px] text-ink-muted">{row.detail}</div>
+              <div className="min-w-0 flex-1 basis-48">
+                <div className="text-body font-medium text-ink-strong">{row.label}</div>
+                <div className="mt-0.5 text-sm text-ink-muted">{row.detail}</div>
               </div>
             </li>
           ))}
@@ -334,9 +319,7 @@ function DomainGroup({
             data-derived={row.derived}
           >
             <DomainTile id={row.id} label={row.title} tone={row.tone} />
-            <div className="mt-1 font-mono text-[10.5px] text-ink-dim">
-              {row.backedBy.join(", ")}
-            </div>
+            <div className="mt-1 font-mono text-sm text-ink-dim">{row.backedBy.join(", ")}</div>
           </div>
         ))}
       </div>
@@ -352,13 +335,13 @@ function Coverage({ view }: { readonly view: CoverageView }): JSX.Element {
       note={`Four of these are derived, and the verifier re-derives them for itself. ${String(view.byStatus.enforced)} rest on an attestation the producer recorded, and of those only the tool manifest and the audit checkpoint can have a document in this file behind them: identity and resource resilience are the producer's word by design. The remaining ${String(view.byStatus.not_enforced)} are enforced by nothing yet, and say so.`}
     >
       {view.registryMatches ? null : (
-        <p data-testid="registry-mismatch" className="mb-3 text-[13px] text-err-fg">
+        <p data-testid="registry-mismatch" className="mb-3 text-sm text-err-fg">
           This report describes a different model of the 25 domains than this build knows, so the
           domains are shown by their own identifiers rather than labelled with words that may not be
           theirs.
         </p>
       )}
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricTile
           label="Proven"
           value={String(view.byStatus.proven)}
@@ -388,7 +371,7 @@ function Coverage({ view }: { readonly view: CoverageView }): JSX.Element {
        * model is enforced by nothing at all. Printing the verdict without that is the single most
        * misleading thing this screen could do.
        */}
-      <p data-testid="gate-note" className="mt-3 max-w-[80ch] text-[13px] text-warn-fg">
+      <p data-testid="gate-note" className="mt-3 max-w-[80ch] text-sm text-warn-fg">
         {view.gate === "clear"
           ? `The gate is clear, which means nothing that can be checked is broken. It does not mean the deployment is covered: ${String(view.uncoveredA)} of the fourteen priority-A domains are enforced by nothing, and the gate judges only the derived layers, the two proof invariants and a profile's mandatory requirements.`
           : "The gate is blocked. Each reason below is either a layer that deviates from the policy, a mandatory requirement unmet, or an invariant the prover refuted or could not decide."}
@@ -396,7 +379,7 @@ function Coverage({ view }: { readonly view: CoverageView }): JSX.Element {
       {view.blockers.length === 0 ? null : (
         <ul
           data-testid="blockers"
-          className="mt-2 flex flex-col gap-1 font-mono text-[12px] text-err-fg"
+          className="mt-2 flex flex-col gap-1 font-mono text-sm text-err-fg"
         >
           {view.blockers.map((blocker) => (
             <li key={blocker}>{blocker}</li>
@@ -420,66 +403,68 @@ function Invariants({ rows }: { readonly rows: readonly InvariantRow[] }): JSX.E
       note="A status here is never shown alone. Only `proven` and `refuted` come from the prover exhausting the space; `enforced` is reported for a mechanism this package does not itself verify, and reads the same whether or not anything attested it. The reason is what tells them apart."
     >
       <Card className="overflow-hidden" padded={false}>
-        <table className="w-full border-collapse text-left">
-          <caption className="sr-only">Cross-domain invariants</caption>
-          <thead>
-            <tr className="border-b border-beige-line bg-beige-bg text-[11.5px] tracking-[0.04em] text-ink-soft uppercase">
-              <th scope="col" className="px-5 py-3 font-medium">
-                Statement
-              </th>
-              <th scope="col" className="px-5 py-3 font-medium">
-                Status
-              </th>
-              <th scope="col" className="px-5 py-3 font-medium">
-                On what grounds
-              </th>
-              <th scope="col" className="px-5 py-3 font-medium">
-                Domains
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                data-testid="invariant"
-                data-status={row.status}
-                className="border-b border-beige-line-soft align-top last:border-b-0"
-              >
-                <td className="px-5 py-4 font-mono text-[12.5px] text-ink-strong">{row.id}</td>
-                <td className="px-5 py-4">
-                  <StatusPill
-                    tone={
-                      row.status === "proven"
-                        ? "ok"
-                        : row.status === "refuted"
-                          ? "err"
-                          : row.status === "unknown"
-                            ? "neutral"
-                            : "accent"
-                    }
-                  >
-                    {row.status}
-                  </StatusPill>
-                </td>
-                <td className="px-5 py-4">
-                  <div className="text-[13px] text-ink-strong">{row.reasonText}</div>
-                  <div className="mt-0.5 font-mono text-[11.5px] text-ink-dim">
-                    {/*
-                     * Which kind of ground it is, not only what it says: the prover exhausting the
-                     * space is a different sort of fact from a mechanism this package reports on
-                     * without verifying, and the two read the same without this.
-                     */}
-                    {row.proved ? "decided by the prover" : (row.reason ?? "reported")}
-                  </div>
-                </td>
-                <td className="px-5 py-4 font-mono text-[12px] text-ink-muted">
-                  {row.domainIds.join(", ")}
-                </td>
+        <TableScroll label="Cross-domain invariants">
+          <table className="w-full border-collapse text-left">
+            <caption className="sr-only">Cross-domain invariants</caption>
+            <thead>
+              <tr className="border-b border-line bg-surface-2 text-label text-ink-soft uppercase">
+                <th scope="col" className="px-5 py-3 font-medium">
+                  Statement
+                </th>
+                <th scope="col" className="px-5 py-3 font-medium">
+                  Status
+                </th>
+                <th scope="col" className="px-5 py-3 font-medium">
+                  On what grounds
+                </th>
+                <th scope="col" className="px-5 py-3 font-medium">
+                  Domains
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr
+                  key={row.id}
+                  data-testid="invariant"
+                  data-status={row.status}
+                  className="border-b border-line-soft align-top last:border-b-0"
+                >
+                  <td className="px-5 py-4 font-mono text-sm text-ink-strong">{row.id}</td>
+                  <td className="px-5 py-4">
+                    <StatusPill
+                      tone={
+                        row.status === "proven"
+                          ? "ok"
+                          : row.status === "refuted"
+                            ? "err"
+                            : row.status === "unknown"
+                              ? "neutral"
+                              : "accent"
+                      }
+                    >
+                      {row.status}
+                    </StatusPill>
+                  </td>
+                  <td className="px-5 py-4">
+                    <div className="text-sm text-ink-strong">{row.reasonText}</div>
+                    <div className="mt-0.5 font-mono text-sm text-ink-dim">
+                      {/*
+                       * Which kind of ground it is, not only what it says: the prover exhausting the
+                       * space is a different sort of fact from a mechanism this package reports on
+                       * without verifying, and the two read the same without this.
+                       */}
+                      {row.proved ? "decided by the prover" : (row.reason ?? "reported")}
+                    </div>
+                  </td>
+                  <td className="px-5 py-4 font-mono text-sm text-ink-muted">
+                    {row.domainIds.join(", ")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       </Card>
     </Section>
   );
@@ -493,9 +478,9 @@ function TheFile({
 }): JSX.Element {
   const bytes = Buffer.byteLength(state.body, "utf8");
   return (
-    <Card className="px-6 py-5">
+    <Card>
       <MonoLabel>The file</MonoLabel>
-      <p className="mt-2 text-[13px] leading-[1.55] text-ink-muted">
+      <p className="mt-2 text-sm text-ink-muted">
         One JSON document, signed by this deployment. It verifies on its own: a reader needs the
         public key and nothing of ours.
       </p>
@@ -503,46 +488,21 @@ function TheFile({
         href="/api/evidence"
         download
         data-testid="download"
-        className="mt-4 inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-[13.5px] font-semibold text-beige-surface hover:bg-accent-strong"
+        className={buttonClassName({ variant: "primary", size: "sm", block: true })}
       >
         Download the report
       </a>
-      <dl className="mt-4 flex flex-col gap-2.5 border-t border-beige-line-soft pt-4">
-        <Field label="Size" value={`${String(bytes)} bytes`} />
-        <Field label="Signed at" value={utcInstant(state.passport.producedAt)} />
-        <Field
-          label="Built in this process"
-          value={utcInstant(new Date(state.settledAt).toISOString())}
-        />
-        <Field label="Signing key" value={state.passport.signature?.keyId ?? "unsigned"} mono />
-      </dl>
+      <Facts className="mt-4 flex-col gap-2.5 border-t border-line-soft pt-4">
+        <Fact label="Size">{`${String(bytes)} bytes`}</Fact>
+        <Fact label="Signed at">{utcInstant(state.passport.producedAt)}</Fact>
+        <Fact label="Built in this process">
+          {utcInstant(new Date(state.settledAt).toISOString())}
+        </Fact>
+        <Fact label="Signing key" mono>
+          {state.passport.signature?.keyId ?? "unsigned"}
+        </Fact>
+      </Facts>
     </Card>
-  );
-}
-
-function Field({
-  label,
-  value,
-  mono = false,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly mono?: boolean;
-}): JSX.Element {
-  return (
-    <div>
-      <dt className="text-[11.5px] font-medium tracking-[0.04em] text-ink-soft uppercase">
-        {label}
-      </dt>
-      <dd
-        className={cn(
-          "mt-0.5 text-[13px] text-ink-strong",
-          mono && "font-mono text-[12px] break-all",
-        )}
-      >
-        {value}
-      </dd>
-    </div>
   );
 }
 
@@ -555,7 +515,7 @@ function Nested({
   readonly attestations: readonly { readonly key: string; readonly backable: boolean }[];
 }): JSX.Element {
   return (
-    <Card className="px-6 py-5">
+    <Card>
       <MonoLabel>Documents inside</MonoLabel>
       <ul className="mt-3 flex flex-col gap-3">
         {rows.map((row) => (
@@ -564,13 +524,13 @@ function Nested({
               <StatusPill tone={row.present ? "ok" : "neutral"}>
                 {row.present ? "carried" : "absent"}
               </StatusPill>
-              <span className="text-[13px] font-medium text-ink-strong">{row.label}</span>
+              <span className="text-sm font-medium text-ink-strong">{row.label}</span>
             </div>
-            <div className="mt-0.5 font-mono text-[11.5px] text-ink-dim">{row.detail}</div>
+            <div className="mt-0.5 font-mono text-sm break-all text-ink-dim">{row.detail}</div>
           </li>
         ))}
       </ul>
-      <div className="mt-4 border-t border-beige-line-soft pt-4">
+      <div className="mt-4 border-t border-line-soft pt-4">
         <MonoLabel>Attestations recorded</MonoLabel>
         <ul className="mt-2 flex flex-col gap-1">
           {attestations.map((attestation) => (
@@ -578,7 +538,7 @@ function Nested({
               key={attestation.key}
               data-testid="attestation"
               data-backable={attestation.backable}
-              className="font-mono text-[11.5px] text-ink-muted"
+              className="font-mono text-sm text-ink-muted"
             >
               {attestation.key}
               {attestation.backable ? "" : " · the producer's word, no document possible"}
@@ -592,9 +552,9 @@ function Nested({
 
 function KeySeparately(): JSX.Element {
   return (
-    <Card className="px-6 py-5">
+    <Card>
       <MonoLabel>Send the key separately</MonoLabel>
-      <p className="mt-2 text-[13px] leading-[1.55] text-ink-muted">
+      <p className="mt-2 text-sm text-ink-muted">
         To check the signature your regulator needs the public key of this deployment. Send it
         through a different channel than the report: if one channel is intercepted, the proof still
         holds.

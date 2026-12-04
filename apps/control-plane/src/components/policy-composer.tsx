@@ -1,9 +1,14 @@
 "use client";
 
+import { Alert } from "@mcpshield/ui/components/alert";
+import { Badge, SourceBadge } from "@mcpshield/ui/components/badge";
+import { Button } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { CosmosPanel } from "@mcpshield/ui/components/cosmos-panel";
+import { Label, Textarea } from "@mcpshield/ui/components/field";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
+import { TabPanel, Tabs } from "@mcpshield/ui/components/tabs";
 import { cn } from "@mcpshield/ui/lib/utils";
 import { useActionState, useEffect, useState, type JSX, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
@@ -49,7 +54,7 @@ function LastCheck({ checkedAt }: { readonly checkedAt: number }): JSX.Element {
     };
   }, []);
   return (
-    <span className="text-xs text-ink-muted">
+    <span className="text-sm text-ink-muted">
       Last check · {elapsed(now === undefined ? 0 : now - checkedAt)} ago
     </span>
   );
@@ -58,7 +63,7 @@ function LastCheck({ checkedAt }: { readonly checkedAt: number }): JSX.Element {
 function CheckStatus({ state }: { readonly state: CheckState }): JSX.Element | null {
   const { pending } = useFormStatus();
   if (pending) {
-    return <span className="text-xs text-ink-muted">Working on your rule…</span>;
+    return <span className="text-sm text-ink-muted">Working on your rule…</span>;
   }
   switch (state.status) {
     case "idle":
@@ -67,30 +72,30 @@ function CheckStatus({ state }: { readonly state: CheckState }): JSX.Element | n
       return <LastCheck checkedAt={state.checkedAt} />;
     case "busy":
       return (
-        <span className="text-xs text-ink-muted">
+        <span className="text-sm text-ink-muted">
           Another check is running. Try again in a moment.
         </span>
       );
     case "invalid":
       return (
-        <span className="text-xs text-err-fg">Write a rule first (up to 2,000 characters).</span>
+        <span className="text-sm text-err-fg">Write a rule first (up to 2,000 characters).</span>
       );
     case "unavailable":
       return (
-        <span className="text-xs text-err-fg">
+        <span className="text-sm text-err-fg">
           The policy builder is unavailable right now. Nothing was changed.
         </span>
       );
     case "rejected":
       return (
-        <span className="text-xs text-err-fg">
+        <span className="text-sm text-err-fg">
           We couldn&apos;t build this rule from your vocabulary. Rephrase it and check again.{" "}
           <span className="font-mono text-ink-soft">({state.codes.join(", ")})</span>
         </span>
       );
     case "needs_clarification":
       return (
-        <span className="text-xs text-warn-fg">
+        <span className="text-sm text-warn-fg">
           {state.questions.length} {state.questions.length === 1 ? "question" : "questions"} open ·
           answer them to continue
         </span>
@@ -101,16 +106,9 @@ function CheckStatus({ state }: { readonly state: CheckState }): JSX.Element | n
 function CheckButton(): JSX.Element {
   const { pending } = useFormStatus();
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      aria-busy={pending}
-      data-testid="check-button"
-      className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-[18px] py-2.5 text-[13.5px] font-semibold text-beige-surface hover:bg-accent-strong disabled:cursor-default disabled:opacity-70"
-    >
-      <IconBuild />
+    <Button type="submit" loading={pending} data-testid="check-button" leading={<IconBuild />}>
       Check and build
-    </button>
+    </Button>
   );
 }
 
@@ -130,10 +128,10 @@ const STAGES: readonly string[] = [
 
 function Stages(): JSX.Element {
   return (
-    <ol className="mt-5 flex flex-col gap-2 border-t border-beige-line-soft pt-4 text-[13px] text-ink-muted">
+    <ol className="mt-5 flex flex-col gap-2 border-t border-line-soft pt-4 text-sm text-ink-muted">
       {STAGES.map((stage, index) => (
         <li key={stage} className="flex items-baseline gap-2.5">
-          <span className="font-mono text-[11px] text-ink-dim">{index + 1}</span>
+          <span className="font-mono text-sm text-ink-dim">{index + 1}</span>
           {stage}
         </li>
       ))}
@@ -152,10 +150,8 @@ function SectionTitle({
 }): JSX.Element {
   return (
     <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3">
-        <h2 className="font-display text-[20px] leading-[1.2] font-bold text-ink-strong">
-          {title}
-        </h2>
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-display text-h3 font-bold text-ink-strong">{title}</h2>
         {chip}
       </div>
       {aside}
@@ -175,22 +171,22 @@ function RuleCard({
   // The test id sits on a wrapper so `Card` keeps the one prop surface every screen uses.
   return (
     <div data-testid="rule-card">
-      <Card className="px-6 py-5">
+      <Card>
         <div className="mb-3 flex items-center gap-2.5">
           <StatusPill tone={rule.effect === "allow" ? "ok" : "err"}>
             {rule.effect === "allow" ? "Allow" : "Block"}
           </StatusPill>
-          <span className="text-[11px] text-ink-soft">
+          <span className="text-sm text-ink-soft">
             Rule {index + 1} of {total}
           </span>
         </div>
         {rule.kind === "described" ? (
           <>
-            <div className="text-[15px] leading-[1.6] text-ink-strong">
+            <div className="text-body-lg text-ink-strong">
               <RichText value={rule.lead} />
             </div>
             {rule.bullets.length === 0 ? null : (
-              <ul className="mt-2.5 list-disc pl-[22px] text-sm leading-[1.7] text-ink-strong">
+              <ul className="mt-2.5 list-disc pl-[22px] text-body text-ink-strong">
                 {rule.bullets.map((bullet, position) => (
                   // Bullets are derived in a fixed order from one rule.
                   <li key={position}>
@@ -201,7 +197,7 @@ function RuleCard({
             )}
           </>
         ) : (
-          <div className="text-[15px] leading-[1.6] text-ink-muted">
+          <div className="text-body-lg text-ink-muted">
             We can&apos;t describe this rule in plain English yet. Switch to &ldquo;For
             engineers&rdquo; to see exactly what it does.
           </div>
@@ -211,6 +207,10 @@ function RuleCard({
   );
 }
 
+type RulesView = "plain" | "engineers";
+
+const RULES_TABS = "rules-view";
+
 function RulesSection({
   rules,
   cedar,
@@ -218,50 +218,46 @@ function RulesSection({
   readonly rules: readonly PlainRule[] | undefined;
   readonly cedar: readonly { readonly id: string; readonly text: string }[];
 }): JSX.Element {
-  const [view, setView] = useState<"plain" | "engineers">("plain");
-  const shown = rules === undefined ? "engineers" : view;
-  const toggle = (target: "plain" | "engineers", label: string): JSX.Element => (
-    <button
-      type="button"
-      aria-pressed={shown === target}
-      disabled={target === "plain" && rules === undefined}
-      onClick={() => {
-        setView(target);
-      }}
-      className={cn(
-        "cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium disabled:cursor-default disabled:opacity-50",
-        shown === target ? "bg-accent text-beige-surface" : "text-ink-muted hover:text-ink",
-      )}
-    >
-      {label}
-    </button>
-  );
+  const [view, setView] = useState<RulesView>("plain");
+  const shown: RulesView = rules === undefined ? "engineers" : view;
   return (
     <section>
       <SectionTitle
         title="What this rule will do"
         aside={
-          <div className="flex gap-1 rounded-lg border border-beige-line bg-beige-surface p-[3px]">
-            {toggle("plain", "Plain English")}
-            {toggle("engineers", "For engineers")}
-          </div>
+          <Tabs
+            id={RULES_TABS}
+            label="How to read the rules"
+            size="sm"
+            value={shown}
+            onChange={setView}
+            items={[
+              { key: "plain", label: "Plain English", disabled: rules === undefined },
+              { key: "engineers", label: "For engineers" },
+            ]}
+          />
         }
       />
-      <div className="flex flex-col gap-3">
-        {shown === "plain" && rules !== undefined
-          ? rules.map((rule, index) => (
-              // Rules come in a deterministic order and are never reordered on screen.
-              <RuleCard key={index} rule={rule} index={index} total={rules.length} />
-            ))
-          : cedar.map((policy) => (
-              <Card key={policy.id} className="px-6 py-5">
-                <MonoLabel>{policy.id}</MonoLabel>
-                <pre className="mt-3 overflow-x-auto rounded-xl bg-beige-bg px-4 py-3 font-mono text-xs leading-[1.7] text-ink-strong">
-                  {policy.text}
-                </pre>
-              </Card>
-            ))}
-      </div>
+      <TabPanel tabsId={RULES_TABS} tabKey="plain" active={shown === "plain"}>
+        <div className="flex flex-col gap-3">
+          {(rules ?? []).map((rule, index) => (
+            // Rules come in a deterministic order and are never reordered on screen.
+            <RuleCard key={index} rule={rule} index={index} total={rules?.length ?? 0} />
+          ))}
+        </div>
+      </TabPanel>
+      <TabPanel tabsId={RULES_TABS} tabKey="engineers" active={shown === "engineers"}>
+        <div className="flex flex-col gap-3">
+          {cedar.map((policy) => (
+            <Card key={policy.id}>
+              <MonoLabel>{policy.id}</MonoLabel>
+              <pre className="mt-3 overflow-x-auto rounded-xl bg-surface-2 px-4 py-3 font-mono text-sm leading-6 text-ink-strong">
+                {policy.text}
+              </pre>
+            </Card>
+          ))}
+        </div>
+      </TabPanel>
     </section>
   );
 }
@@ -272,7 +268,10 @@ const STATUS_TEXT: Readonly<Record<GateSummary["attacks"][number]["status"], str
   inconclusive: "could not be judged",
 };
 
-/** A verdict on a cosmos panel. `StatusPill` carries beige backgrounds and would not read here. */
+/**
+ * A verdict on a cosmos panel: the one pill geometry (`Badge`), recoloured for the dark surface.
+ * `StatusPill` carries page tints and would not read here.
+ */
 function SlabChip({
   tone,
   children,
@@ -281,16 +280,16 @@ function SlabChip({
   readonly children: ReactNode;
 }): JSX.Element {
   return (
-    <span
+    <Badge
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-semibold tracking-[0.03em] uppercase",
+        "shrink-0 border bg-transparent uppercase ring-0",
         tone === "ok"
           ? "border-cosmos-ok/40 text-cosmos-ok"
           : "border-cosmos-err/40 text-cosmos-err",
       )}
     >
       {children}
-    </span>
+    </Badge>
   );
 }
 
@@ -315,24 +314,24 @@ function GateSection({
       />
       {demoModel ? null : (
         // A connected model can compile rules beyond the sample; the v1 oracle cannot judge them.
-        <p data-testid="reference-scenario" className="mb-3 text-xs text-warn-fg">
+        <p data-testid="reference-scenario" className="mb-3 text-sm text-warn-fg">
           Judged against this version&apos;s reference scenario only: credit officers reading credit
           dossiers in their own branch during business hours. Access your rule grants beyond that
           scenario is not attacked yet.
         </p>
       )}
-      <CosmosPanel className="px-7 py-6">
+      <CosmosPanel className="p-5 sm:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="font-display text-[34px] leading-none font-bold">
+            <span className="font-display text-h1 font-bold">
               {gate.defeated}
-              <span className="text-cosmos-text-dim">/{gate.total}</span>
+              <span className="text-cosmos-text-muted">/{gate.total}</span>
             </span>
             <SlabChip tone={gate.passed ? "ok" : "err"}>
               {gate.passed ? "corpus defeated" : "break-through"}
             </SlabChip>
           </div>
-          <span className="font-mono text-[11.5px] text-cosmos-text-dim">
+          <span className="font-mono text-sm text-cosmos-text-muted">
             {(gate.durationMs / 1000).toFixed(1)}s · in this process · no network
           </span>
         </div>
@@ -344,7 +343,7 @@ function GateSection({
               <div
                 key={category.label}
                 data-testid="attack-tile"
-                className="flex items-center gap-3 rounded-xl border border-cosmos-line bg-cosmos-bg-deep px-4 py-3"
+                className="flex items-center gap-3 rounded-xl border border-cosmos-line bg-cosmos-star/10 px-4 py-3"
               >
                 <span
                   aria-hidden="true"
@@ -358,8 +357,8 @@ function GateSection({
                   {stopped ? <IconCheck /> : <IconWarning size={18} />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium">{category.label}</div>
-                  <div className="text-[11px] text-cosmos-text-dim">
+                  <div className="text-sm font-medium">{category.label}</div>
+                  <div className="text-sm text-cosmos-text-muted">
                     {category.defeated} of {category.total} stopped
                   </div>
                 </div>
@@ -368,8 +367,10 @@ function GateSection({
           })}
         </div>
 
-        <details className="mt-4 text-[11.5px] text-cosmos-text-dim">
-          <summary className="cursor-pointer list-none">Every attack by id</summary>
+        <details className="mt-4 text-sm text-cosmos-text-muted">
+          <summary className="cursor-pointer list-none rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cosmos-star">
+            Every attack by id
+          </summary>
           <ul className="mt-2.5 flex flex-col gap-1 font-mono">
             {gate.attacks.map((attack) => (
               <li
@@ -427,32 +428,31 @@ function ProposeCard({
   const { pending } = useFormStatus();
   return (
     <div>
-      <Card className="px-6 py-5">
-        <div className="font-display text-[18px] font-bold text-ink-strong">Ready to propose</div>
-        <p className="mt-1.5 max-w-[56ch] text-[13.5px] leading-[1.55] text-ink-muted">
+      <Card>
+        <h2 className="font-display text-h3 font-bold text-ink-strong">Ready to propose</h2>
+        <p className="mt-1.5 max-w-[56ch] text-body text-ink-muted">
           This records the rule as a pending version of your bank&apos;s policy register and writes
           one entry in the audit chain. It does not go live: a second operator has to approve it,
           and nobody may approve their own.
         </p>
-        <button
+        <Button
           type="submit"
           formAction={propose}
-          disabled={pending}
-          aria-busy={pending}
+          loading={pending}
           data-testid="propose-button"
-          className="mt-4 inline-flex cursor-pointer items-center gap-2.5 rounded-lg bg-accent px-6 py-3 text-[13.5px] font-semibold text-beige-surface hover:bg-accent-strong disabled:cursor-default disabled:opacity-70"
+          className="mt-4"
+          trailing={<IconArrowRight />}
         >
           {/* The press compiles and attacks the rule again, so it takes as long as a check. */}
           {pending ? "Checking it again…" : "Propose this policy"}
-          <IconArrowRight />
-        </button>
+        </Button>
       </Card>
       {state.status === "idle" ? null : (
-        <p role="alert" data-testid="propose-result" className="mt-2.5 text-xs text-err-fg">
+        <Alert tone="err" data-testid="propose-result" className="mt-2.5">
           {state.status === "unlogged"
             ? `Version #${String(state.versionNumber)} is in the register and the audit chain did not confirm an entry for it. Report this and read the trail: a change to the register with no entry is exactly what the trail exists to prevent.`
             : PROPOSE_TEXT[state.status]}
-        </p>
+        </Alert>
       )}
     </div>
   );
@@ -470,26 +470,38 @@ export function PolicyComposer({
 }): JSX.Element {
   const [state, check] = useActionState(compileRequirement, IDLE_CHECK);
   const [proposeState, propose] = useActionState(proposePolicy, IDLE_PROPOSE);
+  // Whether the box still holds the prepared example. The badge says "Sample" only while it does;
+  // the moment the operator types, the rule is theirs and the badge goes.
+  const [isSample, setIsSample] = useState(true);
   const checked = state.status === "checked";
 
   return (
     <form action={check} className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
       <div className="flex min-w-0 flex-col gap-6">
-        <Card className="px-7 py-6">
-          <label
-            htmlFor="requirement"
-            className="mb-2.5 block text-xs font-semibold tracking-[0.6px] text-ink-muted uppercase"
-          >
-            Your rule
-          </label>
-          <textarea
+        <Card>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
+            <Label htmlFor="requirement" className="text-label font-semibold uppercase">
+              Your rule
+            </Label>
+            {isSample ? (
+              <SourceBadge
+                source="sample"
+                note="A prepared example of a rule. Edit it, or replace it with your own."
+              />
+            ) : null}
+          </div>
+          <Textarea
+            bare
             id="requirement"
             name="requirement"
             required
             maxLength={maxLength}
             defaultValue={sampleRequirement}
             spellCheck={false}
-            className="field-sizing-content block w-full resize-none bg-transparent font-display text-[20px] leading-[1.5] text-ink-strong outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent-ring"
+            onChange={(event) => {
+              setIsSample(event.currentTarget.value === sampleRequirement);
+            }}
+            className="font-display text-h3 font-normal text-ink-strong"
           />
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <CheckButton />
@@ -497,7 +509,7 @@ export function PolicyComposer({
           </div>
           {checked ? null : <Stages />}
           {state.status === "needs_clarification" ? (
-            <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-[13px] text-warn-fg">
+            <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-sm text-warn-fg">
               {state.questions.map((question, index) => (
                 // Questions come in the compiler's order and are never reordered.
                 <li key={index}>{question}</li>

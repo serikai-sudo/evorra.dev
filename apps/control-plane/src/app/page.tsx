@@ -1,8 +1,10 @@
+import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { CosmosPanel } from "@mcpshield/ui/components/cosmos-panel";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import { VerifySlab, type VerifyLine } from "@mcpshield/ui/components/verify-slab";
+import { cn, focusRing } from "@mcpshield/ui/lib/utils";
 import Link from "next/link";
 import type { JSX } from "react";
 
@@ -73,60 +75,58 @@ const PROOFS: readonly { readonly title: string; readonly body: string }[] = [
   },
 ];
 
+/** A text link in the public header and footer: the base focus rule draws the ring. */
+const TEXT_LINK = cn("rounded text-sm text-ink-muted hover:text-ink", focusRing);
+
 export default function LandingPage(): JSX.Element {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex items-center justify-between px-10 py-6">
+      <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10 lg:py-6">
         <div className="flex items-center gap-2.5 text-accent">
           <BrandMark size={24} />
-          <span className="font-display text-[20px] font-bold tracking-[-0.02em] text-ink-strong">
-            evorra
-          </span>
+          <span className="font-display text-h3 font-bold text-ink-strong">evorra</span>
         </div>
-        <nav aria-label="Main" className="flex items-center gap-7 text-[13.5px] text-ink-muted">
+        <nav aria-label="Main" className="flex items-center gap-5 sm:gap-7">
           {/* Anchors to sections on this page, not links to protected routes that would bounce a
               visitor to sign in. Docs is the one real page a visitor can open. */}
-          <a href="#platform" className="hidden hover:text-ink sm:inline">
+          <a href="#platform" className={cn(TEXT_LINK, "hidden sm:inline")}>
             Platform
           </a>
-          <a href="#evidence" className="hidden hover:text-ink sm:inline">
+          <a href="#evidence" className={cn(TEXT_LINK, "hidden sm:inline")}>
             Evidence
           </a>
-          <a href="#agents" className="hidden hover:text-ink sm:inline">
+          <a href="#agents" className={cn(TEXT_LINK, "hidden sm:inline")}>
             Agents
           </a>
-          <Link href="/docs" className="hover:text-ink">
+          <Link href="/docs" className={TEXT_LINK}>
             Docs
           </Link>
-          <Link
-            href="/signin"
-            className="rounded-lg bg-accent px-4 py-2 font-medium text-beige-surface hover:bg-accent-strong"
-          >
+          <Link href="/signin" className={buttonClassName({ size: "sm" })}>
             Sign in
           </Link>
         </nav>
       </header>
 
-      <main className="flex-1 px-10 pb-16">
-        <CosmosPanel className="px-10 py-16 md:px-16 md:py-20">
+      <main className="flex-1 px-5 pb-16 sm:px-8 lg:px-10">
+        <CosmosPanel className="px-5 py-12 sm:px-10 sm:py-16 md:px-16 md:py-20">
           <MonoLabel tone="cosmos">self-hosted · air-gapped</MonoLabel>
-          <h1 className="mt-5 max-w-[17ch] font-display text-[48px] leading-[1.04] font-bold tracking-[-0.025em] md:text-[64px]">
+          <h1 className="mt-5 max-w-[20ch] font-display text-display font-bold md:text-hero">
             Prove it, do not promise it.
           </h1>
-          <p className="mt-6 max-w-[58ch] text-[17px] leading-relaxed text-cosmos-text-muted">
+          <p className="mt-6 max-w-[58ch] text-body-lg text-cosmos-text-muted">
             Turn a security rule written in plain language into an MCP server that cannot break it,
             then hand your regulator a signed file they can check without trusting you.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/signin"
-              className="rounded-lg bg-accent px-5 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong"
-            >
+            <Link href="/signin" className={buttonClassName()}>
               Sign in
             </Link>
             <Link
               href="/docs"
-              className="rounded-lg border border-cosmos-line-strong px-5 py-2.5 text-[14px] font-medium text-cosmos-text hover:border-cosmos-star"
+              className={cn(
+                buttonClassName({ variant: "secondary" }),
+                "border-cosmos-line bg-transparent text-cosmos-text hover:border-cosmos-star hover:text-cosmos-text",
+              )}
             >
               Read the docs
             </Link>
@@ -135,14 +135,14 @@ export default function LandingPage(): JSX.Element {
 
         <section id="platform" className="mt-16 scroll-mt-10">
           <MonoLabel>from a sentence to a server</MonoLabel>
-          <div className="mt-5 grid gap-4 md:grid-cols-5">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 md:grid-cols-5">
             {STEPS.map((step) => (
               <Card key={step.n} className="px-5 py-5">
-                <div className="font-mono text-[12px] tracking-[0.06em] text-accent">{step.n}</div>
-                <h3 className="mt-2.5 font-display text-[16px] font-semibold text-ink-strong">
+                <div className="font-mono text-label text-accent">{step.n}</div>
+                <h3 className="mt-2.5 font-display text-body-lg font-semibold text-ink-strong">
                   {step.title}
                 </h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{step.body}</p>
+                <p className="mt-2 text-sm text-ink-muted">{step.body}</p>
               </Card>
             ))}
           </div>
@@ -151,10 +151,10 @@ export default function LandingPage(): JSX.Element {
         <section id="evidence" className="mt-16 grid scroll-mt-10 gap-8 lg:grid-cols-[1fr_1.1fr]">
           <div>
             <MonoLabel>evidence passport</MonoLabel>
-            <h2 className="mt-4 max-w-[18ch] font-display text-[40px] leading-[1.08] font-bold text-ink-strong">
+            <h2 className="mt-4 max-w-[18ch] font-display text-display font-bold text-ink-strong">
               One file, checked offline
             </h2>
-            <p className="mt-4 max-w-[54ch] text-[15px] leading-relaxed text-ink-muted">
+            <p className="mt-4 max-w-[54ch] text-body-lg text-ink-muted">
               The passport carries the rule, the compiled policy, the four layers, the attack run
               and the coverage map. A verifier rebuilds all of it from the file and compares, so a
               passport that was edited does not merely disagree with itself, it fails its signature.
@@ -172,22 +172,22 @@ export default function LandingPage(): JSX.Element {
           <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {PROOFS.map((proof) => (
               <Card key={proof.title} className="px-5 py-5">
-                <h3 className="font-display text-[16px] font-semibold text-ink-strong">
+                <h3 className="font-display text-body-lg font-semibold text-ink-strong">
                   {proof.title}
                 </h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{proof.body}</p>
+                <p className="mt-2 text-sm text-ink-muted">{proof.body}</p>
               </Card>
             ))}
           </div>
         </section>
 
         <section id="agents" className="mt-16 scroll-mt-10">
-          <CosmosPanel className="px-10 py-14 md:px-14">
+          <CosmosPanel className="px-5 py-10 sm:px-10 sm:py-14 md:px-14">
             <MonoLabel tone="cosmos">agents · next milestone</MonoLabel>
-            <h2 className="mt-5 max-w-[20ch] font-display text-[32px] leading-[1.08] font-bold md:text-[40px]">
+            <h2 className="mt-5 max-w-[20ch] font-display text-h1 font-bold md:text-display">
               The same enforcement, for agents you build
             </h2>
-            <p className="mt-5 max-w-[60ch] text-[16px] leading-relaxed text-cosmos-text-muted">
+            <p className="mt-5 max-w-[60ch] text-body-lg text-cosmos-text-muted">
               The eight workspace tables are in place and tenant-isolated: the database refuses a
               conversation in one workspace that points at an agent in another. The loop that turns
               a message into an audited decision is the next step, over the same policy engine, the
@@ -197,27 +197,21 @@ export default function LandingPage(): JSX.Element {
         </section>
 
         <section className="mt-16">
-          <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-beige-line bg-beige-surface px-8 py-9 md:flex-row md:items-center">
+          <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-line bg-surface px-5 py-7 shadow-sm sm:px-8 sm:py-9 md:flex-row md:items-center">
             <div>
-              <h2 className="font-display text-[28px] leading-[1.1] font-bold text-ink-strong">
+              <h2 className="font-display text-h1 font-bold text-ink-strong">
                 Prove it, do not promise it.
               </h2>
-              <p className="mt-2 max-w-[52ch] text-[15px] text-ink-muted">
+              <p className="mt-2 max-w-[52ch] text-body-lg text-ink-muted">
                 Self-hosted, air-gapped, and built so every claim carries the evidence a regulator
                 can check for themselves.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-3">
-              <Link
-                href="/signin"
-                className="rounded-lg bg-accent px-5 py-2.5 text-[14px] font-medium text-beige-surface hover:bg-accent-strong"
-              >
+              <Link href="/signin" className={buttonClassName()}>
                 Sign in
               </Link>
-              <Link
-                href="/docs"
-                className="rounded-lg border border-beige-line-strong px-5 py-2.5 text-[14px] font-medium text-ink hover:border-accent"
-              >
+              <Link href="/docs" className={buttonClassName({ variant: "secondary" })}>
                 Read the docs
               </Link>
             </div>
@@ -225,10 +219,10 @@ export default function LandingPage(): JSX.Element {
         </section>
       </main>
 
-      <footer className="border-t border-beige-line px-10 py-7 text-[13px] text-ink-soft">
+      <footer className="border-t border-line px-5 py-7 text-sm text-ink-soft sm:px-8 lg:px-10">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <span>evorra · self-hosted policy to MCP security platform</span>
-          <Link href="/signin" className="font-medium text-accent">
+          <Link href="/signin" className={cn("rounded font-medium text-accent", focusRing)}>
             Sign in
           </Link>
         </div>

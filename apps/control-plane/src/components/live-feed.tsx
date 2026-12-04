@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import { cn } from "@mcpshield/ui/lib/utils";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type JSX } from "react";
@@ -32,7 +33,7 @@ export function LiveFeed(): JSX.Element {
 
   return (
     <span className="inline-flex items-center gap-2.5">
-      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink-muted">
+      <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-muted">
         <span
           aria-hidden="true"
           className={cn(
@@ -42,16 +43,16 @@ export function LiveFeed(): JSX.Element {
         />
         {paused ? "Paused" : "Live"}
       </span>
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="sm"
         aria-pressed={paused}
         onClick={() => {
           setPaused((previous) => !previous);
         }}
-        className="cursor-pointer rounded-lg border border-beige-line px-3 py-1.5 text-[12px] font-medium text-ink-muted hover:text-ink"
       >
         {paused ? "Resume the feed" : "Pause the feed"}
-      </button>
+      </Button>
     </span>
   );
 }

@@ -15,6 +15,20 @@ export const HOSTED_COPY =
 export const GOOGLE_FAILED =
   "Sign in with Google did not complete. Try again, or use your password.";
 
+/**
+ * The keys that sign sessions are not set. The page sees this for itself before any form is
+ * shown, and it is the one cause it can name: plain words, and never the name of a setting.
+ */
+export const KEYS_NOT_SET_COPY =
+  "Sign-in is switched off on this deployment: its security keys have not been set up yet. Ask the administrator who runs it.";
+
+/**
+ * An action answered that the deployment cannot sign anyone in. The action does not say which
+ * part is missing, so neither does this sentence.
+ */
+export const NOT_READY_COPY =
+  "Sign-in is switched off on this deployment: it is not fully set up yet. Ask the administrator who runs it.";
+
 export type SignInView = {
   readonly copy: string;
   readonly google: boolean;

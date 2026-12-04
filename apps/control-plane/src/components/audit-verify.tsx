@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import { useActionState, type JSX } from "react";
 import { useFormStatus } from "react-dom";
@@ -20,15 +21,9 @@ const IDLE: AuditVerifyState = { status: "idle" };
 function VerifyButton(): JSX.Element {
   const { pending } = useFormStatus();
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      aria-busy={pending}
-      data-testid="verify-button"
-      className="w-full cursor-pointer rounded-lg bg-accent px-4 py-2.5 text-[13px] font-semibold text-beige-surface hover:bg-accent-strong disabled:cursor-default disabled:opacity-70"
-    >
+    <Button type="submit" block loading={pending} data-testid="verify-button">
       {pending ? "Checking every entry…" : "Verify the log now"}
-    </button>
+    </Button>
   );
 }
 
@@ -67,7 +62,7 @@ export function AuditVerify(): JSX.Element {
   return (
     <form action={verify}>
       <VerifyButton />
-      <div role="status" data-testid="verify-outcome" className="mt-2.5 text-center text-[12px]">
+      <div role="status" data-testid="verify-outcome" className="mt-2.5 text-center text-sm">
         <Outcome state={state} />
       </div>
     </form>

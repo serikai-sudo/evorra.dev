@@ -1,11 +1,14 @@
 import { Card } from "@mcpshield/ui/components/card";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
+import { TableScroll } from "@mcpshield/ui/components/table-scroll";
+import { cn, focusRing } from "@mcpshield/ui/lib/utils";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
 import { AuditVerify } from "@/components/audit-verify";
+import { Unavailable } from "@/components/unavailable";
 import { getBackend } from "@/lib/backend";
 import type { EventView } from "@/lib/activity";
 import { formatCount } from "@/lib/format";
@@ -44,7 +47,7 @@ export default async function ActivityPage({
         mono="APPEND-ONLY · HASH-LINKED"
         actions={<AuditVerify />}
       />
-      <div className="flex flex-col gap-8 px-10 py-8">
+      <div className="flex flex-col gap-8 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
         <div className="grid gap-4 sm:grid-cols-3">
           <MetricTile
             label="Entries"
@@ -76,15 +79,12 @@ export default async function ActivityPage({
         </div>
 
         {events.source !== "live" ? (
-          <Card>
-            <h2 className="font-display text-[18px] font-semibold text-ink-strong">
-              The audit log is unavailable
-            </h2>
-            <p className="mt-2 max-w-[70ch] text-[14px] text-ink-muted">
-              This screen reads `audit_events`, and the database is either not configured or did not
-              answer. It shows nothing rather than sample entries.
-            </p>
-          </Card>
+          <Unavailable
+            title="The audit log is unavailable"
+            reason={events.source === "unavailable" ? events.reason : "not_configured"}
+          >
+            It shows nothing rather than sample entries.
+          </Unavailable>
         ) : (
           <EventsTable read={events.data} before={before} />
         )}
@@ -112,10 +112,10 @@ function EventsTable({
   if (read.events.length === 0) {
     return (
       <Card>
-        <h2 className="font-display text-[18px] font-semibold text-ink-strong">
+        <h2 className="font-display text-h3 font-semibold text-ink-strong">
           {before === undefined ? "No entries yet" : "No older entries"}
         </h2>
-        <p className="mt-2 max-w-[70ch] text-[14px] text-ink-muted">
+        <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
           {before === undefined
             ? "The chain is empty. An entry appears here when an agent calls a tool or an operator signs in or approves a policy."
             : "This is the start of the chain."}
@@ -125,38 +125,43 @@ function EventsTable({
   }
   return (
     <Card className="overflow-hidden" padded={false}>
-      <table className="w-full border-collapse text-left">
-        <caption className="sr-only">Audit entries, newest first</caption>
-        <thead>
-          <tr className="border-b border-beige-line bg-beige-bg text-[11.5px] tracking-[0.04em] text-ink-soft uppercase">
-            <th scope="col" className="px-5 py-3 font-medium">
-              Seq
-            </th>
-            <th scope="col" className="px-5 py-3 font-medium">
-              Event
-            </th>
-            <th scope="col" className="px-5 py-3 font-medium">
-              Who
-            </th>
-            <th scope="col" className="px-5 py-3 font-medium">
-              What
-            </th>
-            <th scope="col" className="px-5 py-3 font-medium">
-              Recorded
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {read.events.map((event) => (
-            <EventRows key={event.sequenceNumber} event={event} />
-          ))}
-        </tbody>
-      </table>
+      <TableScroll label="Audit entries">
+        <table className="w-full border-collapse text-left">
+          <caption className="sr-only">Audit entries, newest first</caption>
+          <thead>
+            <tr className="border-b border-line bg-surface-2 text-label text-ink-soft uppercase">
+              <th scope="col" className="px-5 py-3 font-medium">
+                Seq
+              </th>
+              <th scope="col" className="px-5 py-3 font-medium">
+                Event
+              </th>
+              <th scope="col" className="px-5 py-3 font-medium">
+                Who
+              </th>
+              <th scope="col" className="px-5 py-3 font-medium">
+                What
+              </th>
+              <th scope="col" className="px-5 py-3 font-medium">
+                Recorded
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {read.events.map((event) => (
+              <EventRows key={event.sequenceNumber} event={event} />
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
       {read.nextBefore === undefined ? null : (
-        <div className="border-t border-beige-line px-5 py-3">
+        <div className="border-t border-line px-5 py-3">
           <a
             href={`/activity?before=${String(read.nextBefore)}`}
-            className="text-[13px] font-medium text-accent hover:text-accent-strong"
+            className={cn(
+              "inline-flex min-h-8 items-center rounded text-sm font-medium text-accent hover:text-accent-strong",
+              focusRing,
+            )}
           >
             Older entries →
           </a>
@@ -171,23 +176,30 @@ function EventRows({ event }: { readonly event: EventView }): JSX.Element {
     <>
       <tr
         data-testid="event-row"
-        className="border-b border-beige-line-soft last:border-b-0 hover:bg-beige-bg"
+        className="border-b border-line-soft last:border-b-0 hover:bg-surface-2"
       >
-        <td className="px-5 py-3 font-mono text-[12.5px] text-ink-muted">{event.sequenceNumber}</td>
+        <td className="px-5 py-3 font-mono text-sm text-ink-muted">{event.sequenceNumber}</td>
         <td className="px-5 py-3">
           <StatusPill tone={event.tone}>{event.label}</StatusPill>
         </td>
-        <td className="px-5 py-3 font-mono text-[12.5px] text-ink">{event.actor}</td>
-        <td className="px-5 py-3 font-mono text-[12.5px] text-ink">{event.subject}</td>
-        <td className="px-5 py-3 font-mono text-[12.5px] text-ink-muted">{utcInstant(event.at)}</td>
+        <td className="px-5 py-3 font-mono text-sm text-ink">{event.actor}</td>
+        <td className="px-5 py-3 font-mono text-sm text-ink">{event.subject}</td>
+        <td className="px-5 py-3 font-mono text-sm whitespace-nowrap text-ink-muted">
+          {utcInstant(event.at)}
+        </td>
       </tr>
-      <tr className="border-b border-beige-line-soft last:border-b-0">
+      <tr className="border-b border-line-soft last:border-b-0">
         <td colSpan={5} className="px-5 pb-2">
           <details>
-            <summary className="cursor-pointer text-[12px] text-ink-soft hover:text-ink">
+            <summary
+              className={cn(
+                "cursor-pointer rounded text-sm text-ink-soft hover:text-ink",
+                focusRing,
+              )}
+            >
               payload
             </summary>
-            <pre className="mt-2 overflow-x-auto rounded-lg bg-ink-strong/[0.04] px-3 py-2 font-mono text-[11.5px] text-ink">
+            <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-2 px-3 py-2 font-mono text-sm text-ink">
               {event.payloadJson}
             </pre>
           </details>

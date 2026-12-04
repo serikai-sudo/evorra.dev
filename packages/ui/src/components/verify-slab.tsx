@@ -32,13 +32,13 @@ export function VerifySlab({
   readonly className?: string;
 }): ReactNode {
   return (
-    <CosmosPanel className={cn("p-6", className)}>
+    <CosmosPanel className={cn("p-5 sm:p-6", className)}>
       {mode === "demo" ? (
-        <div className="absolute top-0 right-0 font-mono text-[11px] tracking-[0.06em] text-cosmos-text-dim uppercase">
+        <div className="absolute top-0 right-0 font-mono text-label text-cosmos-text-muted uppercase">
           example output
         </div>
       ) : null}
-      <pre className="overflow-x-auto font-mono text-[12.5px] leading-[1.9]">
+      <pre className="overflow-x-auto font-mono text-sm leading-7">
         {lines.map((line) => (
           <div key={line.label} className="flex gap-3">
             <span className="w-[136px] shrink-0 text-cosmos-text-muted">{line.label}</span>
