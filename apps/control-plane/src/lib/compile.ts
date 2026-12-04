@@ -449,3 +449,23 @@ export function getPolicyChecker(): PolicyChecker {
   processChecker ??= createPolicyChecker({ modelConfig: readModelConfig(process.env) });
   return processChecker;
 }
+
+let sampleChecker: PolicyChecker | undefined;
+
+/**
+ * The checker that can compile the built-in sample rule and nothing else, with no model.
+ *
+ * `modelConfig: absent` is not a reading of the environment here, it is the configuration: the
+ * checker resolves to `demoModel`, which answers the sample requirement with `SAMPLE_PROPOSAL`
+ * and every other text with a question. So this path cannot reach a model by construction —
+ * including when `MCPSHIELD_MODEL_*` is set, which is the difference that matters: a deployment
+ * whose model settings are wrong gets `unavailable` from `getPolicyChecker()`, and the sample
+ * policy is exactly what it must still be able to propose.
+ *
+ * Its own instance, so its one-at-a-time slot is its own: a composer check in flight must not
+ * make this answer `busy`, and the other way round.
+ */
+export function getSampleChecker(): PolicyChecker {
+  sampleChecker ??= createPolicyChecker({ modelConfig: { kind: "absent" } });
+  return sampleChecker;
+}

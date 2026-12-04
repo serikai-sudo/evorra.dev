@@ -23,6 +23,10 @@ import { asc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { canonicalDigest, cedarLowering, contentId, liftToIR } from "@mcpshield/security-ir";
+
+import { compilerContext, SAMPLE_PROPOSAL } from "./compile";
+import { SAMPLE_REQUIREMENT, VOCABULARY } from "./fixtures";
 import { createGovernance, postgresGovernance } from "./governance";
 import { decidePassword, decideTotp } from "./operator-login";
 import { inviteOperator } from "./operator-invite";
@@ -31,7 +35,7 @@ import {
   proposePolicyVersion,
   readSignedPolicyVersion,
 } from "./policy-register";
-import { postgresPolicyRegister } from "./propose";
+import { postgresPolicyRegister, proposeSamplePolicy } from "./propose";
 import type { SessionState } from "./session";
 
 /**
@@ -623,5 +627,96 @@ describe("the writer the invite used", () => {
       },
     );
     expect(created.ok).toBe(true);
+  });
+});
+
+describe("the built-in sample policy, proposed with no model", () => {
+  /** The addresses of the sample policy, derived here and not read from the code under test. */
+  function sampleAddresses(): { readonly irHash: string; readonly bundleDigest: string } {
+    const lifted = liftToIR(SAMPLE_PROPOSAL, compilerContext(VOCABULARY));
+    if (!lifted.ok) {
+      throw new Error(lifted.code);
+    }
+    const lowered = cedarLowering.lower(lifted.ir);
+    if (!lowered.ok) {
+      throw new Error("lowering failed");
+    }
+    return {
+      irHash: contentId("ir", lifted.ir).slice("ir-".length),
+      bundleDigest: canonicalDigest(lowered.output),
+    };
+  }
+
+  /**
+   * The whole point of the step, end to end on a real register: an operator records the policy
+   * this build contains without a model being connected, a different operator signs it off, and
+   * what comes out verifies as a four-eyes version. Before this, a deployment with no model had
+   * nothing for a second pair of eyes to look at.
+   */
+  it("is recorded by one operator and signed off by another", async () => {
+    const databaseUrl = url ?? "";
+    const addresses = sampleAddresses();
+
+    const recorded = await proposeSamplePolicy({
+      readSession: () => Promise.resolve(session(AUTHOR)),
+      database: { kind: "present", value: databaseUrl },
+      openRegister: () => postgresPolicyRegister(databaseUrl),
+    });
+    expect(recorded.status).toBe("recorded");
+    if (recorded.status !== "recorded") {
+      return;
+    }
+
+    const pending = await database()
+      .select({
+        requirementText: policyVersions.requirementText,
+        irHash: policyVersions.irHash,
+        bundleDigest: policyVersions.bundleDigest,
+        authorSub: policyVersions.authorSub,
+        approverSub: policyVersions.approverSub,
+        signatureValue: policyVersions.signatureValue,
+      })
+      .from(policyVersions)
+      .where(eq(policyVersions.versionNumber, BigInt(recorded.versionNumber)));
+    expect(pending[0]).toEqual({
+      requirementText: SAMPLE_REQUIREMENT,
+      irHash: addresses.irHash,
+      bundleDigest: addresses.bundleDigest,
+      authorSub: AUTHOR,
+      // Proposing is not approving and not signing: the row is pending until somebody else acts.
+      approverSub: null,
+      signatureValue: null,
+    });
+
+    const approved = await governanceFor(APPROVER).approve(recorded.versionNumber);
+    expect(approved).toEqual({ status: "approved", versionNumber: recorded.versionNumber });
+
+    // Read back the way the passport reads it: by the IR address the live server enforces.
+    const signed = await readSignedPolicyVersion(database(), {
+      irHash: addresses.irHash,
+      verifier,
+    });
+    expect(signed?.record.versionNumber).toBe(recorded.versionNumber);
+    expect(signed?.record.authorSub).toBe(AUTHOR);
+    expect(signed?.record.approverSub).toBe(APPROVER);
+    expect(signed?.record.authorSub).not.toBe(signed?.record.approverSub);
+    // The envelope itself, verified the way a regulator would verify it.
+    expect(verifyPolicyVersion(signed, { verifier }).valid).toBe(true);
+  });
+
+  it("refuses the author as their own second pair of eyes", async () => {
+    const databaseUrl = url ?? "";
+    const recorded = await proposeSamplePolicy({
+      readSession: () => Promise.resolve(session(AUTHOR)),
+      database: { kind: "present", value: databaseUrl },
+      openRegister: () => postgresPolicyRegister(databaseUrl),
+    });
+    expect(recorded.status).toBe("recorded");
+    if (recorded.status !== "recorded") {
+      return;
+    }
+    expect(await governanceFor(AUTHOR).approve(recorded.versionNumber)).toEqual({
+      status: "self_approval",
+    });
   });
 });

@@ -3,7 +3,8 @@ import { recordOperatorAction, createOperatorAuditWriter } from "@mcpshield/audi
 import type { OptionalConfig } from "@/env";
 
 import { sharedDatabase } from "./backend";
-import type { CheckState } from "./compile";
+import { getSampleChecker, parseRequirement, type CheckState, type PolicyChecker } from "./compile";
+import { SAMPLE_REQUIREMENT } from "./fixtures";
 import { proposePolicyVersion, type ProposeInput, type ProposeResult } from "./policy-register";
 import { hasRole, type OperatorSession, type SessionState } from "./session";
 
@@ -205,4 +206,40 @@ export function createPolicyProposer(deps: ProposerDeps): PolicyProposer {
       }
     },
   };
+}
+
+export type SampleProposerDeps = Omit<ProposerDeps, "check" | "parseRequirement"> & {
+  /** Defaults to the no-model checker. Injected so a test does not pay for the corpus. */
+  readonly checker?: PolicyChecker;
+};
+
+/**
+ * Proposes the built-in sample policy, with no model and no text from the caller.
+ *
+ * Why it exists: every pending version so far had to come from a rule somebody typed into the
+ * composer, and a deployment that connects no language model therefore had nothing to approve —
+ * four eyes could not be shown at all. The rule here is a build-time constant, so the proposal is
+ * a constant too, and the same requirement always yields the same two addresses.
+ *
+ * It is not a second way into the register. The form is built here and then handed to the very
+ * same `createPolicyProposer`: one role gate (`policyAuthor`, operator or above), one re-check
+ * before anything is written, one row, one `policy_proposed` entry, one set of outcomes. The only
+ * difference is where the text comes from and which checker compiles it, and the checker is the
+ * one that cannot reach a model (`getSampleChecker`).
+ *
+ * The corpus still runs. `createPolicyProposer` writes nothing unless the gate passed, and
+ * handing it a verdict nobody produced is exactly what that precondition is there to prevent: a
+ * regression in the sample policy or in the gate has to block this button, not be recorded by it.
+ */
+export async function proposeSamplePolicy(deps: SampleProposerDeps): Promise<ProposeOutcome> {
+  const checker = deps.checker ?? getSampleChecker();
+  const form = new FormData();
+  form.set("requirement", SAMPLE_REQUIREMENT);
+  // The real `parseRequirement`, over a form this function filled: the text the register stores is
+  // the text the compiler was given, normalised by the one function that normalises it.
+  return createPolicyProposer({
+    ...deps,
+    check: (formData) => checker.check(formData),
+    parseRequirement,
+  }).propose(form);
 }

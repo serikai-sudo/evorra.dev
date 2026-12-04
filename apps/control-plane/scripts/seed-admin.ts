@@ -3,9 +3,14 @@ import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
 import { z } from "zod";
 
 /**
- * Seed the first admin operator so a fresh deployment can sign in.
+ * Seed an operator account so a fresh deployment can sign in.
  *
- *   node --experimental-strip-types apps/control-plane/scripts/seed-admin.ts <email> <password> <base32-totp-seed>
+ *   node --experimental-strip-types apps/control-plane/scripts/seed-admin.ts <email> <password> <base32-totp-seed> [role]
+ *
+ * `role` is one of admin, operator, reviewer and defaults to admin, so the first seed of a
+ * deployment stays what it was. The argument exists because four eyes needs two accounts and this
+ * script is the only way to create one that is not a reviewer: the governance screen invites
+ * reviewers only, on purpose.
  *
  * Reads DATABASE_URL and MCPSHIELD_OPERATOR_TOTP_KEY (hex) from the environment. Fail-fast and
  * fail-closed; never prints a stack, the connection string or any key material.
@@ -18,6 +23,9 @@ const argsSchema = z.object({
     .string()
     .regex(/^[A-Z2-7]+$/)
     .min(32),
+  // The register's own CHECK accepts exactly these three; an unknown word is refused here so the
+  // operator reads a usage line instead of a SQLSTATE.
+  role: z.enum(["admin", "operator", "reviewer"]).default("admin"),
 });
 
 function fail(code: string, exitCode: number): never {
@@ -45,12 +53,15 @@ void (async () => {
     email: process.argv[2],
     password: process.argv[3],
     totp: process.argv[4],
+    ...(process.argv[5] === undefined ? {} : { role: process.argv[5] }),
   });
   if (!parsed.success) {
-    process.stderr.write("usage: seed:admin <email> <password> <base32-totp-seed>\n");
+    process.stderr.write(
+      "usage: seed:admin <email> <password> <base32-totp-seed> [admin|operator|reviewer]\n",
+    );
     process.exit(2);
   }
-  const { email, password, totp } = parsed.data;
+  const { email, password, totp, role } = parsed.data;
 
   // One identity, one spelling: the register's CHECK enforces lower-case NFC and sub = email.
   if (email !== email.toLowerCase().normalize("NFC")) {
@@ -89,7 +100,7 @@ void (async () => {
       email,
       passwordHash: hashed.encoded,
       totpSecret: wrapped.wrapped,
-      roles: ["admin"],
+      roles: [role],
       active: true,
     });
   } catch (error) {
@@ -101,6 +112,8 @@ void (async () => {
     fail(state ?? "unexpected_error", 1);
   }
   await handle.close();
-  process.stdout.write(`${email}\n`);
+  // The address and the role, so the operator can see which account they just created. Never the
+  // password, never the seed, never a key.
+  process.stdout.write(`${email} ${role}\n`);
   process.exit(0);
 })();

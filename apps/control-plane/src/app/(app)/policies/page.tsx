@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
+import { ProposeSample } from "@/components/propose-sample";
 import { Unavailable } from "@/components/unavailable";
 import { getBackend, type DeployedPolicy } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
@@ -79,12 +80,20 @@ export default async function PoliciesPage(): Promise<JSX.Element> {
               Sandbox
             </Link>
             {mayWrite ? (
-              <Link
-                href="/policies/new"
-                className={buttonClassName({ variant: "primary", size: "sm" })}
-              >
-                + New policy
-              </Link>
+              <>
+                {/*
+                 * The rule is built into this build, so this records a pending version with no
+                 * model connected and no text to type — which is the only way four eyes has
+                 * anything to approve on a deployment that connects no language model.
+                 */}
+                <ProposeSample />
+                <Link
+                  href="/policies/new"
+                  className={buttonClassName({ variant: "primary", size: "sm" })}
+                >
+                  + New policy
+                </Link>
+              </>
             ) : null}
           </>
         }

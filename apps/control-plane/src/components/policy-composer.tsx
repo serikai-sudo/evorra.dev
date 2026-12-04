@@ -396,20 +396,21 @@ function GateSection({
  * the operator to look at the list, because telling them nothing was recorded is how the same rule
  * ends up in the register twice.
  */
-const PROPOSE_TEXT: Readonly<Record<Exclude<ProposeState["status"], "idle" | "unlogged">, string>> =
-  {
-    // Reached by a session that expired between loading this screen and pressing, by one whose
-    // role may read but not write, and by a cookie that could not be read at all. The line is true
-    // of all three, and claims to know the role in none of them.
-    forbidden: "This session may not change the register. Sign in again and retry.",
-    not_ready: "Nothing was recorded: the rule did not pass the checks on this run.",
-    busy: "Another check is running. Try again in a moment.",
-    invalid: "Write a rule first (up to 2,000 characters).",
-    rejected: "The register refused this version. Nothing was recorded.",
-    unavailable: "Nothing was recorded. Try again in a moment.",
-    unconfirmed:
-      "The register did not confirm this version. Open the list before pressing again: it may be there.",
-  };
+export const PROPOSE_TEXT: Readonly<
+  Record<Exclude<ProposeState["status"], "idle" | "unlogged">, string>
+> = {
+  // Reached by a session that expired between loading this screen and pressing, by one whose
+  // role may read but not write, and by a cookie that could not be read at all. The line is true
+  // of all three, and claims to know the role in none of them.
+  forbidden: "This session may not change the register. Sign in again and retry.",
+  not_ready: "Nothing was recorded: the rule did not pass the checks on this run.",
+  busy: "Another check is running. Try again in a moment.",
+  invalid: "Write a rule first (up to 2,000 characters).",
+  rejected: "The register refused this version. Nothing was recorded.",
+  unavailable: "Nothing was recorded. Try again in a moment.",
+  unconfirmed:
+    "The register did not confirm this version. Open the list before pressing again: it may be there.",
+};
 
 /**
  * Proposing is not deploying, and the card says so.
