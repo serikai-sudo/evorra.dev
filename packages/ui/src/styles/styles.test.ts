@@ -44,7 +44,7 @@ const PALETTE = [
   "ink-soft",
   "ink-dim",
   ...["50", "100", "200", "300", "400", "500", "600", "700", "800", "900"].map(
-    (step) => `violet-${step}`,
+    (step) => `blue-${step}`,
   ),
   "accent",
   "accent-strong",
@@ -72,8 +72,11 @@ const PALETTE = [
   "cosmos-err",
 ];
 
-/** The first two designs' names. A class naming one of these would silently render colourless. */
+/** The first three designs' names. A class naming one of these would silently render colourless. */
 const RETIRED = [
+  ...["50", "100", "200", "300", "400", "500", "600", "700", "800", "900"].map(
+    (step) => `violet-${step}`,
+  ),
   "beige-page",
   "beige-surface",
   "beige-line",
@@ -208,6 +211,12 @@ describe("the stylesheets", () => {
     expect(contrast(hex("cosmos-ok"), hex("cosmos-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex("cosmos-err"), hex("cosmos-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex("cosmos-text-muted"), hex("cosmos-bg"))).toBeGreaterThanOrEqual(4.5);
+    // The pairs the primitives actually draw: accent text on the wells, strong accent on the soft
+    // tint (RoleChip, Badge, DomainTile), and the focus ring on the page, which as a non-text
+    // indicator needs 3:1 (WCAG 1.4.11).
+    expect(contrast(hex("accent"), hex("surface-2"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("accent-strong"), hex("accent-soft"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("accent-ring"), hex("page"))).toBeGreaterThanOrEqual(3);
   });
 
   it("close the type scale and declare the nine steps, each with a line height", () => {

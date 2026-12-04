@@ -18,7 +18,7 @@ export default function PublicError({
   return (
     <div className="flex min-h-screen flex-col">
       <header className="flex items-center px-5 py-6 sm:px-8 lg:px-10">
-        <Link href="/" className="flex items-center gap-2.5 text-accent">
+        <Link href="/" className="flex items-center gap-2.5">
           <BrandMark size={24} />
           <span className="font-display text-h3 font-bold text-ink-strong">evorra</span>
         </Link>

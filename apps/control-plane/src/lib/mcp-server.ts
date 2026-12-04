@@ -48,6 +48,7 @@ import { compilerContext, demoModel, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY, type Vocabulary } from "./fixtures";
 import { createIdentityPrincipalResolverAdapter, type RequestProvenance } from "./identity-adapter";
 import { createInMemoryMetricsSink, type InMemoryMetrics } from "./metrics-sink";
+import { processState } from "./process-state";
 
 /**
  * The first live policy-enforced MCP server in this product. Until now the composition existed
@@ -527,9 +528,24 @@ export function readRequestProvenance(transportContext: unknown): RequestProvena
 
 // --- Process singleton --------------------------------------------------------------------------
 
-let instance: Promise<LiveServerResult> | undefined;
-let settled: LiveMcpServer | undefined;
-let settledFailure: LiveServerUnavailable | undefined;
+type LiveServerStore = {
+  instance: Promise<LiveServerResult> | undefined;
+  settled: LiveMcpServer | undefined;
+  settledFailure: LiveServerUnavailable | undefined;
+};
+
+/**
+ * One composition per process, not per module instance. A production Next build compiles this
+ * module once per webpack layer it is reached from (the page render, a Server Action, the route
+ * handler), and each copy has its own module scope: with a `let` here, an action that asked for the
+ * endpoint started a second PDP worker and a second checkpoint writer beside the page's. The store
+ * lives on `globalThis` under one key (see `process-state.ts`), so every copy finds the same one.
+ */
+const store = processState<LiveServerStore>("live-mcp-server", () => ({
+  instance: undefined,
+  settled: undefined,
+  settledFailure: undefined,
+}));
 
 /**
  * The composition for this process, built once. A failure is remembered too: a deployment whose
@@ -537,15 +553,15 @@ let settledFailure: LiveServerUnavailable | undefined;
  * worker while the first one is still starting.
  */
 export function getLiveMcpServer(): Promise<LiveServerResult> {
-  instance ??= createLiveMcpServer().then((result) => {
+  store.instance ??= createLiveMcpServer().then((result) => {
     if (result.ok) {
-      settled = result.live;
+      store.settled = result.live;
     } else {
-      settledFailure = result.code;
+      store.settledFailure = result.code;
     }
     return result;
   });
-  return instance;
+  return store.instance;
 }
 
 /**
@@ -557,7 +573,7 @@ export function getLiveMcpServer(): Promise<LiveServerResult> {
  * what it knows and claims nothing about what it does not.
  */
 export function getLiveServerSnapshot(): LiveMcpServer | undefined {
-  return settled;
+  return store.settled;
 }
 
 /**
@@ -575,6 +591,7 @@ export type LiveServerOutcome =
   | { readonly kind: "building" };
 
 export function getLiveServerOutcome(): LiveServerOutcome {
+  const { settled, settledFailure } = store;
   if (settled !== undefined) {
     return { kind: "running", live: settled };
   }

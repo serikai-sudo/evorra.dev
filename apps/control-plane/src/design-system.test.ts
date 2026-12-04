@@ -22,8 +22,9 @@ const ROOTS = [
   fileURLToPath(new URL("../../../packages/ui/src/", import.meta.url)),
 ];
 
-/** Colour names Phase 2A retired and the token that replaced each, for the message. */
+/** Colour names Phases 2A and 2B retired and the token that replaced each, for the message. */
 const RETIRED_TOKENS: readonly { readonly pattern: RegExp; readonly use: string }[] = [
+  { pattern: /\bviolet-\d{2,3}\b/u, use: "blue-* (the accent scale is blue since 2B)" },
   {
     pattern: /\bbeige-(page|surface|line(?:-strong|-soft)?|bg|divider)\b/u,
     use: "page/surface/line/surface-2/divider",

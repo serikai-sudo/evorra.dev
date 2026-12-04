@@ -44,7 +44,7 @@ const NAV_ID = "app-nav";
 
 function Brand(): JSX.Element {
   return (
-    <span className="flex items-center gap-2.5 text-accent">
+    <span className="flex items-center gap-2.5">
       <BrandMark />
       <span className="font-display text-h3 font-bold text-ink-strong">evorra</span>
     </span>
@@ -238,7 +238,9 @@ export type Crumb = { readonly label: string; readonly href?: Route };
 
 /**
  * A screen header: the title, one line under it, and whatever the screen puts on the right.
- * `breadcrumbs` names the path to a detail screen; `back` is the one-link version of it.
+ * `breadcrumbs` names the path to a detail screen; `back` is the one-link version of it. `tabs`
+ * is a row of section links a hub screen hangs under its title; it is pulled down over the
+ * header's padding so an active tab's underline sits on the header's own border.
  */
 export function ScreenHeader({
   title,
@@ -247,6 +249,7 @@ export function ScreenHeader({
   actions,
   breadcrumbs,
   back,
+  tabs,
 }: {
   readonly title: string;
   readonly subtitle?: string;
@@ -254,6 +257,7 @@ export function ScreenHeader({
   readonly actions?: ReactNode;
   readonly breadcrumbs?: readonly Crumb[];
   readonly back?: { readonly label: string; readonly href: Route };
+  readonly tabs?: ReactNode;
 }): JSX.Element {
   return (
     <header className="border-b border-line px-5 py-5 sm:px-8 lg:px-10 lg:py-7">
@@ -310,6 +314,7 @@ export function ScreenHeader({
           <div className="flex flex-wrap items-center gap-3">{actions}</div>
         )}
       </div>
+      {tabs === undefined ? null : <div className="mt-4 -mb-5 lg:-mb-7">{tabs}</div>}
     </header>
   );
 }

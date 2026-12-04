@@ -12,7 +12,7 @@ const CLAIMS = ["MFA", "RBAC", "AIR-GAPPED", "FOUR-EYES"];
  * missing the `bg-cosmos-bg` colour under it is what shows, with the same white text on it.
  */
 const COSMOS =
-  "linear-gradient(135deg, rgba(22, 11, 51, 0.72), rgba(76, 29, 149, 0.55)), url(/auth-cosmos.jpg)";
+  "linear-gradient(135deg, rgba(10, 27, 51, 0.72), rgba(12, 64, 102, 0.55)), url(/auth-cosmos.jpg)";
 
 /**
  * The left half of the sign-in pages. Server-rendered; nothing here changes with the mode.

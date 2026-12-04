@@ -48,6 +48,15 @@ test("governance is not reachable by its URL either", async ({ page }) => {
   await expect(page.getByTestId("invite-panel")).toHaveCount(0);
 });
 
+test("the attacks of a version can be read, but not run", async ({ page }) => {
+  // Every tab of a version is reviewer reading. Running the corpus spends seconds of CPU, so the
+  // button is not in their HTML, and the action checks the role again on the server.
+  const response = await page.goto("/policies/1/attacks");
+  expect(response?.status()).toBe(200);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByTestId("run-attacks")).toHaveCount(0);
+});
+
 test("the report can be read, but not produced", async ({ page }) => {
   // Reading, verifying and downloading a report is reviewer work. Producing one spends seconds of
   // CPU running real attacks, so the button is not in their HTML, and the action checks the role

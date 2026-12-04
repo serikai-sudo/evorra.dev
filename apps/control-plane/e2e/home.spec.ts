@@ -94,6 +94,19 @@ test("one version: unavailable without a register, 404 for a number the register
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(404);
   }
+
+  // A tab of the version answers the same way, once: the layout says the register is
+  // unavailable, the tab renders nothing under it, and there is no tab bar to a version that
+  // cannot be read.
+  const attacks = await page.goto("/policies/1/attacks");
+  expect(attacks?.status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { name: "The policy register is unavailable" }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Policy version" })).toHaveCount(0);
+  await expect(page.getByTestId("attacks-state")).toHaveCount(0);
+  const unknownTab = await page.goto("/policies/1/nope");
+  expect(unknownTab?.status()).toBe(404);
 });
 
 test("live server: no sample calls and no fingerprint nobody computed", async ({ page }) => {

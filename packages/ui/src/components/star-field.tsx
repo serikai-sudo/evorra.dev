@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 
 /**
- * Star dust and a violet nebula, drawn with two gradients instead of an image. Nothing is
+ * Star dust and a blue nebula, drawn with two gradients instead of an image. Nothing is
  * fetched, which matters in an air-gapped install, and the layer costs no request at all.
  *
  * `aria-hidden` because it carries no information: a screen reader reading "decorative dots"
@@ -23,7 +23,7 @@ export function StarField({ className }: { readonly className?: string }): React
         className="absolute inset-0"
         style={{
           backgroundImage:
-            "radial-gradient(760px 380px at 50% -20%, rgba(157,92,255,0.3), transparent 60%)",
+            "radial-gradient(760px 380px at 50% -20%, rgba(66,177,239,0.3), transparent 60%)",
         }}
       />
     </div>

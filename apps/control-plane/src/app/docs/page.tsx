@@ -28,7 +28,7 @@ export default async function DocsPage(): Promise<JSX.Element> {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10 lg:py-6">
-        <Link href="/" className={cn("flex items-center gap-2.5 rounded text-accent", focusRing)}>
+        <Link href="/" className={cn("flex items-center gap-2.5 rounded", focusRing)}>
           <BrandMark size={24} />
           <span className="font-display text-h3 font-bold text-ink-strong">evorra</span>
         </Link>

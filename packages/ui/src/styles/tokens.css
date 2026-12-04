@@ -7,8 +7,10 @@
  * that is not declared here cannot be used by a class name, which is why every new shade has to
  * be added rather than written inline. `styles.test.ts` pins the set.
  *
- * Violet on white. Every `fg` token passes WCAG AA (4.5:1) on `page`/`surface`, and `ink-dim`, the
- * dimmest text, is 6.0:1, so there is no "decorative" text colour that fails on a label.
+ * Blue on white. Every `fg` token passes WCAG AA (4.5:1) on `page`/`surface`, and `ink-dim`, the
+ * dimmest text, is 6.0:1, so there is no "decorative" text colour that fails on a label. The
+ * accent itself is 5.05:1 on white and `accent-strong` 6.8:1, so both are text colours, and the
+ * focus ring (`accent-ring`) is 3.85:1, the 3:1 a focus indicator needs (WCAG 1.4.11).
  *
  * There is no dark theme. The dark surfaces in this design are cosmos panels: local blocks with
  * their own token set (`--color-cosmos-*`), not a second theme for the whole page.
@@ -35,23 +37,26 @@
   --color-ink-soft: #5b5274;
   --color-ink-dim: #6b6388;
 
-  /* The violet scale behind the accent. Named steps for the rare place the accent needs a shade. */
-  --color-violet-50: #f5f3ff;
-  --color-violet-100: #ede9fe;
-  --color-violet-200: #ddd6fe;
-  --color-violet-300: #c4b5fd;
-  --color-violet-400: #a78bfa;
-  --color-violet-500: #8b5cf6;
-  --color-violet-600: #7c3aed;
-  --color-violet-700: #6d28d9;
-  --color-violet-800: #5b21b6;
-  --color-violet-900: #4c1d95;
+  /* The blue scale behind the accent. Named steps for the rare place the accent needs a shade. */
+  --color-blue-50: #f0f8ff;
+  --color-blue-100: #dbeffe;
+  --color-blue-200: #b7e0fd;
+  --color-blue-300: #83ccf7;
+  --color-blue-400: #42b1ef;
+  --color-blue-500: #0e86db;
+  --color-blue-600: #0b72bd;
+  --color-blue-700: #0a5e9c;
+  --color-blue-800: #0a4e80;
+  --color-blue-900: #0c4066;
 
-  /* The one accent: actions, active navigation, enforced domains. */
-  --color-accent: #7c3aed;
-  --color-accent-strong: #6d28d9;
-  --color-accent-soft: #f3efff;
-  --color-accent-ring: #a78bfa;
+  /* The one accent: actions, active navigation, enforced domains. `accent` on `accent-soft` is
+     4.47:1, a hair under AA, so text on the soft tint is always `accent-strong` (6.0:1). */
+  --color-accent: #0b72bd;
+  --color-accent-strong: #0a5e9c;
+  --color-accent-soft: #e6f3fc;
+  /* blue-500, not the brief's #7dc4ee: that shade is 1.9:1 on white, and a focus ring is a
+     non-text indicator that needs 3:1 against the page it sits on. */
+  --color-accent-ring: #0e86db;
   /* Addition to the brief's set: text on an accent surface. `white` does not exist (closed palette). */
   --color-accent-fg: #ffffff;
 
@@ -70,13 +75,13 @@
   --color-info-line: #ddd6fe;
 
   /* Cosmos: the dark panel over the auth photo, and the fallback when the photo is missing. */
-  --color-cosmos-bg: #160b33;
+  --color-cosmos-bg: #0a1b33;
   --color-cosmos-text: #ffffff;
-  --color-cosmos-text-muted: #cfc6ec;
+  --color-cosmos-text-muted: #cbddf2;
   --color-cosmos-star: #ffffff;
   --color-cosmos-line: rgba(255, 255, 255, 0.14);
-  /* Additions to the brief's set: pass/fail lines of a verify slab. `success-fg` is 2.1:1 on the
-     cosmos background, so a slab needs its own light pair (both > 10:1 on #160b33). */
+  /* Additions to the brief's set: pass/fail lines of a verify slab. `success-fg` is 2.3:1 on the
+     cosmos background, so a slab needs its own light pair (11.3:1 and 9.1:1 on #0a1b33). */
   --color-cosmos-ok: #6ee7b7;
   --color-cosmos-err: #fca5a5;
 

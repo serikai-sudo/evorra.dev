@@ -96,18 +96,46 @@ export function MenuIcon({ open }: { readonly open: boolean }): JSX.Element {
   );
 }
 
+export type BrandTone = "light" | "dark";
+
+/** The two renderings of the bird, by the surface they sit on. Static files under `public/`. */
+const BRAND_SRC: Readonly<Record<BrandTone, string>> = {
+  light: "/bird-blue.png",
+  dark: "/bird-white.png",
+};
+
+/** Width over height of each file, so `size` can be the height and the bird keeps its shape. */
+const BRAND_ASPECT: Readonly<Record<BrandTone, number>> = {
+  light: 798 / 660,
+  dark: 798 / 660,
+};
+
 /**
- * The brand mark: a four-point sparkle. `currentColor`, so it is violet on the white shell and
- * white on the cosmos panel of the sign-in page. The same glyph, on a violet square, is the app
- * icon in `src/app/icon.svg`.
+ * The brand mark: the bird, as a bitmap. Blue on a light surface, white on a dark one (the cosmos
+ * panel of the sign-in page). `alt=""` because the wordmark beside it carries the name; a reader
+ * would otherwise hear it twice. The badge version of the same bird is the tab icon
+ * (`src/app/icon.png`).
+ *
+ * A plain `<img>` and not `next/image`: the file is served as it is from `public/`, nothing is
+ * optimised at build or at request time, and an air-gapped install has no image service to call.
  */
-export function BrandMark({ size = 22 }: { readonly size?: number }): JSX.Element {
+export function BrandMark({
+  size = 22,
+  tone = "light",
+}: {
+  readonly size?: number;
+  readonly tone?: BrandTone;
+}): JSX.Element {
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <path
-        d="M12 2 C12.9 7.9 15.6 10.6 22 12 C15.6 13.4 12.9 16.1 12 22 C11.1 16.1 8.4 13.4 2 12 C8.4 10.6 11.1 7.9 12 2 Z"
-        fill="currentColor"
-      />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element -- a static file from /public; air-gapped, no optimizer
+    <img
+      src={BRAND_SRC[tone]}
+      alt=""
+      width={Math.round(size * BRAND_ASPECT[tone])}
+      height={size}
+      decoding="async"
+      draggable={false}
+      className="shrink-0 select-none"
+    />
   );
 }

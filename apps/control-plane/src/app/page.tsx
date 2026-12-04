@@ -82,7 +82,7 @@ export default function LandingPage(): JSX.Element {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10 lg:py-6">
-        <div className="flex items-center gap-2.5 text-accent">
+        <div className="flex items-center gap-2.5">
           <BrandMark size={24} />
           <span className="font-display text-h3 font-bold text-ink-strong">evorra</span>
         </div>

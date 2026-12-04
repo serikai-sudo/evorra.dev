@@ -89,6 +89,8 @@ test("no screen scrolls sideways at 360 px", async ({ page }) => {
   for (const path of [
     "/policies",
     "/policies/new",
+    "/policies/1",
+    "/policies/1/attacks",
     "/servers/credit-dossier",
     "/evidence/credit-dossier",
     "/governance",

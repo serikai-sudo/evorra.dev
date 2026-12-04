@@ -25,6 +25,7 @@ import { attestationsOf } from "./live-coverage";
 import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
 import { bareIrHash } from "./policies";
 import { readSignedPolicyVersion } from "./policy-register";
+import { processState } from "./process-state";
 
 /**
  * The live deployment's Evidence Passport, version 2: one signed file carrying the requirement,
@@ -175,9 +176,20 @@ function layersOf(
  * The promise is kept, not only the result, so a second caller joins the build in flight rather
  * than being refused.
  */
-let inFlight: Promise<LivePassportResult> | undefined;
-let built: BuiltPassport | undefined;
-let lastFailure: { readonly code: PassportUnavailable; readonly at: number } | undefined;
+type PassportStore = {
+  inFlight: Promise<LivePassportResult> | undefined;
+  built: BuiltPassport | undefined;
+  lastFailure: { readonly code: PassportUnavailable; readonly at: number } | undefined;
+};
+
+// Process-wide, not module-wide: the "Build the report" action and the screen that shows the
+// document are compiled into different webpack layers, each with its own copy of this module
+// (see `process-state.ts`).
+const store = processState<PassportStore>("live-passport", () => ({
+  inFlight: undefined,
+  built: undefined,
+  lastFailure: undefined,
+}));
 
 export type BuiltPassport = {
   readonly passport: PassportV2;
@@ -205,6 +217,7 @@ export type PassportState =
  * `getLiveServerOutcome()`. A screen calls this and never the build.
  */
 export function getLivePassportSnapshot(): PassportState {
+  const { inFlight, built, lastFailure } = store;
   if (built !== undefined) {
     return {
       kind: "built",
@@ -220,9 +233,9 @@ export function getLivePassportSnapshot(): PassportState {
 
 /** Forgets what this process built. Only a test needs it; nothing in a deployment calls it. */
 export function resetLivePassport(): void {
-  inFlight = undefined;
-  built = undefined;
-  lastFailure = undefined;
+  store.inFlight = undefined;
+  store.built = undefined;
+  store.lastFailure = undefined;
 }
 
 /**
@@ -238,18 +251,18 @@ export async function buildLivePassport(
   deps: LivePassportDeps = {},
   options: { readonly force?: boolean } = {},
 ): Promise<LivePassportResult> {
-  if (options.force !== true && built !== undefined) {
-    return { ok: true, passport: built.passport };
+  if (options.force !== true && store.built !== undefined) {
+    return { ok: true, passport: store.built.passport };
   }
-  if (inFlight !== undefined) {
-    return inFlight;
+  if (store.inFlight !== undefined) {
+    return store.inFlight;
   }
   const started = startBuild(deps);
-  inFlight = started;
+  store.inFlight = started;
   try {
     return await started;
   } finally {
-    inFlight = undefined;
+    store.inFlight = undefined;
   }
 }
 
@@ -257,22 +270,22 @@ async function startBuild(deps: LivePassportDeps): Promise<LivePassportResult> {
   try {
     const result = await build(deps);
     if (!result.ok) {
-      lastFailure = { code: result.code, at: Date.now() };
+      store.lastFailure = { code: result.code, at: Date.now() };
       return result;
     }
     // Exported here, beside the passport, so the file the route serves is the document the screen
     // verified rather than a second build with its own `producedAt` and its own signature. Inside
     // the `try`, because a throw from the export has to become a code like any other.
-    built = Object.freeze({
+    store.built = Object.freeze({
       passport: result.passport,
       body: exportPassport(result.passport),
       settledAt: Date.now(),
     });
     // A fresh document supersedes an earlier refusal; there is nothing stale to report any more.
-    lastFailure = undefined;
+    store.lastFailure = undefined;
     return result;
   } catch {
-    lastFailure = { code: "build_failed", at: Date.now() };
+    store.lastFailure = { code: "build_failed", at: Date.now() };
     return { ok: false, code: "build_failed" };
   }
 }
@@ -346,5 +359,7 @@ async function build(deps: LivePassportDeps): Promise<LivePassportResult> {
 export function exportLivePassport():
   | { readonly ok: true; readonly body: string }
   | { readonly ok: false; readonly code: PassportUnavailable } {
-  return built === undefined ? { ok: false, code: "unavailable" } : { ok: true, body: built.body };
+  return store.built === undefined
+    ? { ok: false, code: "unavailable" }
+    : { ok: true, body: store.built.body };
 }
