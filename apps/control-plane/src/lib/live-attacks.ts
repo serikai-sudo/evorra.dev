@@ -1,3 +1,4 @@
+import type { ValidationBundle } from "@mcpshield/policy-engine";
 import {
   createSecurityGate,
   projectReport,
@@ -5,10 +6,11 @@ import {
   type BenchmarkReport,
   type BenchmarkScore,
   type SecurityGate,
+  type SecurityReport,
 } from "@mcpshield/security-gate";
 
 import { sampleTarget } from "./compile";
-import { VOCABULARY } from "./fixtures";
+import { VOCABULARY, type Vocabulary } from "./fixtures";
 import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
 import { processState } from "./process-state";
 
@@ -123,6 +125,55 @@ export function resetLiveAttacks(): void {
  * that exists. A caller with no run in hand always runs, so a refusal is retried rather than
  * remembered as the answer.
  */
+/** A policy to attack: the Cedar bundle, the tools it is written against, and its IR address. */
+export type AttackCorpusInput = {
+  readonly bundle: ValidationBundle;
+  readonly vocabulary: Vocabulary;
+  readonly irId: string;
+};
+
+export type AttackCorpusResult =
+  | {
+      readonly ok: true;
+      /**
+       * The gate's own report, kept because the Evidence Passport's `projectAttacks` needs the
+       * live object (it reads `executedAt` as a `Date`), while the screen needs the projection.
+       * One run answers both.
+       */
+      readonly report: SecurityReport;
+      readonly record: AttackRunRecord;
+    }
+  | { readonly ok: false; readonly code: "score_failed" };
+
+/**
+ * The corpus against any compiled policy: the live composition's, or one a sandbox just compiled.
+ *
+ * Pure in the sense that matters here — it reads no singleton and keeps nothing. A gate that throws
+ * (which it promises not to) propagates to the caller that owns the retry.
+ */
+export async function attackCorpus(
+  input: AttackCorpusInput,
+  gate: SecurityGate = createSecurityGate(),
+): Promise<AttackCorpusResult> {
+  const report = await gate.run(sampleTarget(input.bundle, input.vocabulary));
+  const projected = projectReport(report);
+  const scored = scoreBenchmark(projected);
+  if (!scored.ok) {
+    return { ok: false, code: "score_failed" };
+  }
+  return {
+    ok: true,
+    report,
+    record: Object.freeze({
+      report: projected,
+      score: scored.score,
+      executedAt: report.executedAt.toISOString(),
+      settledAt: Date.now(),
+      irId: input.irId,
+    }),
+  };
+}
+
 export async function runLiveAttacks(
   deps: AttackRunDeps = {},
   options: { readonly force?: boolean } = {},
@@ -168,24 +219,10 @@ async function run(deps: AttackRunDeps): Promise<AttackRunResult> {
     }
     live = result.live;
   }
-  const { bundle } = live.evidence;
-
   // The real corpus against the real composition — the same call the passport's producer makes.
-  const gate = deps.gate ?? createSecurityGate();
-  const report = await gate.run(sampleTarget(bundle, VOCABULARY));
-  const projected = projectReport(report);
-  const scored = scoreBenchmark(projected);
-  if (!scored.ok) {
-    return { ok: false, code: "score_failed" };
-  }
-  return {
-    ok: true,
-    record: Object.freeze({
-      report: projected,
-      score: scored.score,
-      executedAt: report.executedAt.toISOString(),
-      settledAt: Date.now(),
-      irId: live.irId,
-    }),
-  };
+  const corpus = await attackCorpus(
+    { bundle: live.evidence.bundle, vocabulary: VOCABULARY, irId: live.irId },
+    deps.gate,
+  );
+  return corpus.ok ? { ok: true, record: corpus.record } : { ok: false, code: corpus.code };
 }

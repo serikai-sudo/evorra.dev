@@ -251,6 +251,60 @@ export function summariseGate(report: SecurityReport, durationMs: number): GateS
   };
 }
 
+// --- The compiler, with the proposal it accepted ---------------------------------------------
+
+/**
+ * What the compiler answered, plus the proposal it accepted.
+ *
+ * `compile()` hands back policies, not the intent behind them, and two callers need that intent:
+ * the plain-English view of a rule and the lift to Security IR. A recording wrapper around the
+ * model port is the only way to it, so it lives here once — the composer of the register and the
+ * sandbox ask the same question of the same compiler and cannot drift apart.
+ *
+ * Diagnostic *codes* only, never messages: a message quotes the rule and the vocabulary back.
+ */
+export type ProposalCompile =
+  | {
+      readonly status: "compiled";
+      /** The proposal the compiler accepted: already checked against the vocabulary. */
+      readonly proposal: unknown;
+      readonly bundle: ValidationBundle;
+    }
+  | { readonly status: "needs_clarification"; readonly questions: readonly string[] }
+  | { readonly status: "rejected"; readonly codes: readonly string[] };
+
+/** Never rejects for a model that misbehaves: a throwing `propose` is `rejected` + `model_failure`. */
+export async function compileWithProposal(
+  model: LanguageModel,
+  requirement: string,
+  context: CompilerContext,
+): Promise<ProposalCompile> {
+  let proposal: unknown;
+  const recording: LanguageModel = {
+    propose: async (input) => {
+      const answer = await model.propose(input);
+      proposal = answer;
+      return answer;
+    },
+  };
+  const compiled = await createPolicyCompiler(recording).compile(requirement, context);
+  switch (compiled.status) {
+    case "needs_clarification":
+      return { status: "needs_clarification", questions: compiled.questions };
+    case "rejected":
+      return {
+        status: "rejected",
+        codes: [...new Set(compiled.errors.map((error) => error.code))].sort(),
+      };
+    case "compiled":
+      return {
+        status: "compiled",
+        proposal,
+        bundle: { policies: compiled.policies, schema: compiled.schema },
+      };
+  }
+}
+
 // --- Checker -------------------------------------------------------------------------------
 
 const formSchema = z.object({
@@ -311,38 +365,26 @@ export function createPolicyChecker(deps: PolicyCheckerDeps): PolicyChecker {
       return { status: "unavailable" };
     }
     // The compiler validates the proposal; we keep the one it accepted for the plain-English view.
-    let proposal: unknown;
-    const recording: LanguageModel = {
-      propose: async (input) => {
-        const answer = await selected.model.propose(input);
-        proposal = answer;
-        return answer;
-      },
-    };
-    const compiled = await createPolicyCompiler(recording).compile(requirement, context);
+    const compiled = await compileWithProposal(selected.model, requirement, context);
     switch (compiled.status) {
       case "needs_clarification":
         return { status: "needs_clarification", questions: compiled.questions };
-      case "rejected": {
-        const codes = [...new Set(compiled.errors.map((error) => error.code))].sort();
-        return codes.includes("model_failure")
+      case "rejected":
+        return compiled.codes.includes("model_failure")
           ? { status: "unavailable" }
-          : { status: "rejected", codes };
-      }
+          : { status: "rejected", codes: compiled.codes };
       case "compiled":
         break;
     }
     const started = monotonic();
-    const report = await gate.run(
-      sampleTarget({ policies: compiled.policies, schema: compiled.schema }, vocabulary),
-    );
+    const report = await gate.run(sampleTarget(compiled.bundle, vocabulary));
     const durationMs = monotonic() - started;
-    const bundle = { policies: compiled.policies, schema: compiled.schema };
+    const bundle = compiled.bundle;
     return {
       status: "checked",
-      ...(artifactsOf(proposal, context, bundle) ?? {}),
-      rules: explainProposal(proposal, vocabulary),
-      cedar: Object.entries(compiled.policies)
+      ...(artifactsOf(compiled.proposal, context, bundle) ?? {}),
+      rules: explainProposal(compiled.proposal, vocabulary),
+      cedar: Object.entries(bundle.policies)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([id, text]) => ({ id, text })),
       gate: summariseGate(report, durationMs),

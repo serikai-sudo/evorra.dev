@@ -68,6 +68,16 @@ export default async function PoliciesPage(): Promise<JSX.Element> {
         actions={
           <>
             <StatusPill tone={api.tone}>{api.label}</StatusPill>
+            {/*
+             * Open to every role: the sandbox compiles a rule and shows what it produces, and
+             * records nothing. It is the one way a reviewer sees the pipeline at all.
+             */}
+            <Link
+              href="/policies/sandbox"
+              className={buttonClassName({ variant: "secondary", size: "sm" })}
+            >
+              Sandbox
+            </Link>
             {mayWrite ? (
               <Link
                 href="/policies/new"
@@ -119,6 +129,13 @@ function Register({ policies }: { readonly policies: readonly PolicySummary[] })
           <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
             The register is empty. A policy appears here once an operator compiles a rule and
             proposes it, and it becomes approved once a second operator signs it off.
+          </p>
+          <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
+            Meanwhile the whole pipeline runs on the built-in example in the{" "}
+            <Link href="/policies/sandbox" className="text-accent-strong underline">
+              sandbox
+            </Link>
+            , which records nothing.
           </p>
         </Card>
       ) : (

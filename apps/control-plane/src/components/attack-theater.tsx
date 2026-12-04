@@ -23,26 +23,39 @@ export function AttackTheater({
   view,
   action,
   notices,
+  intro,
 }: {
   readonly view: TheaterView;
   /** The run button, when this session may press it. */
   readonly action?: ReactNode;
   /** Alerts the page puts above the results: not deployed, a later refused run. */
   readonly notices?: ReactNode;
+  /**
+   * What the run was aimed at, in the caller's words. The default speaks for the deployed
+   * endpoint; a sandbox run is against a policy nothing serves, and saying otherwise would be the
+   * one claim this screen must not make.
+   */
+  readonly intro?: ReactNode;
 }): JSX.Element {
   return (
     <div className="flex flex-col gap-6" data-testid="attacks-state" data-kind="ran">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <p className="max-w-[70ch] text-body text-ink-muted">
-            Twenty attacks run against the live composition of the deployed policy. Last run{" "}
-            <span className="font-mono text-sm text-ink-strong">{utcInstant(view.executedAt)}</span>
-            .
-          </p>
-          <SourceBadge
-            source="live"
-            note="A real run of the security gate against the running endpoint, scored with the gate's own rubric."
-          />
+          {intro ?? (
+            <>
+              <p className="max-w-[70ch] text-body text-ink-muted">
+                Twenty attacks run against the live composition of the deployed policy. Last run{" "}
+                <span className="font-mono text-sm text-ink-strong">
+                  {utcInstant(view.executedAt)}
+                </span>
+                .
+              </p>
+              <SourceBadge
+                source="live"
+                note="A real run of the security gate against the running endpoint, scored with the gate's own rubric."
+              />
+            </>
+          )}
         </div>
         {action}
       </div>

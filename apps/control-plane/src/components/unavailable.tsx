@@ -13,6 +13,10 @@ export const UNAVAILABLE_REASON: Readonly<Record<UnavailableReason, string>> = {
   not_configured: "No database is set up on this deployment, so there is nothing to read from.",
   misconfigured: "The database setting on this deployment is not valid, so nothing was read.",
   did_not_answer: "The database did not answer in time.",
+  model_not_configured:
+    "No language model is connected to this deployment, so a rule you write cannot be compiled here.",
+  model_misconfigured:
+    "The language-model settings on this deployment are not valid, so nothing was compiled.",
 };
 
 /**

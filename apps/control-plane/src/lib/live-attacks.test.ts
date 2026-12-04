@@ -9,7 +9,12 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { compilerContext, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY } from "./fixtures";
-import { getLiveAttacksSnapshot, resetLiveAttacks, runLiveAttacks } from "./live-attacks";
+import {
+  attackCorpus,
+  getLiveAttacksSnapshot,
+  resetLiveAttacks,
+  runLiveAttacks,
+} from "./live-attacks";
 import type { LiveMcpServer } from "./mcp-server";
 
 /**
@@ -256,5 +261,21 @@ describe("the live attack run", () => {
     expect(getLiveAttacksSnapshot().kind).toBe("ran");
     resetLiveAttacks();
     expect(getLiveAttacksSnapshot()).toEqual({ kind: "none" });
+  });
+
+  it("is the same corpus the sandbox runs over the same policy", async () => {
+    const gate = fakeGate(realReport);
+    const kept = await runLiveAttacks({ live, gate });
+    const direct = await attackCorpus(
+      { bundle: live.evidence.bundle, vocabulary: VOCABULARY, irId: live.irId },
+      gate,
+    );
+    expect(kept.ok && direct.ok).toBe(true);
+    if (!kept.ok || !direct.ok) {
+      return;
+    }
+    // Everything but the instant the second run settled: one function, two callers.
+    expect({ ...direct.record, settledAt: 0 }).toEqual({ ...kept.record, settledAt: 0 });
+    expect(direct.report).toBe(realReport);
   });
 });

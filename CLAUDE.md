@@ -983,6 +983,96 @@ handoff, беседа помечена `handoff`; статус для непод
 - **Ограничения 2B-1:** прогон — всегда политика, которую исполняет эндпоинт, а не версия реестра (прогонов на версию нет, экран говорит об этом словами); evidence-строки атак не хранятся — на карточках статический копирайт; один прогон на процесс, рестарт его забывает, второй инстанс его не видит; `RunRefresh` опрашивает по 3 с только пока `running`; пять вкладок — `PlannedView` до своих шагов; театр с данными проверяется скриншот-проходом на живом Postgres, не гейтовым e2e (там нет БД); модульные синглтоны вне трёх переведённых по-прежнему дублируются по webpack-слоям (см. выше); `bird-white.png` ждёт файла пользователя — до него панель входа показывает светлую птицу.
 - **Вкладка «Four layers» (2B-2).** Вторая живая вкладка хаба: политика, которую исполняет эндпоинт, опущенная четырьмя lowering-ами security-ir (`cedarLowering`, `databaseLowering`, `networkLowering`, `dataFlowLowering`) и проверенная `crossLayerCheck` — тот же IR, что у паспорта (`live.evidence.ir`, `live.irId`), без второго lift-а и без второй композиции. Модуль `lib/four-layers.ts`: чистая `fourLayerView(ir, irId)` (`validateIR` → четыре lowering-а, первый отказ побеждает → check → плоская глубоко замороженная `FourLayerView`: матрица `enforcement` с effect/target правила и cedar-id из трассы, политики Cedar по id с правилами-источниками, db/net/flow как счётчики и строки из полей спеки, матрица labels × sinks в порядке `sinks`, findings как есть) и чистая `fourLayerState(outcome)` над `LiveServerOutcome` с состояниями `building | failed | lowering_failed | live` (`kind`, не `Sourced`: отказ композиции на воркере или манифесте — не «БД не ответила», а отсутствие `DATABASE_URL` хаб уже отдаёт `Unavailable` уровнем выше, и страница рендерит `null`); `readFourLayers()` — единственное место, которое трогает синглтон: `getLiveServerOutcome()`, при `building` — fire-and-forget `getLiveMcpServer()` и `RunRefresh` (страница никогда не ждёт композицию: у хаба нет loading-границы по замыслу). Memo — `WeakMap<LiveMcpServer, FourLayerResult>` по объекту композиции (check считает решётки оракула, а роут `force-dynamic`). Не развёрнутая версия — как у Attacks: слои развёрнутой политики под `Alert warn data-testid="not-deployed-note"`, ничего «для версии» не считается. Экран (`layers/page.tsx`, `data-testid="four-layers-state" data-kind`): карточка «One IR → four layers» (вердикт `Consistent · fully enforced` ok / `Consistent · partially enforced` warn / `Inconsistent · N findings` err, `Facts`, один inline-SVG 560×128 фиксированной ширины внутри `TableScroll` — на 360 px скроллится в своём боксе, подписи не ужимаются), матрица enforcement таблицей в `TableScroll` (`full` ok / `partial` warn / `none` err / `not_applicable` neutral без точки + легенда), четыре панели `Disclosure` на `Card padded={false}` (Cedar открыта, остальные свёрнуты; Data flow несёт вторую таблицу labels × sinks с ✓/✗ и sr-only «allowed»/«denied»), блок cross-layer с findings `code · layer · path · detail · ruleIds` либо `Alert success`. Литералов политики нет: идентификаторы IR, закрытые коды, счётчики; предикаты row-policy — только флаги `USING`/`WITH CHECK`, текст Cedar и схема не выводятся. **`Disclosure`** (`packages/ui/src/components/disclosure.tsx`, `"use client"`, экспорт из `index.ts`) — APG disclosure: `<hN><button type="button" aria-expanded aria-controls>` + шеврон (`rotate-90` в открытом), `<div role="region" aria-labelledby hidden>`, `focusRing`, неконтролируемый `defaultOpen`, `headingLevel` 2|3; своей поверхности и своей геометрии пилюли нет. Живая политика объявляет **ни одного датасета и ни одного endpoint-а** (`compilerContext` не передаёт `storage`/`network`), поэтому Database и Network читаются `n/a`, панели говорят это словами («no tables declared», «no endpoints»), а подзаголовки считаются из спеки, не из артборда. Тесты (+17, control-plane 231 → 248): матрица = `enforcement` построчно, закрытая таблица ячеек, вердикт из флагов, Cedar-id = ключи бандла и трасса, счётчики трёх спек и точные summary живой политики, `destinationOf`/`targetLabel`, матрица flow из `flows`, заморозка и детерминизм (и после JSON round-trip), literal-free с замкнутым множеством строк, мусорный IR → `invalid_ir` на `cedar`, состояния и memo по объекту композиции, `layersAreForVersion`, `Disclosure` (закрыт/открыт/`h2`, парные id). Ограничения 2B-2: один view на композицию, рестарт его забывает; e2e не добавлялся и гейт целиком не запускался — шаг проверен четырьмя командами (typecheck ui и control-plane, lint control-plane, guard + новый тест); текст Cedar на вкладке не показывается (вкладка Cedar — `PlannedView`); `lowering_failed` недостижим для композиции, которая валидировала собственный bundle, и всё же назван, а не спрятан; скриншот-проход на живом Postgres этот шаг не делал.
 
+### control-plane: песочница политики (sandbox)
+
+Весь конвейер существовал чистыми функциями, и reviewer не видел из него ничего: `/policies/new`
+отвечает `forbidden()` всем ниже оператора, `/policies` без реестра пуст, вкладки Proof/Coverage/
+Evidence — `PlannedView`. Песочница — **открытый на чтение** экран, где любая вошедшая роль
+прогоняет правило через компилятор, четыре слоя, атаки, прувер, покрытие и паспорт. Она **ничего
+не пишет**: ни строки в `policy_versions`, ни второй живой композиции, ни воркера.
+
+- **Отдельный роут `/policies/sandbox`, а не режим на `/policies/new`.** Гейт той страницы стоит и
+  в page (`forbidden()`), и в **обоих** её action-ах (`policyAuthor`), а e2e пинит 403 reviewer-а;
+  флаг режима ослабил бы одно из трёх. Новый роут требует только входа (его даёт `(app)/layout`),
+  имеет свои action-ы без роль-гейта и оставляет `policies/new/*` байт-в-байт. Доступен в **обоих**
+  режимах входа любой роли, потому что читает и не пишет. Ссылки — с `/policies` (кнопка «Sandbox»
+  в заголовке для каждой роли + фраза в карточке пустого реестра); в навигации его нет, shell и
+  e2e не тронуты.
+- **Источники обобщены, поведение прежних экранов — нет.** Из `createPolicyChecker` вынут
+  `compileWithProposal(model, requirement, context)` (recording-обёртка + `createPolicyCompiler`),
+  `run()` зовёт его и сохраняет своё отображение `model_failure → unavailable`; в `live-attacks.ts`
+  появился `attackCorpus({bundle, vocabulary, irId}, gate)`, а `runLiveAttacks` стал его
+  вызывающим — закреплено тестом, что запись обоих путей совпадает с точностью до `settledAt`;
+  презентационное дерево вкладки Four layers переехало в `components/four-layers-body.tsx`
+  (`FourLayersBody({view})`), вывод вкладки не изменился. `fourLayerView(ir, irId)` и
+  `theaterView(record)` уже были чистыми, поэтому песочница считает их от **любой** композиции.
+- **`AuthoredPolicy` = `{requirement, ir, irId, bundle, vocabulary, proposal?}`**, наружу —
+  `Sourced<AuthoredPolicy>`: `fixture` = встроенная `SAMPLE_PROPOSAL` (`samplePolicy()`, считается
+  один раз на процесс; падение lift-а — дефект фикстуры, поэтому throw при первом обращении),
+  `live` = скомпилированное моделью, `unavailable` с двумя новыми причинами
+  **`model_not_configured`** (env модели не задан) и **`model_misconfigured`** (задан невалидно или
+  адаптер отверг конфиг). `demoModel` fallback-ом **не** используется: «модель не настроена» —
+  честное состояние, а встроенный пример показывается всё равно. Исходы компиляции, не являющиеся
+  политикой, — `AnalysisDecline = {source: "declined", code: needs_clarification | rejected |
+model_failure}` с вопросами или **кодами** диагностик (сообщения компилятора цитируют литералы
+  правила и наружу не идут). После lift-а стоит сверка `canonicalJson(cedarLowering(ir))` с
+  бандлом компилятора: расхождение — `MISMATCH_CODE`, а не пара артефактов, которые не согласны.
+- **Тяжёлые стадии ленивы и раздельны** (`attacks`, `proof`, `coverage`, `passport`): один
+  server action `computeStage({stage, policy})` → `runStage` → `revalidatePath`, **одна тяжёлая
+  стадия на процесс** (иначе `busy`), результаты кэшируются по `irId`, кнопка — паттерн
+  `RunAttacks` (`useActionState` + `useFormStatus`). Дешёвое (правило словами, Cedar, четыре слоя)
+  считается в рендере страницы. `passport` переиспользует сырой `SecurityReport` кэшированного
+  прогона атак, потому что `projectAttacks` читает `executedAt` как `Date`, а театру нужен
+  `BenchmarkReport` — один прогон отдаёт оба. Состояние живёт в `processState("policy-sandbox")`
+  (action и страница — разные webpack-слои), URL несёт `?policy=<irId>`; анализов помнится 8 (LRU,
+  пример не вытесняется), неизвестный `policy` рендерит пример с `Alert warn` «этого анализа в
+  процессе больше нет».
+- **Паспорт подписывается эфемерным ключом песочницы** (`generateKeyPairSync("ed25519")` один раз
+  на процесс), `attestations: {}`, без `toolManifest`/`checkpoint`/`policyVersion`: reviewer не
+  должен получить **подпись развёртывания** над паспортом произвольной политики, а из песочницы
+  ничего не развёрнуто, поэтому и аттестовать нечего. Панель показывает `keyId`, `producedAt`,
+  вердикт `verifyPassport` под этим ключом и дайджесты секций; отказ seal-а (`not_provable` и
+  прочие) — сам по себе демонстрация и выводится кодом. Скачивание — `GET
+/policies/sandbox/passport?policy=<irId>`: только вошедшему, только уже собранный документ
+  (иначе 404), никаких прогонов в роуте.
+- **Proof и Coverage без оператора.** `proofPropertiesFor(ir)` детерминированно выводит список из
+  IR: `no_privilege_escalation` + по каждому tool `forbidden_tool_unreachable`,
+  `requires_acting_for_user`, `restricted_to_own_branch` + по каждому объявленному классу ×
+  {`agent_response`, `external_network`} `data_class_cannot_egress` — для примера ровно 24 (1 +
+  5×3 + 4×2) ≤ 256. Refuted-строки здесь информация («fx-rates достижим»), а не провал. Покрытие —
+  `domainCoverage(ir, undefined, {attestations: {}})`: 25 тайлов, deploy-гейт, пять инвариантов, и
+  фраза о том, что 05–25 читаются `not_enforced`, потому что отсюда ничего не развёрнуто.
+- **Гейт governance не ослаблен и это проверяется исходным текстом.** Оба action-а песочницы
+  требуют **сессию любой роли** (`readSession`; брошенный `cookies()` считается её отсутствием) и
+  больше ничего. `gate.test.ts` читает исходники (с вырезанными комментариями — прозой файл имеет
+  право объяснять, какой гейт он _не_ трогает) и роняет гейт, если: в page/actions/route появился
+  `forbidden(`/`hasRole(`/`policyAuthor`; в них или в `lib/sandbox.ts` появился рантайм-импорт
+  `policy-register`/`propose`/`mcp-server`/`backend`/`@mcpshield/db` либо упоминание
+  `proposePolicyVersion|createPolicyProposer|approvePolicyVersion`; `policies/new/page.tsx`
+  перестал звать `forbidden()` с `hasRole(state.session, "operator")`; `policies/new/actions.ts`
+  перестал использовать `policyAuthor(readSession)` и `createPolicyProposer`.
+- **Тесты (+28, control-plane 533 → 561 unit):** `lib/sandbox.test.ts` (22) — один настоящий
+  прогон gate в `beforeAll`, перепроигранный фейковыми gate; пример заморожен и его `irId` =
+  `contentId`; пять исходов `analyzeRequirement` (live, две формы `declined`, две `unavailable`);
+  `analyzeOnce` single-flight и запоминание; LRU сохраняет пример; `authoredPolicyOf`; порядок и
+  число proof-свойств; детерминизм прувера; 25 доменов с честными статусами; паспорт собран,
+  `verifyPassport` валиден под ключом песочницы и `bad_signature` под чужим; отказ seal-а не
+  оставляет тела для скачивания; `expired`, `busy`, literal-free вьюхи и отсутствие текста
+  исключений; `sandbox/actions.test.ts` (1) — оба action-а без request-контекста отказывают быстро
+  и не кэшируют стадию; `sandbox/gate.test.ts` (4) — см. выше; `live-attacks.test.ts` (+1) —
+  паритет `attackCorpus` и `runLiveAttacks`.
+- **Ограничения:** анализ локален для процесса (как и прогон атак хаба) — рестарт и второй инстанс
+  его не видят, поэтому ссылку с `?policy=` нельзя передать коллеге; одна тяжёлая стадия на
+  процесс, параллельные зрители получают `busy`; паспорт песочницы подписан ключом процесса и не
+  является доказательством для регулятора — у него нет ни одной аттестации и он меняется с каждым
+  рестартом; `export const maxDuration = 60` на странице не проверен (шаг не делал build, на
+  Vercel он действует на сегмент, локально безвреден); e2e на этом шаге не добавлялся и гейт
+  целиком не запускался — проверено тремя командами (typecheck, lint, test); четыре слоя и
+  `crossLayerCheck` считаются в каждом рендере без memo (у хаба он есть, `WeakMap` по композиции,
+  здесь композиции нет) — для одной политики это десятки миллисекунд, но при `RunRefresh` каждые
+  3 с это повторяется; описать правило словами можно только при настроенной модели, иначе экран
+  честно это говорит и показывает пример.
+
 ### security-ir: единое представление и четыре слоя
 
 `SecurityPolicyIR` (`ir-v1`) — семантическая модель требования без синтаксиса бэкендов. Поток: `CompileProposal → liftToIR → IR → { cedarLowering, databaseLowering, networkLowering, dataFlowLowering } → crossLayerCheck`. Направление зависимости в v1: `policy-engine ← policy-compiler ← security-ir` (из компилятора только `import type`; цикла нет; `render.ts`, `compiler.ts` и их тесты не тронуты). Позже типы протокола модели переедут в security-ir, и компилятор заменит `render.ts` на `liftToIR → cedarLowering`, байт-эквивалентность которого уже доказана.

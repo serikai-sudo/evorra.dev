@@ -41,8 +41,17 @@ export type FromFixture<T> = { readonly source: "fixture"; readonly data: T };
  * a screen guessing: `not_configured` — the deployment has no such backend set up; `misconfigured`
  * — it is set up and does not parse; `did_not_answer` — it is set up and the read failed or timed
  * out. No value of the configuration ever travels with it.
+ *
+ * The last two name the language model rather than the database, because the sandbox compiles a
+ * rule the way the other screens read a table, and "no model is connected" is a different sentence
+ * from "no database is set up". Every reason has exactly one sentence in `UNAVAILABLE_REASON`.
  */
-export type UnavailableReason = "not_configured" | "misconfigured" | "did_not_answer";
+export type UnavailableReason =
+  | "not_configured"
+  | "misconfigured"
+  | "did_not_answer"
+  | "model_not_configured"
+  | "model_misconfigured";
 
 export type Unavailable = { readonly source: "unavailable"; readonly reason: UnavailableReason };
 
