@@ -19,6 +19,7 @@ export {
 export { Card } from "./components/card";
 export { CopyButton } from "./components/copy-button";
 export { CosmosPanel } from "./components/cosmos-panel";
+export { Disclosure } from "./components/disclosure";
 export { DomainTile, type DomainTone } from "./components/domain-tile";
 export { Fact, Facts, type FactsLayout } from "./components/facts";
 export {
