@@ -9,10 +9,12 @@ import { VersionTabs } from "./version-tabs";
 /**
  * The tab bar of a policy version is eight links, and the active one is found from the segment the
  * layout is rendering, never from a prefix of the pathname. Rendered here as static markup with the
- * router hook replaced: the hook is the only thing the component needs from Next.
+ * router hooks replaced: they are the only thing the component needs from Next.
  */
 
 const segment = vi.hoisted(() => ({ current: null as string | null }));
+/** Shared with `NavPending`, which reads the link status of the tab it sits in. */
+const linkStatus = vi.hoisted(() => ({ pending: false }));
 
 vi.mock("next/navigation", () => ({
   useSelectedLayoutSegment: () => segment.current,
@@ -28,10 +30,12 @@ vi.mock("next/link", () => ({
     readonly children: ReactNode;
     readonly [key: string]: unknown;
   }) => createElement("a", { href, ...rest }, children),
+  useLinkStatus: () => ({ pending: linkStatus.pending }),
 }));
 
-function render(versionNumber: number, active: string | null): string {
+function render(versionNumber: number, active: string | null, pending = false): string {
   segment.current = active;
+  linkStatus.pending = pending;
   return renderToStaticMarkup(createElement(VersionTabs, { versionNumber }));
 }
 
@@ -100,5 +104,19 @@ describe("the version tab bar", () => {
       expect(link).toContain("border-transparent");
       expect(link).toContain("focus-visible:ring-accent-ring");
     }
+  });
+
+  it("wears the pending bar only while a navigation is in flight", () => {
+    // Idle is the resting state of the strip: no extra element at all.
+    expect(render(3, null)).not.toContain("animate-pulse");
+    // While pending every tab carries one absolutely positioned bar, so the strip does not
+    // change size and nothing on the page moves.
+    const markup = render(3, null, true);
+    const bars = [
+      ...markup.matchAll(/<span aria-hidden="true" class="[^"]*animate-pulse[^"]*">/gu),
+    ];
+    expect(bars).toHaveLength(8);
+    expect(bars[0]?.[0]).toContain("absolute");
+    expect(bars[0]?.[0]).toContain("bg-accent");
   });
 });

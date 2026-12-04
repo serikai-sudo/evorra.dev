@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { operatorInitials } from "@/lib/operators";
 
 import { BrandMark, MenuIcon, NavIcon, type NavIconName } from "./nav-icons";
+import { NavPending } from "./nav-pending";
 import { SignOutButton } from "./sign-out-button";
 
 /**
@@ -187,6 +188,7 @@ export function AppShell({
                   <NavIcon name={item.id} />
                 </span>
                 {item.label}
+                <NavPending className="inset-x-3 bottom-1 h-[2px]" />
               </Link>
             );
           })}
@@ -272,9 +274,10 @@ export function ScreenHeader({
                   {crumb.href !== undefined && !last ? (
                     <Link
                       href={crumb.href}
-                      className={cn("rounded hover:text-ink-strong", focusRing)}
+                      className={cn("relative rounded hover:text-ink-strong", focusRing)}
                     >
                       {crumb.label}
+                      <NavPending className="inset-x-0 -bottom-0.5 h-[2px]" />
                     </Link>
                   ) : (
                     <span
@@ -294,12 +297,13 @@ export function ScreenHeader({
         <Link
           href={back.href}
           className={cn(
-            "mb-3 inline-flex min-h-8 items-center gap-1.5 rounded text-sm font-medium text-accent hover:text-accent-strong",
+            "relative mb-3 inline-flex min-h-8 items-center gap-1.5 rounded text-sm font-medium text-accent hover:text-accent-strong",
             focusRing,
           )}
         >
           <span aria-hidden="true">←</span>
           {back.label}
+          <NavPending className="inset-x-0 bottom-1 h-[2px]" />
         </Link>
       )}
       <div className="flex flex-wrap items-start justify-between gap-4">

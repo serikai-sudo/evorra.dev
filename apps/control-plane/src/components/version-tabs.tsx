@@ -7,6 +7,8 @@ import type { JSX } from "react";
 
 import { VERSION_TABS, versionHref } from "@/lib/version-tabs";
 
+import { NavPending } from "./nav-pending";
+
 /**
  * The tab bar of a policy version: eight links, one per route under the version.
  *
@@ -34,7 +36,7 @@ export function VersionTabs({ versionNumber }: { readonly versionNumber: number 
                 href={versionHref(versionNumber, tab.segment)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-10 items-center border-b-2 px-0.5 pt-2 pb-2.5 text-body font-semibold whitespace-nowrap",
+                  "relative inline-flex min-h-10 items-center border-b-2 px-0.5 pt-2 pb-2.5 text-body font-semibold whitespace-nowrap",
                   focusRing,
                   active
                     ? "border-accent text-ink-strong"
@@ -42,6 +44,7 @@ export function VersionTabs({ versionNumber }: { readonly versionNumber: number 
                 )}
               >
                 {tab.label}
+                <NavPending className="inset-x-0 -bottom-0.5 h-[2px]" />
               </Link>
             </li>
           );

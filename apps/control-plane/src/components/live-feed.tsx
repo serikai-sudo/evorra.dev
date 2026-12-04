@@ -3,12 +3,17 @@
 import { Button } from "@mcpshield/ui/components/button";
 import { cn } from "@mcpshield/ui/lib/utils";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type JSX } from "react";
+import { startTransition, useEffect, useState, type JSX } from "react";
 
 /**
  * "Live" plus a pause. While live, the server page is re-rendered every 2 s with
  * `router.refresh()`: the data stays on the server, so there is no JSON endpoint and no client
  * fetch. A hidden tab does not refresh.
+ *
+ * The refresh runs inside `startTransition`, so the rows already on the screen stay put while the
+ * new ones render, which is the whole point of a feed that updates under the reader. The
+ * standalone function and not `useTransition`: the Live dot is driven by the pause, not by
+ * whether a refresh happens to be in flight.
  */
 
 const REFRESH_MS = 2_000;
@@ -23,7 +28,9 @@ export function LiveFeed(): JSX.Element {
     }
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        router.refresh();
+        startTransition(() => {
+          router.refresh();
+        });
       }
     }, REFRESH_MS);
     return () => {
