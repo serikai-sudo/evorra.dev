@@ -1,10 +1,10 @@
 import type { IdentitySigner, IdentityVerifier } from "@mcpshield/identity";
-import { canonicalJson, drainThenable } from "@mcpshield/security-ir";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 import type { GoogleOAuthConfig } from "./auth-mode";
 import { canonicalSubject } from "./operator-accounts";
+import { b64url, B64URL_32_BYTES, openEnvelope, sealEnvelope } from "./signed-envelope";
 
 /**
  * "Continue with Google", as an authorization-code flow with PKCE, with every moving part
@@ -34,12 +34,7 @@ export const TRANSIENT_DOMAIN = "evorra-control-plane/oauth-transient-v1\n";
 const SCOPE = "openid email";
 const EXCHANGE_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 65_536;
-const MAX_COOKIE_LENGTH = 1024;
 const MAX_CODE_LENGTH = 2048;
-const SIGNATURE_BYTES = 64;
-/** 32 random bytes in base64url: exactly 43 characters, no padding. */
-const B64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
-const B64URL = /^[A-Za-z0-9_-]+$/;
 const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
 
 export type FetchPort = (input: string, init: RequestInit) => Promise<Response>;
@@ -69,14 +64,8 @@ const transientSchema = z.strictObject({
   exp: z.int().min(1).max(8_640_000_000_000_000),
 });
 
-function b64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
 export function sealTransient(payload: Transient, signer: IdentitySigner): string {
-  const body = b64url(Buffer.from(canonicalJson(payload), "utf8"));
-  const signature = signer.sign(Buffer.from(`${TRANSIENT_DOMAIN}${body}`, "utf8"));
-  return `${body}.${b64url(signature)}`;
+  return sealEnvelope(TRANSIENT_DOMAIN, payload, signer);
 }
 
 export type OpenedTransient =
@@ -85,60 +74,19 @@ export type OpenedTransient =
 const NOT_OPEN: OpenedTransient = Object.freeze({ ok: false });
 
 /**
- * Signature first, then the payload: the body is parsed only once it is known to be ours. The
- * verifier's answer counts only as the literal `true`, and a thenable answer is drained so a
- * rejected promise from a remote verifier cannot become an unhandled rejection.
+ * The envelope, plus the one thing it leaves to its caller: this cookie is only good inside its
+ * window, so an expired one is not open even though it is authentic.
  */
 export function openTransient(
   cookie: unknown,
   verifier: IdentityVerifier,
   now: number,
 ): OpenedTransient {
-  if (typeof cookie !== "string" || cookie.length === 0 || cookie.length > MAX_COOKIE_LENGTH) {
+  const opened = openEnvelope(TRANSIENT_DOMAIN, cookie, verifier, transientSchema);
+  if (!opened.ok || opened.payload.exp <= now) {
     return NOT_OPEN;
   }
-  const parts = cookie.split(".");
-  const body = parts[0];
-  const signature = parts[1];
-  if (
-    parts.length !== 2 ||
-    body === undefined ||
-    signature === undefined ||
-    !B64URL.test(body) ||
-    !B64URL.test(signature)
-  ) {
-    return NOT_OPEN;
-  }
-  const signatureBytes = Buffer.from(signature, "base64url");
-  if (signatureBytes.length !== SIGNATURE_BYTES || b64url(signatureBytes) !== signature) {
-    return NOT_OPEN;
-  }
-  let answer: unknown;
-  try {
-    answer = verifier.verify(Buffer.from(`${TRANSIENT_DOMAIN}${body}`, "utf8"), signatureBytes);
-  } catch {
-    return NOT_OPEN;
-  }
-  drainThenable(answer);
-  if (answer !== true) {
-    return NOT_OPEN;
-  }
-  const bodyBytes = Buffer.from(body, "base64url");
-  if (b64url(bodyBytes) !== body) {
-    return NOT_OPEN;
-  }
-  const text = bodyBytes.toString("utf8");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return NOT_OPEN;
-  }
-  const checked = transientSchema.safeParse(parsed);
-  if (!checked.success || canonicalJson(checked.data) !== text || checked.data.exp <= now) {
-    return NOT_OPEN;
-  }
-  return { ok: true, transient: checked.data };
+  return { ok: true, transient: opened.payload };
 }
 
 export type Begun =

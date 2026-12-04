@@ -19,6 +19,11 @@ export {
   type NewOperatorAccountRow,
   type OperatorAccountRow,
 } from "./operator-accounts";
+export {
+  operatorInvites,
+  type NewOperatorInviteRow,
+  type OperatorInviteRow,
+} from "./operator-invites";
 export { organizations, type NewOrganization, type Organization } from "./organizations";
 export { outbox, type NewOutboxRow, type OutboxRow } from "./outbox";
 export { policyVersions, type NewPolicyVersionRow, type PolicyVersionRow } from "./policy-versions";

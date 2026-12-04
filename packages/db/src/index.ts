@@ -1,4 +1,9 @@
-export { createDatabase, type Database, type DatabaseHandle } from "./client";
+export {
+  createDatabase,
+  type Database,
+  type DatabaseHandle,
+  type DatabaseTransaction,
+} from "./client";
 export { databaseEnvSchema, readDatabaseEnv, type DatabaseEnv } from "./env";
 export {
   agents,
@@ -10,6 +15,7 @@ export {
   inboxEvents,
   memberships,
   operatorAccounts,
+  operatorInvites,
   organizations,
   outbox,
   policyVersions,
@@ -30,12 +36,14 @@ export {
   type NewInboxEventRow,
   type NewMembershipRow,
   type NewOperatorAccountRow,
+  type NewOperatorInviteRow,
   type NewOrganization,
   type NewOutboxRow,
   type NewPolicyVersionRow,
   type NewToolRunRow,
   type NewWorkspaceRow,
   type OperatorAccountRow,
+  type OperatorInviteRow,
   type Organization,
   type OutboxRow,
   type PolicyVersionRow,

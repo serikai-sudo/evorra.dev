@@ -42,7 +42,12 @@ export {
   type OperatorActionInput,
   type OperatorAuditWriter,
 } from "./operator-events";
-export { createAuditAppender, createPostgresAuditSink } from "./postgres-sink";
+export {
+  createAuditAppender,
+  createPostgresAuditSink,
+  createTransactionalAuditAppender,
+  type TransactionalAuditAppender,
+} from "./postgres-sink";
 export {
   checkChainSegment,
   verifyAuditChain,
