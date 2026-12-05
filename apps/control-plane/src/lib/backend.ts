@@ -1,9 +1,16 @@
-import { readLatestSignedCheckpoint, verifyAuditChain, type VerifyReport } from "@mcpshield/audit";
+import {
+  ACCOUNT_EVENT_KINDS,
+  readLatestSignedCheckpoint,
+  verifyAuditChain,
+  type VerifyReport,
+} from "@mcpshield/audit";
 import {
   auditEvents,
   createDatabase,
   operatorAccounts,
+  operatorInvites,
   policyVersions,
+  roleChangeProposals,
   slugSchema,
   type Database,
 } from "@mcpshield/db";
@@ -18,6 +25,17 @@ import { getEvidenceKeys } from "./evidence-keys";
 import { VOCABULARY, type AuditHead, type Vocabulary } from "./fixtures";
 import { formatCount } from "./format";
 import { readOperators, type OperatorAccountRow, type OperatorsRead } from "./operators";
+import {
+  accountActivity,
+  roleChangeProposals as shapeProposals,
+  teamInvites,
+  type AccountActivityRead,
+  type AccountEventRow,
+  type InvitesRead,
+  type PendingInviteRow,
+  type ProposalRow,
+  type ProposalsRead,
+} from "./team-view";
 import {
   toPolicyDetail,
   toPolicySummary,
@@ -108,6 +126,16 @@ const DECISIONS_DEADLINE_MS = 2_500;
 export const DECISIONS_LIMIT = 50;
 /** Rows the activity table shows per page; it pages back by sequence number. */
 const ACTIVITY_LIMIT = 100;
+/** The invitations one screen lists. Bounded like the rest, though the table stays small. */
+const INVITES_LIMIT = 100;
+/** Account entries per page of the team tail; it pages back by sequence number. */
+const ACCOUNT_EVENTS_LIMIT = 25;
+
+/**
+ * How many pending role-change proposals the screen reads. The partial unique index admits one per
+ * subject, so this is a ceiling on living admins-in-waiting, not on history.
+ */
+const PROPOSALS_LIMIT = 100;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -337,6 +365,7 @@ async function readOperatorAccounts(db: Database): Promise<readonly OperatorAcco
           sub: operatorAccounts.sub,
           email: operatorAccounts.email,
           roles: operatorAccounts.roles,
+          provider: operatorAccounts.provider,
           active: operatorAccounts.active,
           createdAt: operatorAccounts.createdAt,
         })
@@ -383,6 +412,127 @@ async function readEvents(
     requestId: row.requestId,
     eventType: row.eventType,
     toolName: row.toolName,
+    recordedAt: row.recordedAt,
+    payload: parsePayload(row.payload),
+  }));
+}
+
+/**
+ * The invitations nobody has used, oldest first.
+ *
+ * Only `pending` rows: a claimed one is an account, and the members table is where accounts
+ * belong. The token hash is not selected — the register holds it so that reading the table is not
+ * the same as being able to use the links in it, and a list of invitations is not a reader of it.
+ */
+async function readPendingInvites(db: Database): Promise<readonly PendingInviteRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return (
+        tx
+          .select({
+            id: operatorInvites.id,
+            sub: operatorInvites.sub,
+            roles: operatorInvites.roles,
+            invitedBy: operatorInvites.invitedBy,
+            createdAt: operatorInvites.createdAt,
+            expiresAt: operatorInvites.expiresAt,
+          })
+          .from(operatorInvites)
+          .where(eq(operatorInvites.state, "pending"))
+          // Oldest first: the one closest to lapsing is the one an admin has to chase or withdraw.
+          // `id` breaks the tie, because `created_at` is truncated to the millisecond and two
+          // invitations can share one.
+          .orderBy(operatorInvites.createdAt, operatorInvites.id)
+          .limit(INVITES_LIMIT)
+      );
+    },
+    { accessMode: "read only" },
+  );
+}
+
+/**
+ * The role changes waiting for a second admin, oldest first.
+ *
+ * Only `pending` rows: a decided proposal is history, and the thing an admin can act on is the one
+ * still waiting. Both role sets are selected, because the list has to show what would change, and
+ * `proposer_sub` because the viewer may not approve their own.
+ */
+async function readPendingRoleChanges(db: Database): Promise<readonly ProposalRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return (
+        tx
+          .select({
+            id: roleChangeProposals.id,
+            proposerSub: roleChangeProposals.proposerSub,
+            subjectSub: roleChangeProposals.subjectSub,
+            fromRoles: roleChangeProposals.fromRoles,
+            toRoles: roleChangeProposals.toRoles,
+            createdAt: roleChangeProposals.createdAt,
+          })
+          .from(roleChangeProposals)
+          .where(eq(roleChangeProposals.state, "pending"))
+          // Oldest first: the one that has waited longest is the one to decide. `id` breaks the
+          // tie, because `created_at` is truncated to the millisecond.
+          .orderBy(roleChangeProposals.createdAt, roleChangeProposals.id)
+          .limit(PROPOSALS_LIMIT)
+      );
+    },
+    { accessMode: "read only" },
+  );
+}
+
+/**
+ * The account half of the chain, newest first: the four entries that say who can sign in.
+ *
+ * Filtered by `event_type`, which `audit_events_event_type_idx` serves, and never by `tool_name`
+ * — it is NULL for every operator entry, not only these four. The payload is read as text and
+ * parsed here for the reason the chain's own verifier does the same: drizzle's jsonb parser would
+ * re-read a column that had been replaced by a string of JSON and find an object either way.
+ */
+async function readAccountEvents(
+  db: Database,
+  limit: number,
+  before: number | undefined,
+): Promise<readonly AccountEventRow[]> {
+  const rows = await db.transaction(
+    async (tx) => {
+      // Constants, not input: SET takes no bind parameters and `before` is bound below.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(DECISIONS_STATEMENT_TIMEOUT_MS)}`),
+      );
+      const kinds = tx
+        .select({
+          sequenceNumber: auditEvents.sequenceNumber,
+          eventType: auditEvents.eventType,
+          recordedAt: auditEvents.recordedAt,
+          payload: sql<string>`${auditEvents.payload}::text`,
+        })
+        .from(auditEvents);
+      const scoped =
+        before === undefined
+          ? kinds.where(inArray(auditEvents.eventType, ACCOUNT_EVENT_KINDS))
+          : kinds.where(
+              and(
+                inArray(auditEvents.eventType, ACCOUNT_EVENT_KINDS),
+                sql`${auditEvents.sequenceNumber} < ${BigInt(before)}`,
+              ),
+            );
+      return scoped.orderBy(desc(auditEvents.sequenceNumber)).limit(limit);
+    },
+    { accessMode: "read only" },
+  );
+  return rows.map((row) => ({
+    sequenceNumber: row.sequenceNumber,
+    eventType: row.eventType,
     recordedAt: row.recordedAt,
     payload: parsePayload(row.payload),
   }));
@@ -489,6 +639,18 @@ export type BackendDeps = {
   ) => Promise<PolicyVersionDetailRow | undefined>;
   readonly readDecisions?: (databaseUrl: string, limit: number) => Promise<readonly AuditRow[]>;
   readonly readOperators?: (databaseUrl: string) => Promise<readonly OperatorAccountRow[]>;
+  readonly readPendingInvites?: (databaseUrl: string) => Promise<readonly PendingInviteRow[]>;
+  readonly readPendingRoleChanges?: (databaseUrl: string) => Promise<readonly ProposalRow[]>;
+  readonly readAccountEvents?: (
+    databaseUrl: string,
+    limit: number,
+    before: number | undefined,
+  ) => Promise<readonly AccountEventRow[]>;
+  /**
+   * Epoch milliseconds, for the one read whose shape depends on the time: whether an invitation
+   * has lapsed is a comparison, and a comparison a test cannot fix is a test that passes for a day.
+   */
+  readonly now?: () => number;
 };
 
 /** Which policy the live server is enforcing, when the composition is already running. */
@@ -531,6 +693,18 @@ export type Backend = {
   operators(): Promise<Sourced<OperatorsRead>>;
   /** The newest rows of the chain, newest first; the table on the activity screen. */
   events(before?: number): Promise<Sourced<ActivityRead>>;
+  /**
+   * The invitations nobody has used. No fixture, for the reason `operators` gives: a sample
+   * invitation is a sample way into a bank's console.
+   */
+  pendingInvites(): Promise<Sourced<InvitesRead>>;
+  /**
+   * The role changes waiting for a second admin. No fixture, for the reason `operators` gives: a
+   * sample proposal would be an invitation to press Approve on nothing.
+   */
+  pendingRoleChanges(viewer: string): Promise<Sourced<ProposalsRead>>;
+  /** The account half of the chain, newest first; the tail on the team screen. */
+  accountEvents(before?: number): Promise<Sourced<AccountActivityRead>>;
   /** The newest signed checkpoint, for the chain-state metric tile. */
   checkpointHead(): Promise<Sourced<CheckpointHead>>;
   /** A row count for each of the eight agent tables; `unavailable`, never zeros, with no database. */
@@ -680,6 +854,57 @@ export function createBackend(deps: BackendDeps): Backend {
           DECISIONS_DEADLINE_MS,
         );
         return { source: "live", data: readActivity(rows, ACTIVITY_LIMIT) };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    pendingInvites: async () => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readPendingInvites ?? ((url: string) => readPendingInvites(sharedDatabase(url)));
+        const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
+        return { source: "live", data: teamInvites(rows, (deps.now ?? Date.now)()) };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    pendingRoleChanges: async (viewer) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readPendingRoleChanges ??
+          ((url: string) => readPendingRoleChanges(sharedDatabase(url)));
+        const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
+        return { source: "live", data: shapeProposals(rows, viewer) };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    accountEvents: async (before) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      // The query-string value is attacker-controlled, so a before that is not a sane sequence
+      // number is read as "the newest page" rather than trusted into the query.
+      const bounded =
+        typeof before === "number" && Number.isSafeInteger(before) && before > 1
+          ? before
+          : undefined;
+      try {
+        const read =
+          deps.readAccountEvents ??
+          ((url: string, limit: number, from: number | undefined) =>
+            readAccountEvents(sharedDatabase(url), limit, from));
+        const rows = await withDeadline(
+          read(deps.database.value, ACCOUNT_EVENTS_LIMIT, bounded),
+          DECISIONS_DEADLINE_MS,
+        );
+        return { source: "live", data: accountActivity(rows, ACCOUNT_EVENTS_LIMIT) };
       } catch {
         return DID_NOT_ANSWER;
       }

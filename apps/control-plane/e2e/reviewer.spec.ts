@@ -16,7 +16,7 @@ test("the navigation offers no screen that changes anything", async ({ page }) =
   }
   // Missing from the HTML, not disabled in it: a disabled item still tells a reviewer that a
   // governance screen exists, and is one devtools edit away from being pressed.
-  for (const label of ["Agents", "Governance"]) {
+  for (const label of ["Agents", "Governance", "Team"]) {
     await expect(nav.getByRole("link", { name: label, exact: true })).toHaveCount(0);
   }
   await expect(page.getByText("reviewer", { exact: true })).toBeVisible();
@@ -45,7 +45,37 @@ test("governance is not reachable by its URL either", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Operator access required" }),
   ).toBeVisible();
   await expect(page.getByTestId("approve-button")).toHaveCount(0);
-  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
+  // The way to the team screen is admin-only too, so a reviewer who reached this address is not
+  // handed the next one.
+  await expect(page.getByTestId("team-link")).toHaveCount(0);
+});
+
+test("the team screen is not reachable by its URL either", async ({ page }) => {
+  // A 403, and one that names the role it wants. The group's boundary says "Operator access
+  // required", which would be a lie to a reviewer here and, worse, would read as satisfied to an
+  // operator — who may approve a policy version and still may not take anybody's access away.
+  const response = await page.goto("/team");
+  expect(response?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Admin access required" }),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  // Nothing of the screen leaks through the boundary: not the form, not a row, not a button.
+  for (const id of [
+    "invite-panel",
+    "member-row",
+    "open-invite-row",
+    "revoke-button",
+    "deactivate-button",
+    "promotion-panel",
+    "propose-role-form",
+    "propose-role-button",
+    "role-change-row",
+    "approve-role-button",
+    "cancel-role-button",
+  ]) {
+    await expect(page.getByTestId(id), id).toHaveCount(0);
+  }
 });
 
 test("the attacks of a version can be read, but not run", async ({ page }) => {

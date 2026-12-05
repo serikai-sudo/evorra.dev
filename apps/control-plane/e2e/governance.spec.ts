@@ -25,29 +25,17 @@ test("governance: the register is unavailable, and nobody is invented", async ({
   await expect(page.getByTestId("approve-button")).toHaveCount(0);
 
   // What the screen always says, because it is true of the mechanism and not of the data: one
-  // chain in order, and the two things that are not in it.
+  // chain in order, and the one thing that is still not in it. Creating an account used to be on
+  // that list; since the invitation flow it is in the chain, and the panel says so.
   await expect(page.getByText("One chain, in the order things happened")).toBeVisible();
-  await expect(page.getByTestId("creation-gap")).toContainText("Creating an account");
-  await expect(page.getByTestId("creation-gap")).toContainText("an approval whose entry the chain");
+  await expect(page.getByTestId("approval-gap")).toContainText("An approval whose entry the chain");
+  await expect(page.getByTestId("approval-gap")).toContainText("no longer the hole it was");
   await expect(page.getByRole("link", { name: "Open the audit chain" })).toBeVisible();
-});
 
-test("governance: an admin may add a reader, and only a reader", async ({ page }) => {
-  await page.goto("/governance");
-
-  const panel = page.getByTestId("invite-panel");
-  await expect(panel).toBeVisible();
-  await expect(panel.getByLabel("Work email")).toBeVisible();
-  // One role, and it is read-only. An approving account would hand whoever created it a second
-  // pair of eyes, since they saw its password and this build has no way to change one.
-  await expect(panel.getByRole("checkbox", { name: /reviewer/ })).toBeVisible();
-  await expect(panel.getByRole("checkbox", { name: /operator/ })).toHaveCount(0);
-  await expect(panel.getByRole("checkbox", { name: /admin/ })).toHaveCount(0);
-  await expect(panel.getByTestId("reader-only")).toContainText("four eyes would mean one person");
-
-  // A real attempt, on a deployment with no register, must come back saying nothing was created.
-  await panel.getByLabel("Work email").fill("new.joiner@bank.example");
-  await panel.getByTestId("invite-button").click();
-  await expect(page.getByTestId("invite-problem")).toContainText("Nothing was created");
-  await expect(page.getByTestId("invite-created")).toHaveCount(0);
+  // Membership left this screen: the invitation form and the list of who can sign in live on
+  // `/team`, and what is left here is the way there. The invite panel must be gone from this
+  // page, not merely moved down it.
+  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
+  await expect(page.getByTestId("team-link")).toBeVisible();
+  await expect(page.getByTestId("team-link")).toHaveAttribute("href", "/team");
 });

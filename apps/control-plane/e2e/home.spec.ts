@@ -10,6 +10,7 @@ test("an operator sees every screen framed by the same navigation", async ({ pag
     "Evidence",
     "Agents",
     "Governance",
+    "Team",
     "Activity",
     "Docs",
   ]) {

@@ -21,6 +21,7 @@ function row(overrides: Partial<OperatorAccountRow> = {}): OperatorAccountRow {
     sub: "a.serik@bank.example",
     email: "a.serik@bank.example",
     roles: ["operator"],
+    provider: "password",
     active: true,
     createdAt: new Date("2026-11-01T08:00:00.000Z"),
     ...overrides,

@@ -434,7 +434,14 @@ describe("who may change a policy", () => {
     roles: unknown,
     active = true,
   ): Parameters<typeof readOperators>[0][number] {
-    return { sub, email: sub, roles, active, createdAt: new Date("2026-11-01T08:00:00.000Z") };
+    return {
+      sub,
+      email: sub,
+      roles,
+      provider: "password",
+      active,
+      createdAt: new Date("2026-11-01T08:00:00.000Z"),
+    };
   }
 
   it("reads the register and reports the rows it could not", async () => {

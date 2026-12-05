@@ -49,7 +49,7 @@ export default defineConfig({
       name: "operator",
       // A project's own `testIgnore` replaces the config's, so the hosted suites — which have
       // their own configs, servers and ports — are listed here, not at the top level.
-      testIgnore: [/(public|reviewer)\.spec\.ts/, /[\\/]e2e[\\/]hosted(-db)?[\\/]/],
+      testIgnore: [/(public|reviewer|operator-role)\.spec\.ts/, /[\\/]e2e[\\/]hosted(-db)?[\\/]/],
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/operator.json" },
     },
     // A session that may read and may not change the register.
@@ -57,6 +57,15 @@ export default defineConfig({
       name: "reviewer",
       testMatch: /reviewer\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/reviewer.json" },
+    },
+    // A session holding the middle role. The project above is called `operator` and carries an
+    // admin's session, which is why this one is named for the role rather than renamed into it:
+    // the distinction it proves is that approving a policy version and changing who holds `admin`
+    // are not the same right.
+    {
+      name: "operator-role",
+      testMatch: /operator-role\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/operator-role.json" },
     },
   ],
   // Runs the production builds (turbo: test:e2e depends on both builds).

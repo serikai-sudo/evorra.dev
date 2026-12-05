@@ -163,3 +163,32 @@ export function readSignupAllowedDomains(source: EnvSource): OptionalConfig<read
   }
   return { kind: "present", value: Object.freeze([...new Set(parts)]) };
 }
+
+/** Five minutes to thirty days. Below the floor an invitation could lapse before it is read. */
+const INVITE_TTL_MIN_MS = 300_000;
+const INVITE_TTL_MAX_MS = 2_592_000_000;
+
+const inviteTtlField = z
+  .string()
+  .regex(/^\d{1,10}$/)
+  .transform((raw) => Number.parseInt(raw, 10))
+  .refine(
+    (value) =>
+      Number.isSafeInteger(value) && value >= INVITE_TTL_MIN_MS && value <= INVITE_TTL_MAX_MS,
+  );
+
+/**
+ * `MCPSHIELD_INVITE_TTL_MS`: how long an unclaimed operator invitation stays claimable.
+ *
+ * Optional, and `invalid` rather than a fallback: a deployment that meant to shorten the window
+ * and mistyped it must not quietly get the seven-day default, because the window is the whole of
+ * an unclaimed link's exposure.
+ */
+export function readInviteTtlMs(source: EnvSource): OptionalConfig<number> {
+  const raw = nonEmpty(source["MCPSHIELD_INVITE_TTL_MS"]);
+  if (raw === undefined) {
+    return { kind: "absent" };
+  }
+  const parsed = inviteTtlField.safeParse(raw);
+  return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
+}

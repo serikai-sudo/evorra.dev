@@ -42,7 +42,12 @@ export {
   type OperatorActionInput,
   type OperatorAuditWriter,
 } from "./operator-events";
-export { createAuditAppender, createPostgresAuditSink } from "./postgres-sink";
+export {
+  createAuditAppender,
+  createPostgresAuditSink,
+  createTransactionalAuditAppender,
+  type TransactionalAuditAppender,
+} from "./postgres-sink";
 export {
   checkChainSegment,
   verifyAuditChain,
@@ -50,8 +55,15 @@ export {
   type ChainRow,
   type SegmentResult,
 } from "./verify";
-export { OPERATOR_EVENT_KINDS, OPERATOR_OUTCOMES, POLICY_EVENT_KINDS } from "./types";
+export {
+  ACCOUNT_EVENT_KINDS,
+  OPERATOR_EVENT_KINDS,
+  OPERATOR_OUTCOMES,
+  OPERATOR_ROLES,
+  POLICY_EVENT_KINDS,
+} from "./types";
 export type {
+  AccountEventKind,
   AuditErrorCode,
   AuditEvent,
   AuditRecord,
@@ -61,6 +73,7 @@ export type {
   OperatorEvent,
   OperatorEventKind,
   OperatorOutcome,
+  OperatorRoleName,
   UpstreamErrorCode,
   VerifyBreak,
   VerifyBreakReason,

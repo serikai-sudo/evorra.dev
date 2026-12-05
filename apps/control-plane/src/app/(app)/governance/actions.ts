@@ -3,41 +3,25 @@
 import { revalidatePath } from "next/cache";
 
 import { readDatabaseConfig } from "@/env";
-import {
-  createGovernance,
-  type ApproveOutcome,
-  type InviteOutcome,
-  type OptionalSecrets,
-} from "@/lib/governance";
-import { getOperatorAuth } from "@/lib/operator-auth";
+import { createGovernance, type ApproveOutcome } from "@/lib/governance";
 import { readSession } from "@/lib/session";
 
 /**
- * The two Server Actions of the governance screen.
+ * The Server Action of the governance screen.
  *
- * Both are POST endpoints, and this build of Next has no middleware in front of one, so the role
- * is checked inside `createGovernance` and not by the page that rendered the button. A reviewer
- * who finds the action id in the client bundle of a screen they can load reaches the same gate.
+ * It is a POST endpoint, and this build of Next has no middleware in front of one, so the role is
+ * checked inside the action and not by the page that rendered the button. A reviewer who finds the
+ * action id in the client bundle of a screen they can load reaches the same gate.
  *
- * The thinking is in `@/lib/governance`, which can be tested without a request. These two wire it
- * to a form and tell the screen to re-read the register afterwards.
+ * Inviting somebody used to be the second action here. It belongs beside the list of open
+ * invitations and the members it creates, so it and the two writes that go with it live on
+ * `/team`, which is admin-only as a whole.
  */
 
 export type ApproveState = { readonly status: "idle" } | ApproveOutcome;
-export type InviteState = { readonly status: "idle" } | InviteOutcome;
-
-/** The secrets port, or nothing: a deployment that cannot authenticate cannot create operators. */
-function secrets(): OptionalSecrets {
-  const auth = getOperatorAuth();
-  return auth.ok ? { kind: "present", value: auth.secrets } : { kind: "absent" };
-}
 
 function governance(): ReturnType<typeof createGovernance> {
-  return createGovernance({
-    readSession,
-    database: readDatabaseConfig(process.env),
-    secrets: secrets(),
-  });
+  return createGovernance({ readSession, database: readDatabaseConfig(process.env) });
 }
 
 /**
@@ -67,26 +51,5 @@ export async function approvePolicyVersion(
   if (outcome.status === "approved" || outcome.status === "unlogged") {
     revalidatePath("/governance");
   }
-  return outcome;
-}
-
-/** The roles from the form, as checkboxes submit them: absent means none were ticked. */
-function rolesOf(formData: FormData): readonly unknown[] {
-  return formData.getAll("roles");
-}
-
-export async function inviteOperatorAction(
-  _previous: InviteState,
-  formData: FormData,
-): Promise<InviteState> {
-  const outcome = await governance().invite({
-    email: formData.get("email"),
-    roles: rolesOf(formData),
-  });
-  if (outcome.status === "created") {
-    revalidatePath("/governance");
-  }
-  // The two secrets travel back in this state and nowhere else. They are not logged, not written
-  // to a second table and not re-readable: the admin copies them now or creates another account.
   return outcome;
 }

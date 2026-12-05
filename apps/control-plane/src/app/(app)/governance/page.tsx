@@ -10,7 +10,6 @@ import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
 import { ApproveVersion } from "@/components/approve-version";
-import { InviteOperator } from "@/components/invite-operator";
 import { Unavailable } from "@/components/unavailable";
 import { getBackend, POLICIES_LIMIT, type DeployedPolicy, type Sourced } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
@@ -37,9 +36,9 @@ export const dynamic = "force-dynamic";
  * author since step 20a, and until this page there was no second operator anywhere in the product
  * to be that approver: every proposal stayed pending forever.
  *
- * `operator` and above may read it and approve. `admin` may also create an operator, which is the
- * one write in the system that leaves no entry in the audit chain — so the screen says that, in
- * the same place it offers the button.
+ * `operator` and above may read it and approve. Who may sign in at all, and the two writes that
+ * change that, belong to `/team`, which is admin-only as a whole: that is why this screen has no
+ * in-page role branch left in it.
  */
 export default async function GovernancePage(): Promise<JSX.Element> {
   const state = await readSession();
@@ -50,7 +49,7 @@ export default async function GovernancePage(): Promise<JSX.Element> {
     // do rather than a 404 that pretends the screen is not there.
     forbidden();
   }
-  const mayInvite = hasRole(session, "admin");
+  const mayManageTeam = hasRole(session, "admin");
 
   const [operators, policies] = await Promise.all([
     getBackend().operators(),
@@ -67,7 +66,7 @@ export default async function GovernancePage(): Promise<JSX.Element> {
 
       <div className="flex flex-col gap-8 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
         <div className="grid items-start gap-6 xl:grid-cols-[0.95fr_1.25fr]">
-          <Operators read={operators} mayInvite={mayInvite} />
+          <Operators read={operators} mayManageTeam={mayManageTeam} />
           <Versions policies={policies} viewer={session.sub} />
         </div>
         <Trace />
@@ -100,10 +99,10 @@ function Empty({
 
 function Operators({
   read,
-  mayInvite,
+  mayManageTeam,
 }: {
   readonly read: Sourced<OperatorsRead>;
-  readonly mayInvite: boolean;
+  readonly mayManageTeam: boolean;
 }): JSX.Element {
   return (
     <Card className="flex flex-col gap-5">
@@ -132,15 +131,21 @@ function Operators({
         <MonoLabel>admin &gt; operator &gt; reviewer · one identity, one spelling</MonoLabel>
       </div>
 
-      {mayInvite ? (
-        <div data-testid="invite-panel" className="border-t border-line-soft pt-5">
-          <h3 className="font-display text-h3 font-semibold text-ink-strong">Add a reader</h3>
-          <p className="mt-1.5 mb-3.5 max-w-[56ch] text-sm text-ink-muted">
-            The password and the authenticator seed are shown once, here, and stored only in a form
-            nobody can read back.
-          </p>
-          <InviteOperator />
-        </div>
+      {/*
+        A link only for somebody who may use it. An operator sent to `/team` would meet a 403,
+        which is worse than not being offered the screen at all.
+      */}
+      {mayManageTeam ? (
+        <Link
+          href="/team"
+          data-testid="team-link"
+          className={cn(
+            "rounded text-sm font-semibold text-accent hover:text-accent-strong",
+            focusRing,
+          )}
+        >
+          Invite somebody, or take access away →
+        </Link>
       ) : null}
     </Card>
   );
@@ -332,16 +337,15 @@ function Trace(): JSX.Element {
         </Link>
       </div>
       <div
-        data-testid="creation-gap"
+        data-testid="approval-gap"
         className="rounded-xl border border-warn-line bg-warn-bg px-5 py-4"
       >
-        <h2 className="font-display text-h3 font-semibold text-warn-fg">
-          Two things are not in it
-        </h2>
+        <h2 className="font-display text-h3 font-semibold text-warn-fg">One thing is not in it</h2>
         <p className="mt-1.5 text-sm text-warn-fg">
-          Creating an account, which the chain has no event type for, so this screen creates readers
-          only. And an approval whose entry the chain refused: the register keeps it, the press says
-          so, and nobody can approve that version again. Both are reported rather than assumed away.
+          An approval whose entry the chain refused: the register keeps it, the press says so, and
+          nobody can approve that version again. It is reported rather than assumed away. Inviting
+          somebody and activating an account are both in the chain, so creating an account is no
+          longer the hole it was.
         </p>
       </div>
     </div>

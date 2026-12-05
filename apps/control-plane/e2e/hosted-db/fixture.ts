@@ -1,6 +1,13 @@
-import { createDatabase, operatorAccounts, type Database } from "@mcpshield/db";
+import { verifyAuditChain } from "@mcpshield/audit";
+import {
+  auditEvents,
+  createDatabase,
+  operatorAccounts,
+  roleChangeProposals,
+  type Database,
+} from "@mcpshield/db";
 import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
-import { eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -15,6 +22,31 @@ export const OPERATOR_SUB = "e2e.officer@bank.example";
 export const OPERATOR_PASSWORD = "operator passphrase for e2e";
 /** `12345678901234567890` in base32: the secret of the RFC 6238 test vectors. */
 export const OPERATOR_SEED = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+/**
+ * The admin of the onboarding journey. A second row rather than a second role on the operator:
+ * that row is asserted byte for byte by the Google cases, and an admin is also the only account
+ * that may reach the invite panel, so the two concerns stay separable.
+ */
+export const ADMIN_SUB = "e2e.admin@bank.example";
+export const ADMIN_PASSWORD = "admin passphrase for e2e";
+/** `abcdefghijklmnopqrst` in base32. Deliberately not the operator's seed. */
+export const ADMIN_SEED = "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U";
+
+export const INVITED_SUB = "invited.joiner@bank.example";
+export const INVITED_PASSWORD = "the joiner picks this one";
+
+/**
+ * The second admin of the role-change journey, seeded on demand rather than with the other two.
+ *
+ * Granting `admin` takes two admins, so that journey needs a register with two — and the files
+ * that assert a row byte for byte must keep getting the register they were written against. One
+ * call from one spec is the smallest way to say both.
+ */
+export const SECOND_ADMIN_SUB = "e2e.second@bank.example";
+export const SECOND_ADMIN_PASSWORD = "second admin passphrase for e2e";
+/** `tsrqponmlkjihgfedcba` in base32. Deliberately neither of the other two seeds. */
+export const SECOND_ADMIN_SEED = "ORZXQ6LPOBZG6ZDFMZTWQ2LKNNWG233Q";
 
 export const NEWCOMER_SUB = "newcomer@demo.example";
 export const NEWCOMER_PASSWORD = "twelve characters at least";
@@ -87,27 +119,98 @@ export async function createRegister(): Promise<void> {
       migrationsSchema: "drizzle",
       migrationsTable: "__drizzle_migrations",
     });
-    const hashed = hashPassword(OPERATOR_PASSWORD, CHEAP);
-    if (!hashed.ok) {
-      throw new Error(hashed.code);
-    }
-    const wrapped = wrapTotpSecret(
-      OPERATOR_SEED,
-      Buffer.from(required("MCPSHIELD_OPERATOR_TOTP_KEY"), "hex"),
-      OPERATOR_SUB,
-    );
-    if (!wrapped.ok) {
-      throw new Error(wrapped.code);
-    }
-    // As the seed script inserts it: provider and mfa_required come from the defaults of 0006.
-    await db.insert(operatorAccounts).values({
-      sub: OPERATOR_SUB,
-      email: OPERATOR_SUB,
-      passwordHash: hashed.encoded,
-      totpSecret: wrapped.wrapped,
-      roles: ["operator"],
-      active: true,
-    });
+    // As the seed script inserts them: provider and mfa_required come from the defaults of 0006.
+    await db
+      .insert(operatorAccounts)
+      .values([
+        seedRow(OPERATOR_SUB, OPERATOR_PASSWORD, OPERATOR_SEED, "operator"),
+        seedRow(ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED, "admin"),
+      ]);
+  });
+}
+
+/** A second admin in the register this run created. Only the role-change journey needs one. */
+export async function seedSecondAdmin(): Promise<void> {
+  await withRegister(async (db) => {
+    await db
+      .insert(operatorAccounts)
+      .values(seedRow(SECOND_ADMIN_SUB, SECOND_ADMIN_PASSWORD, SECOND_ADMIN_SEED, "admin"));
+  });
+}
+
+export type ProposalRecord = {
+  readonly subjectSub: string;
+  readonly proposerSub: string;
+  readonly state: string;
+  readonly approverSub: string | null;
+  readonly fromRoles: unknown;
+  readonly toRoles: unknown;
+};
+
+/** Every proposal the register holds, oldest first, as a reader of the register sees them. */
+export async function proposals(): Promise<readonly ProposalRecord[]> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({
+        subjectSub: roleChangeProposals.subjectSub,
+        proposerSub: roleChangeProposals.proposerSub,
+        state: roleChangeProposals.state,
+        approverSub: roleChangeProposals.approverSub,
+        fromRoles: roleChangeProposals.fromRoles,
+        toRoles: roleChangeProposals.toRoles,
+      })
+      .from(roleChangeProposals)
+      .orderBy(asc(roleChangeProposals.createdAt), asc(roleChangeProposals.id));
+    return rows;
+  });
+}
+
+/** One account with both factors, wrapped under this run's key and bound to its own address. */
+function seedRow(
+  sub: string,
+  password: string,
+  seed: string,
+  role: "operator" | "admin",
+): typeof operatorAccounts.$inferInsert {
+  const hashed = hashPassword(password, CHEAP);
+  if (!hashed.ok) {
+    throw new Error(hashed.code);
+  }
+  // The address is additional data of the wrap, so a blob cannot be moved to another account.
+  const wrapped = wrapTotpSecret(
+    seed,
+    Buffer.from(required("MCPSHIELD_OPERATOR_TOTP_KEY"), "hex"),
+    sub,
+  );
+  if (!wrapped.ok) {
+    throw new Error(wrapped.code);
+  }
+  return {
+    sub,
+    email: sub,
+    passwordHash: hashed.encoded,
+    totpSecret: wrapped.wrapped,
+    roles: [role],
+    active: true,
+  };
+}
+
+/**
+ * The chain as a reader of the trail sees it: the event types in the order they were appended,
+ * and the verdict of the real verifier over the whole thing. Nothing of the payload comes back —
+ * a test that needed a value out of it would be reading what the trail deliberately digests.
+ */
+export async function auditTrail(): Promise<{
+  readonly types: readonly string[];
+  readonly valid: boolean;
+}> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({ eventType: auditEvents.eventType })
+      .from(auditEvents)
+      .orderBy(asc(auditEvents.sequenceNumber));
+    const report = await verifyAuditChain({ db, timeoutMs: 30_000 });
+    return { types: rows.map((row) => row.eventType), valid: report.valid };
   });
 }
 

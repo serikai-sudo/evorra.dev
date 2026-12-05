@@ -29,6 +29,13 @@ export const KEYS_NOT_SET_COPY =
 export const NOT_READY_COPY =
   "Sign-in is switched off on this deployment: it is not fully set up yet. Ask the administrator who runs it.";
 
+/**
+ * Shown once, after an invitation has been claimed. Not part of `signInView`: it does not depend
+ * on the mode, and the bank's deployment shows it for the same reason the hosted one does.
+ */
+export const CLAIMED_COPY =
+  "Account ready. Sign in with the password you just chose and a code from your authenticator.";
+
 export type SignInView = {
   readonly copy: string;
   readonly google: boolean;

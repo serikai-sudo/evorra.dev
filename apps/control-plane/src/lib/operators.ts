@@ -1,5 +1,9 @@
 import { highestRole, ROLE_ORDER, type OperatorRoleName } from "@mcpshield/ui/components/role-chip";
 
+// Type-only, and it has to stay that way: the shell imports `operatorInitials` into the browser
+// bundle, and `./operator-accounts` reads the register.
+import type { AccountProvider } from "./operator-accounts";
+
 /**
  * Shaping a row of `operator_accounts` into the line the governance screen shows.
  *
@@ -19,6 +23,8 @@ export type OperatorSummary = {
   /** The strongest role held, which is the one that decides what this operator may do. */
   readonly role: OperatorRoleName;
   readonly roles: readonly OperatorRoleName[];
+  /** How the row signs in. The team screen shows it: a Google row holds no second factor. */
+  readonly provider: AccountProvider;
   readonly active: boolean;
   readonly createdAt: string;
 };
@@ -28,6 +34,7 @@ export type OperatorAccountRow = {
   readonly sub: string;
   readonly email: string;
   readonly roles: unknown;
+  readonly provider: string;
   readonly active: boolean;
   readonly createdAt: Date;
 };
@@ -85,6 +92,10 @@ export function toOperatorSummary(row: OperatorAccountRow): OperatorSummary | un
     initials: operatorInitials(row.email),
     role,
     roles: Object.freeze(known),
+    // Anything but the Google marker reads as a password row, the same stricter reading
+    // `findOperatorAccount` makes: a password row has to present a scrypt record, and such a row
+    // could not.
+    provider: row.provider === "google" ? "google" : "password",
     active: row.active,
     createdAt: row.createdAt.toISOString(),
   });

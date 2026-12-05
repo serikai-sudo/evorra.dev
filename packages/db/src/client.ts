@@ -5,6 +5,16 @@ import * as schema from "./schema";
 
 export type Database = NodePgDatabase<typeof schema>;
 
+/**
+ * A transaction handle, as `db.transaction` hands one to its callback.
+ *
+ * Derived from `Database` rather than written out: drizzle names this type only inside its own
+ * generics, and a hand-written alias would drift from the schema the first time a table is added.
+ * It exists because a writer that has to extend the audit chain inside somebody else's
+ * transaction must be able to name the thing it is handed; every other caller lets `tx` infer.
+ */
+export type DatabaseTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
 export type DatabaseHandle = {
   readonly db: Database;
   readonly close: () => Promise<void>;

@@ -1,6 +1,6 @@
 import { prepareEvent, storedPayload } from "./event";
 import { computeEventHash, genesisHash } from "./hash";
-import type { AuditEvent } from "./types";
+import type { AuditEvent, AuditRecord } from "./types";
 import type { ChainRow } from "./verify";
 
 /**
@@ -46,13 +46,17 @@ export function sampleEvents(count: number, offset = 0): AuditEvent[] {
 }
 
 /** The writer's clock in fixtures: 5 ms after the event. */
-export function recordedAtOf(event: AuditEvent): Date {
+export function recordedAtOf(event: AuditRecord): Date {
   return new Date(event.timestamp.getTime() + 5);
 }
 
-/** Rows exactly as `createPostgresAuditSink` would write them, starting after `previous`. */
+/**
+ * Rows exactly as `createPostgresAuditSink` would write them, starting after `previous`. Takes
+ * `AuditRecord`, not `AuditEvent`: one chain carries an agent's calls and an operator's actions
+ * together, so a fixture of that chain has to be able to hold both.
+ */
 export function buildChain(
-  events: readonly AuditEvent[],
+  events: readonly AuditRecord[],
   previous: { readonly sequenceNumber: bigint; readonly hash: Uint8Array } = {
     sequenceNumber: 0n,
     hash: genesisHash(),

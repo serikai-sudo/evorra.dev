@@ -1,4 +1,4 @@
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +18,6 @@ import {
   type Signer,
   type Verifier,
 } from "@mcpshield/evidence";
-import { decodeBase32, wrapTotpSecret, unwrapTotpSecret } from "@mcpshield/identity";
 import { asc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -28,8 +27,6 @@ import { canonicalDigest, cedarLowering, contentId, liftToIR } from "@mcpshield/
 import { compilerContext, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY } from "./fixtures";
 import { createGovernance, postgresGovernance } from "./governance";
-import { decidePassword, decideTotp } from "./operator-login";
-import { inviteOperator } from "./operator-invite";
 import {
   approvePolicyVersion,
   proposePolicyVersion,
@@ -46,9 +43,12 @@ import type { SessionState } from "./session";
  *
  * What only a real database can show: that the approval satisfies every CHECK of
  * `policy_versions`, that the trigger makes an approval final, that four eyes is refused by the
- * schema and not only by the screen, that one chain holds the proposal and the approval in the
- * order they happened, and that an operator this screen created can actually sign in with the two
- * secrets it printed — which is the only thing that makes an enrolment real.
+ * schema and not only by the screen, and that one chain holds the proposal and the approval in
+ * the order they happened.
+ *
+ * Creating an account is no longer here. It is an invitation the admin cannot read back and a
+ * claim the invitee makes themselves, so it is covered end to end against a real register in
+ * `./invite-claim.integration.test.ts`.
  */
 
 const ROOT_ENV_FILE = fileURLToPath(new URL("../../../../.env", import.meta.url));
@@ -61,8 +61,6 @@ const SECOND_APPROVER = "madina@bank.example";
 const REQUIREMENT = "Credit officers may read the dossier of clients in their own branch.";
 const IR_HASH = "a".repeat(32);
 const BUNDLE = "b".repeat(64);
-/** The key an admin's operator contour would hold; a real one, so a sealed seed is sealed. */
-const TOTP_KEY = new Uint8Array(32).fill(7).map((value, index) => value + index);
 
 function serverUrl(): string {
   if (existsSync(ROOT_ENV_FILE)) {
@@ -156,13 +154,6 @@ function governanceFor(sub: string, role: "reviewer" | "operator" | "admin" = "o
   return createGovernance({
     readSession: () => Promise.resolve(session(sub, role)),
     database: { kind: "present", value: databaseUrl },
-    secrets: {
-      kind: "present",
-      value: {
-        wrap: (secret, account) => wrapTotpSecret(secret, TOTP_KEY, account),
-        unwrap: (wrapped, account) => unwrapTotpSecret(wrapped, TOTP_KEY, account),
-      },
-    },
     keys: () => ({ ok: true, signer, verifier }),
     openPort: () => postgresGovernance(databaseUrl),
   });
@@ -205,19 +196,6 @@ async function waitForBlockedBackend(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error("nothing ever blocked on the row");
-}
-
-/** The code an authenticator would show, derived from RFC 6238 and not from the implementation. */
-function totpCodeFor(secretBase32: string, nowMs: number): string {
-  const secret = decodeBase32(secretBase32);
-  if (secret === undefined) {
-    throw new Error("not base32");
-  }
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(nowMs / 1_000 / 30)));
-  const mac = createHmac("sha1", secret).update(counter).digest();
-  const offset = (mac[mac.length - 1] ?? 0) & 0x0f;
-  return String((mac.readUInt32BE(offset) & 0x7f_ff_ff_ff) % 1_000_000).padStart(6, "0");
 }
 
 describe("the second pair of eyes, on a real register", () => {
@@ -484,149 +462,6 @@ describe("the second pair of eyes, on a real register", () => {
         irHash,
       ).toBeUndefined();
     }
-  });
-});
-
-describe("creating an operator, on a real register", () => {
-  it("creates a reader who can then sign in with both factors", async () => {
-    const created = await governanceFor(APPROVER, "admin").invite({
-      email: "New.Joiner@Bank.Example",
-      roles: ["reviewer"],
-    });
-    if (created.status !== "created") {
-      throw new Error(created.status);
-    }
-    expect(created.sub).toBe("new.joiner@bank.example");
-
-    // The only thing that makes an enrolment real: the two secrets the screen printed are the two
-    // the login path accepts. The password through a full scrypt, the seed through RFC 6238.
-    const first = await decidePassword(database(), created.sub, created.temporaryPassword);
-    // An invited operator holds a seed, so the password alone is not the whole login.
-    expect(first).toEqual({ accepted: true, roles: ["reviewer"], mfaRequired: true });
-    expect(await decidePassword(database(), created.sub, "wrong-password-x")).toEqual({
-      accepted: false,
-    });
-
-    const auth = {
-      secrets: {
-        wrap: (secret: unknown, account: unknown) => wrapTotpSecret(secret, TOTP_KEY, account),
-        unwrap: (wrapped: unknown, account: unknown) =>
-          unwrapTotpSecret(wrapped, TOTP_KEY, account),
-      },
-    } as Parameters<typeof decideTotp>[1];
-    const now = Date.now();
-    expect(
-      await decideTotp(database(), auth, created.sub, totpCodeFor(created.secretBase32, now), now),
-    ).toEqual({ accepted: true, roles: ["reviewer"], mfaRequired: true });
-    expect(await decideTotp(database(), auth, created.sub, "000000", now)).toEqual({
-      accepted: false,
-    });
-
-    // The register gave this account one role and the login handed back that role, so a session
-    // minted from it cannot approve. That is the whole reason it is the only role on the form:
-    // the admin who created the account knows its password and its seed, and an approving
-    // account would make four eyes one person twice.
-    const signedIn = await decideTotp(
-      database(),
-      auth,
-      created.sub,
-      totpCodeFor(created.secretBase32, now),
-      now,
-    );
-    const granted = signedIn.accepted ? signedIn.roles : [];
-    expect(granted).toEqual(["reviewer"]);
-    const pending = await propose("Branch staff may read a dossier they opened this week.");
-    expect(await governanceFor(created.sub, "reviewer").approve(pending)).toEqual({
-      status: "forbidden",
-    });
-  });
-
-  it("refuses a second account for one address", async () => {
-    const admin = governanceFor(APPROVER, "admin");
-    const first = await admin.invite({ email: "twice@bank.example", roles: ["reviewer"] });
-    expect(first.status).toBe("created");
-    // Same address in a different spelling is the same identity, and the unique index says so.
-    expect(await admin.invite({ email: "TWICE@bank.example", roles: ["reviewer"] })).toEqual({
-      status: "taken",
-    });
-  });
-
-  it("will grant neither admin nor operator through the console", async () => {
-    for (const roles of [["admin"], ["operator"], ["operator", "reviewer"]]) {
-      expect(
-        await governanceFor(APPROVER, "admin").invite({
-          email: "wannabe@bank.example",
-          roles,
-        }),
-        JSON.stringify(roles),
-      ).toEqual({ status: "role_not_grantable" });
-    }
-    const rows = await database()
-      .select({ sub: operatorAccounts.sub })
-      .from(operatorAccounts)
-      .where(eq(operatorAccounts.sub, "wannabe@bank.example"));
-    expect(rows).toEqual([]);
-  });
-
-  it("creates nobody for an admin the register has deactivated", async () => {
-    // The session still says `admin` for the rest of its fifteen minutes; the register is what
-    // decides, and it is read under the same connection that would do the insert.
-    await database()
-      .update(operatorAccounts)
-      .set({ active: false })
-      .where(eq(operatorAccounts.sub, SECOND_APPROVER));
-    try {
-      expect(
-        await governanceFor(SECOND_APPROVER, "admin").invite({
-          email: "ghost@bank.example",
-          roles: ["reviewer"],
-        }),
-      ).toEqual({ status: "inactive" });
-      const rows = await database()
-        .select({ sub: operatorAccounts.sub })
-        .from(operatorAccounts)
-        .where(eq(operatorAccounts.sub, "ghost@bank.example"));
-      expect(rows).toEqual([]);
-    } finally {
-      await database()
-        .update(operatorAccounts)
-        .set({ active: true })
-        .where(eq(operatorAccounts.sub, SECOND_APPROVER));
-    }
-  });
-
-  it("writes no audit entry for a creation, because there is no event type for one", async () => {
-    const before = await database()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(auditEvents);
-    const created = await governanceFor(APPROVER, "admin").invite({
-      email: "quiet@bank.example",
-      roles: ["reviewer"],
-    });
-    expect(created.status).toBe("created");
-    const after = await database()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(auditEvents);
-    // The gap the screen admits to. Closing it needs a migration, which this step does not add.
-    expect(after[0]?.count).toBe(before[0]?.count);
-  });
-});
-
-describe("the writer the invite used", () => {
-  it("is the same one the decision layer calls", async () => {
-    // Called directly, so the one path that creates an account is covered even if the decision
-    // layer around it is replaced.
-    const created = await inviteOperator(
-      database(),
-      { email: "direct@bank.example", roles: ["reviewer"], actorSub: APPROVER },
-      {
-        secrets: {
-          wrap: (secret, account) => wrapTotpSecret(secret, TOTP_KEY, account),
-          unwrap: (wrapped, account) => unwrapTotpSecret(wrapped, TOTP_KEY, account),
-        },
-      },
-    );
-    expect(created.ok).toBe(true);
   });
 });
 

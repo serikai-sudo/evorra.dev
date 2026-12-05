@@ -15,15 +15,19 @@ import { GOOGLE_PASSWORD_MARKER, provisionSelfServiceAccount } from "./self-serv
 import { sqlStateOf } from "./sql-errors";
 
 /**
- * Hosted mode against a real register, on a throwaway database migrated with the real migrations
- * through `0006`. Outside the gate, like every test here that needs Postgres:
+ * Hosted mode against a real register, on a throwaway database migrated with the real migrations.
+ * Outside the gate, like every test here that needs Postgres:
  *
  *   pnpm --filter @mcpshield/control-plane test:integration
  *
  * What only a real register can prove: that a seeded operator's row survives every self-service
  * attempt on its address byte for byte, that the CHECKs of `0006` refuse every inconsistent row,
- * and that the rewritten UPDATE guard refuses a change to anything but `active` — including the
+ * and that the UPDATE guard refuses a change to anything but `active` and `roles` — including the
  * two columns that did not exist when the guard of `0003` was written.
+ *
+ * `roles` is the one column the allowance has gained since: migration `0009` let it through so
+ * that the console could grant and revoke `admin` at all, and four eyes on that change moved to
+ * `role_change_proposals_four_eyes` plus the one writer. This file holds the rest of the list.
  */
 
 const ROOT_ENV_FILE = fileURLToPath(new URL("../../../../.env", import.meta.url));
@@ -414,10 +418,6 @@ describe("the rewritten UPDATE guard", () => {
         sql`update operator_accounts set password_hash = ${GOOGLE_PASSWORD_MARKER} where sub = ${OPERATOR_SUB}`,
       ],
       [
-        "roles",
-        sql`update operator_accounts set roles = '["admin"]'::jsonb where sub = ${OPERATOR_SUB}`,
-      ],
-      [
         "email",
         sql`update operator_accounts set email = 'other@bank.example' where sub = ${OPERATOR_SUB}`,
       ],
@@ -441,6 +441,34 @@ describe("the rewritten UPDATE guard", () => {
     }
     expect(await rowOf(OPERATOR_SUB)).toEqual(before);
     expect((await rowOf(NEWCOMER_SUB))?.["totpSecret"]).toBeNull();
+  });
+
+  it("allows a change to roles since 0009, and nothing joined it", async () => {
+    // The column that left the forbidden list, and the reason the list is still worth a test: an
+    // approval has to be able to write this and nothing else, and the guard is what makes the
+    // one-column statement in `./role-change-register` a statement about one column.
+    const before = await rowOf(OPERATOR_SUB);
+    expect(
+      await stateOf(
+        sql`update operator_accounts set roles = '["admin","operator"]'::jsonb where sub = ${OPERATOR_SUB}`,
+      ),
+    ).toBeUndefined();
+    expect((await rowOf(OPERATOR_SUB))?.["roles"]).toEqual(["admin", "operator"]);
+    // Both allowed columns in one statement, and then back: nothing else about the row moved.
+    expect(
+      await stateOf(
+        sql`update operator_accounts set roles = ${JSON.stringify(before?.["roles"])}::jsonb, active = true where sub = ${OPERATOR_SUB}`,
+      ),
+    ).toBeUndefined();
+    expect(await rowOf(OPERATOR_SUB)).toEqual(before);
+    // A role set the account CHECK refuses is still refused, so the wider allowance is not a way
+    // to write a role this deployment does not know.
+    expect(
+      await stateOf(
+        sql`update operator_accounts set roles = '["wizard"]'::jsonb where sub = ${OPERATOR_SUB}`,
+      ),
+    ).toBe("23514");
+    expect(await rowOf(OPERATOR_SUB)).toEqual(before);
   });
 
   it("allows a change to active, both ways", async () => {
