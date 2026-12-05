@@ -135,6 +135,28 @@ export const ADMIN_STEPS: readonly AccessStep[] = Object.freeze([
   }),
 ]);
 
+export const FIRST_ADMIN_HEADING = "Where the first admin comes from";
+
+/**
+ * The one thing the four steps above presuppose and never state: who the first admin is.
+ *
+ * Every path in this block begins "ask an admin", which leaves the chain without a first link, and
+ * the question a reader has next is which service they register with. The answer is none, and that
+ * is worth saying rather than implying. How the account is actually made at install time belongs in
+ * `DEPLOY.md`, where somebody running an install is already looking; a public page naming a command
+ * or an environment variable would be speaking to the wrong person, which is the rule
+ * `e2e/public.spec.ts` states for the auth pages.
+ */
+export const FIRST_ADMIN_BODY: readonly string[] = Object.freeze([
+  "Nobody registers with anything. There is no sign-up server and no outside identity provider: " +
+    "evorra runs inside your own network, and the operator register is a table in your own " +
+    "database. The first admin account is created on the server when the platform is installed, " +
+    "by whoever deploys it, and that person sets their own password and authenticator at the same " +
+    "time. Every account after it descends from that one by invitation.",
+  "The six-digit code is computed on your phone from a key and the clock, with no network. That is " +
+    "what lets a second factor work inside an air-gapped bank.",
+]);
+
 export const ADMIN_FAQ: readonly AccessQuestion[] = Object.freeze([
   Object.freeze({
     q: "Does evorra email the invitation?",

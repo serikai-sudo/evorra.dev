@@ -12,6 +12,8 @@ import {
   ADMIN_HEADING,
   ADMIN_LEAD,
   ADMIN_STEPS,
+  FIRST_ADMIN_BODY,
+  FIRST_ADMIN_HEADING,
   type AccessQuestion,
   type AccessStep,
 } from "@/lib/access-view";
@@ -38,6 +40,10 @@ export function GettingAccess({ surface }: { readonly surface: "landing" | "docs
   // The landing block is as wide as the card grids above and below it, so a single column of
   // questions would leave half the row empty. The docs page is 860px and reads as prose.
   const twoUp = surface === "landing" ? "sm:grid-cols-2" : undefined;
+  const subheading = cn(
+    "mt-12 font-display font-bold text-ink-strong",
+    surface === "landing" ? "text-h2" : "text-h3",
+  );
   return (
     <>
       <MonoLabel>getting access</MonoLabel>
@@ -54,17 +60,17 @@ export function GettingAccess({ surface }: { readonly surface: "landing" | "docs
       <Steps steps={ACCESS_STEPS} className="mt-6 sm:grid-cols-2" />
       <Questions questions={ACCESS_FAQ} className={cn("mt-7", twoUp)} />
 
-      <h3
-        className={cn(
-          "mt-12 font-display font-bold text-ink-strong",
-          surface === "landing" ? "text-h2" : "text-h3",
-        )}
-      >
-        {ADMIN_HEADING}
-      </h3>
+      <h3 className={subheading}>{ADMIN_HEADING}</h3>
       <p className="mt-3 max-w-[64ch] text-body-lg text-ink-muted">{ADMIN_LEAD}</p>
 
       <Steps steps={ADMIN_STEPS} className="mt-6 md:grid-cols-3" />
+      <h3 className={subheading}>{FIRST_ADMIN_HEADING}</h3>
+      {FIRST_ADMIN_BODY.map((paragraph) => (
+        <p key={paragraph} className="mt-3 max-w-[64ch] text-body-lg text-ink-muted">
+          {paragraph}
+        </p>
+      ))}
+
       <Questions questions={ADMIN_FAQ} className={cn("mt-7", twoUp)} />
     </>
   );

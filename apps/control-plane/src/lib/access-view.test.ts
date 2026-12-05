@@ -9,6 +9,8 @@ import {
   ADMIN_HEADING,
   ADMIN_LEAD,
   ADMIN_STEPS,
+  FIRST_ADMIN_BODY,
+  FIRST_ADMIN_HEADING,
   type AccessQuestion,
   type AccessStep,
 } from "./access-view";
@@ -42,6 +44,8 @@ const EVERY_STRING: readonly string[] = [
   ACCESS_LEAD,
   ADMIN_HEADING,
   ADMIN_LEAD,
+  FIRST_ADMIN_HEADING,
+  ...FIRST_ADMIN_BODY,
   ...[...ACCESS_STEPS, ...ADMIN_STEPS].flatMap((step) => [step.n, step.title, step.body]),
   ...[...ACCESS_FAQ, ...ADMIN_FAQ].flatMap((item) => [item.q, item.a]),
 ];
@@ -105,6 +109,35 @@ describe("the access copy", () => {
     // `admin` cannot be handed out by an invitation: the schema's own CHECK refuses it.
     expect(all).toContain("Admin is never invited this way");
     expect(all).toContain("four eyes");
+  });
+
+  it("says where the chain of invitations starts, and that it starts nowhere outside", () => {
+    /*
+     * Without this the block presupposes an admin it never accounts for, and leaves "which service
+     * do I register with" to be guessed. Each claim is pinned on its own so a later edit cannot
+     * quietly drop one and leave the paragraph sounding complete.
+     */
+    const body = FIRST_ADMIN_BODY.join(" ");
+    expect(FIRST_ADMIN_BODY.length).toBeGreaterThan(0);
+    expect(FIRST_ADMIN_HEADING).toBe("Where the first admin comes from");
+    for (const claim of [
+      "no sign-up server",
+      "no outside identity provider",
+      "when the platform is installed",
+      "descends from that one by invitation",
+      "with no network",
+    ]) {
+      expect(body).toContain(claim);
+    }
+  });
+
+  it("explains the first admin without turning the page into an install guide", () => {
+    // A public page speaks to whoever will use the console, not to whoever deploys it: the same
+    // rule `e2e/public.spec.ts` holds the auth pages to. The command and its variables stay in
+    // DEPLOY.md.
+    expect(FIRST_ADMIN_BODY.join(" ")).not.toMatch(
+      /MCPSHIELD_|DATABASE_URL|pnpm |seed:admin|base32|node --/u,
+    );
   });
 
   it("is frozen, so a screen cannot edit the words it renders", () => {
