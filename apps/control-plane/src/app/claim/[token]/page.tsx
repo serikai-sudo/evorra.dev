@@ -18,6 +18,7 @@ import {
   type ClaimEnrolment,
 } from "@/lib/claim-view";
 import { mintClaimTotpEnvelope } from "@/lib/claim-totp";
+import { encodeQrMatrix } from "@/lib/qr-encode";
 import { readPendingInvite, type PendingInvite } from "@/lib/invite-link";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { KEYS_NOT_SET_COPY } from "@/lib/sign-in-view";
@@ -67,22 +68,28 @@ async function loadClaim(token: string): Promise<{
     now: Date.now(),
     signer: auth.signer,
   });
+  if (!minted.ok) {
+    return { keysConfigured: true, invite, enrolment: undefined };
+  }
+  // Assembled here rather than in the view model: this is the one helper that builds an
+  // `otpauth://` string, and it comes from a package the browser bundle cannot hold.
+  const uri = totpEnrollmentUri({
+    issuer: CLAIM_ISSUER,
+    account: invite.sub,
+    secretBase32: minted.secret,
+  });
   return {
     keysConfigured: true,
     invite,
-    enrolment: minted.ok
-      ? {
-          secret: minted.secret,
-          envelope: minted.envelope,
-          // Assembled here rather than in the view model: this is the one helper that builds an
-          // `otpauth://` string, and it comes from a package the browser bundle cannot hold.
-          uri: totpEnrollmentUri({
-            issuer: CLAIM_ISSUER,
-            account: invite.sub,
-            secretBase32: minted.secret,
-          }),
-        }
-      : undefined,
+    enrolment: {
+      secret: minted.secret,
+      envelope: minted.envelope,
+      uri,
+      // Encoded here for the same reason, and for one more: the encoder has no business in a
+      // browser bundle when the server has already computed the answer. The form receives the
+      // modules, not the encoder. A refusal here costs the square and nothing else.
+      qr: encodeQrMatrix(uri),
+    },
   };
 }
 
@@ -145,6 +152,7 @@ export default async function ClaimPage({ params }: Props): Promise<JSX.Element>
         grouped={view.grouped}
         secret={view.secret}
         uri={view.uri}
+        qr={view.qr}
       />
     </>
   );

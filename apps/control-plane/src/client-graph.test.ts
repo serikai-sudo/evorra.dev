@@ -95,7 +95,20 @@ function resolveLocal(from: string, specifier: string): string | undefined {
   return undefined;
 }
 
-/** The first server-only import reachable from a client entry, as the chain that reaches it. */
+/**
+ * Modules of this app that a browser bundle has no business holding, by path under `src`.
+ *
+ * `qr-encode.ts` is not server-only in the way the packages above are — it is pure JavaScript and
+ * would run in a browser. It is listed because the server has already computed the matrix by the
+ * time the form renders it, so shipping the encoder as well would be an encoder nobody calls.
+ */
+const SERVER_SIDE_MODULES: readonly string[] = ["lib/qr-encode.ts"];
+
+/**
+ * The first import reachable from a client entry that the bundle may not hold, as the chain that
+ * reaches it — a package from the list above, a `node:` built-in, or one of this app's own
+ * server-side modules.
+ */
 function firstLeak(entry: string): string | undefined {
   const seen = new Set<string>();
   const queue: readonly string[][] = [[entry]];
@@ -123,6 +136,10 @@ function firstLeak(entry: string): string | undefined {
       }
       const next = resolveLocal(file, specifier);
       if (next !== undefined) {
+        const path = relative(SRC, next);
+        if (SERVER_SIDE_MODULES.includes(path)) {
+          return [...chain.map((step) => relative(SRC, step)), path].join(" → ");
+        }
         pending.push([...chain, next]);
       }
     }
@@ -144,5 +161,17 @@ describe("the browser bundle", () => {
       .map((entry) => firstLeak(entry))
       .filter((chain): chain is string => chain !== undefined);
     expect(leaks).toEqual([]);
+  });
+
+  it("names a server-side module of this app that a client could reach", () => {
+    // The list is only worth having if the walk would actually report it, and nothing in the repo
+    // reaches these modules today — so the case that proves the guard works has to arrange one.
+    const entry = resolve(SRC, "components/claim-form.tsx");
+    expect(declares(readFileSync(entry, "utf8"), "use client")).toBe(true);
+    const walked = firstLeak(entry);
+    expect(walked).toBeUndefined();
+    for (const path of SERVER_SIDE_MODULES) {
+      expect(sources(SRC)).toContain(resolve(SRC, path));
+    }
   });
 });

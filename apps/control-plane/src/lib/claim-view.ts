@@ -1,4 +1,5 @@
 import type { ClaimInviteResult, InvitableRole, PendingInvite } from "./invite-link";
+import type { QrMatrix } from "./qr-view";
 
 /**
  * What the claim page shows, as a function of what the register answered and what this console
@@ -39,9 +40,20 @@ export const CLAIM_HEADING = "Set up your account";
 export const CLAIM_LEAD =
   "Choose your own password and add a second factor. Only you will know them: the admin who invited you never sees either.";
 
-/** Why the seed is typed in rather than scanned, until a later step draws the square. */
+/**
+ * How to get the key into an authenticator, with the square. The camera is named first because it
+ * is the way nobody mistypes a key, and the two written forms stay as the fallback.
+ */
 export const SEED_LEAD =
-  "Add the key to Google Authenticator, Authy or 1Password by typing it in, or by pasting the setup link. A scannable square comes in a later version of this console.";
+  "Scan the square with Google Authenticator, Authy or 1Password. If a camera is not an option, type the key in or paste the setup link.";
+
+/**
+ * The same, for a render where the square could not be encoded. It names only what is on the
+ * screen: a lead promising a square that was not drawn is the same lie as the one this step
+ * removed, told the other way round.
+ */
+export const SEED_LEAD_TEXT_ONLY =
+  "Add the key to Google Authenticator, Authy or 1Password by typing it in, or by pasting the setup link.";
 
 export const PASSWORD_HINT = "12 characters or more.";
 
@@ -83,6 +95,14 @@ export const CLAIM_TONE: Readonly<Record<ClaimRefusal, "warn" | "err">> = {
 /** The issuer an authenticator shows beside the account, as `otpauth://` carries it. */
 export const CLAIM_ISSUER = "evorra";
 
+/**
+ * The name of the square for a reader who cannot see it. It says where the same key is in words
+ * rather than describing the picture, because that is the only part of it anybody can act on — and
+ * it names no secret: an accessible name is read aloud in rooms with other people in them.
+ */
+export const QR_LABEL =
+  "Setup code for your authenticator. The same key is written out below as text.";
+
 const ROLE_RANK: Readonly<Record<InvitableRole, number>> = { reviewer: 0, operator: 1 };
 
 const ROLE_LABEL: Readonly<Record<InvitableRole, string>> = {
@@ -112,13 +132,18 @@ export function groupedSeed(secret: string): string {
 
 /**
  * What this console minted for this one invitation when the page was rendered. `uri` is built by
- * the page with `totpEnrollmentUri`, so the one helper that assembles an `otpauth://` string stays
- * the only one, and this module keeps no runtime dependency.
+ * the page with `totpEnrollmentUri`, and `qr` is that same URI encoded by the page with
+ * `encodeQrMatrix`, so the one helper that assembles an `otpauth://` string and the encoder that
+ * reads it both stay on the server and this module keeps no runtime dependency.
+ *
+ * `qr` is a required key with a nullable value rather than an optional one: every render has an
+ * answer about the square, and `undefined` is that answer when the encoder refused.
  */
 export type ClaimEnrolment = {
   readonly secret: string;
   readonly envelope: string;
   readonly uri: string;
+  readonly qr: QrMatrix | undefined;
 };
 
 export type ClaimPageView =
@@ -134,6 +159,8 @@ export type ClaimPageView =
       readonly grouped: string;
       readonly uri: string;
       readonly envelope: string;
+      /** The setup link as modules, or nothing when the encoder refused to draw it. */
+      readonly qr: QrMatrix | undefined;
     };
 
 /**
@@ -161,5 +188,6 @@ export function claimPageView(input: {
     grouped: groupedSeed(enrolment.secret),
     uri: enrolment.uri,
     envelope: enrolment.envelope,
+    qr: enrolment.qr,
   });
 }

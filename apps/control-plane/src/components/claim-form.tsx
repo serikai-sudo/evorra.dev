@@ -16,8 +16,12 @@ import {
   CLAIM_TONE,
   CODE_HINT,
   PASSWORD_HINT,
+  QR_LABEL,
   SEED_LEAD,
+  SEED_LEAD_TEXT_ONLY,
 } from "@/lib/claim-view";
+import type { QrMatrix } from "@/lib/qr-view";
+import { TotpQr } from "@/components/totp-qr";
 
 /**
  * The three steps of activating an account: a password of your own, an authenticator key of your
@@ -55,6 +59,7 @@ export function ClaimForm({
   grouped,
   secret,
   uri,
+  qr,
 }: {
   readonly token: string;
   readonly envelope: string;
@@ -63,6 +68,11 @@ export function ClaimForm({
   /** The same key as one string, which is what a copy puts on the clipboard. */
   readonly secret: string;
   readonly uri: string;
+  /**
+   * The setup link as modules, encoded on the server, or nothing when the encoder refused. The
+   * modules cross the boundary, never the encoder.
+   */
+  readonly qr: QrMatrix | undefined;
 }): JSX.Element {
   const [state, action, pending] = useActionState(claimAccount, CLAIM_IDLE);
   return (
@@ -102,7 +112,10 @@ export function ClaimForm({
       </Step>
 
       <Step index={2} title="Add a second factor">
-        <p className="max-w-[56ch] text-sm text-ink-muted">{SEED_LEAD}</p>
+        <p className="max-w-[56ch] text-sm text-ink-muted">
+          {qr === undefined ? SEED_LEAD_TEXT_ONLY : SEED_LEAD}
+        </p>
+        {qr === undefined ? null : <TotpQr matrix={qr} label={QR_LABEL} />}
         <div className="flex flex-col gap-1">
           <MonoLabel>authenticator key · base32</MonoLabel>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

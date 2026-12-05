@@ -9,12 +9,15 @@ import {
   CLAIM_TONE,
   claimPageView,
   groupedSeed,
+  QR_LABEL,
   roleLabel,
   SEED_LEAD,
+  SEED_LEAD_TEXT_ONLY,
   TERMINAL_COPY,
   type ClaimRefusal,
 } from "./claim-view";
 import type { PendingInvite } from "./invite-link";
+import type { QrMatrix } from "./qr-view";
 
 /**
  * What the claim page shows. Pure, so the three states and every refusal can be pinned without a
@@ -43,7 +46,23 @@ const INVITE: PendingInvite = Object.freeze({
 
 const URI = `otpauth://totp/evorra:new.joiner%40bank.example?secret=${SEED}&issuer=evorra&algorithm=SHA1&digits=6&period=30`;
 
-const ENROLMENT = Object.freeze({ secret: SEED, envelope: "payload.signature", uri: URI });
+/**
+ * A stand-in matrix. Not a real symbol and not meant to be: the view neither reads it nor checks
+ * it, so what these cases can say about it is that it arrives unchanged and that nothing secret
+ * rides along with it. The encoder is checked in `qr-encode.test.ts`, and the square it draws is
+ * decoded back out in `qr-roundtrip.test.ts`.
+ */
+const MATRIX: QrMatrix = Object.freeze({ size: 3, rows: Object.freeze(["101", "010", "101"]) });
+
+const ENROLMENT = Object.freeze({
+  secret: SEED,
+  envelope: "payload.signature",
+  uri: URI,
+  qr: MATRIX,
+});
+
+/** The same render on a deployment where the encoder refused: key and link, no square. */
+const ENROLMENT_NO_QR = Object.freeze({ ...ENROLMENT, qr: undefined });
 
 describe("the claim copy", () => {
   it("has a sentence and a tone for every refusal, and nothing more", () => {
@@ -79,8 +98,26 @@ describe("the claim copy", () => {
     expect(CLAIM_LEAD).toMatch(/Only you will know them/u);
     expect(CLAIM_FOOTER).toMatch(/never sees your password/u);
     expect(CLAIM_FOOTER).toMatch(/operator_activated/u);
-    // No scannable square yet, and the screen says so rather than leaving a gap.
-    expect(SEED_LEAD).toMatch(/scannable square/u);
+  });
+
+  it("offers each way of adding the key, and promises no square it did not draw", () => {
+    // With a square the camera comes first, because it is the way nobody mistypes a key, and both
+    // written forms stay as the fallback.
+    expect(SEED_LEAD).toMatch(/[Ss]can/u);
+    expect(SEED_LEAD).toMatch(/type the key in/u);
+    expect(SEED_LEAD).toMatch(/setup link/u);
+    // Without one it names only what is on the screen. The sentence this replaced promised "a
+    // scannable square in a later version of this console", which is what this step made false.
+    expect(SEED_LEAD_TEXT_ONLY).not.toMatch(/scan|square|camera|later version/iu);
+    expect(SEED_LEAD_TEXT_ONLY).toMatch(/typing it in/u);
+    expect(SEED_LEAD_TEXT_ONLY).toMatch(/setup link/u);
+  });
+
+  it("names the square for a reader who cannot see it, without reading a secret aloud", () => {
+    // An accessible name is read out in rooms with other people in them, so it says where the key
+    // is in words rather than being the key.
+    expect(QR_LABEL).toMatch(/written out below/u);
+    expect(QR_LABEL).not.toMatch(/GEZD|otpauth|secret=/u);
   });
 
   it("starts idle", () => {
@@ -131,8 +168,21 @@ describe("the page's decision", () => {
       grouped: "GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ",
       uri: URI,
       envelope: "payload.signature",
+      qr: MATRIX,
     });
     expect(Object.isFrozen(view)).toBe(true);
+  });
+
+  it("shows the form without a square when the encoder refused, rather than no form", () => {
+    // The square is a convenience; the envelope is what makes the form able to succeed. Losing the
+    // first must not cost the second.
+    const view = claimPageView({
+      keysConfigured: true,
+      invite: INVITE,
+      enrolment: ENROLMENT_NO_QR,
+    });
+    expect(view.kind).toBe("form");
+    expect(view).toMatchObject({ secret: SEED, uri: URI, qr: undefined });
   });
 
   it("says the deployment is not set up before it looks at the link", () => {
@@ -160,7 +210,8 @@ describe("the page's decision", () => {
     const first = claimPageView({ keysConfigured: true, invite: INVITE, enrolment: ENROLMENT });
     const second = claimPageView({ keysConfigured: true, invite: INVITE, enrolment: ENROLMENT });
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
-    // The hash identifies the invitation to the register; the visitor has no use for it.
+    // The hash identifies the invitation to the register; the visitor has no use for it, and the
+    // square encodes the setup link and nothing else.
     expect(JSON.stringify(first)).not.toContain(INVITE.tokenHash);
   });
 });

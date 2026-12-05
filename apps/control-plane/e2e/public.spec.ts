@@ -96,10 +96,13 @@ test("a claim link this deployment cannot honour says so once, and asks for noth
   await expect(
     page.getByText("This invitation link is no longer valid or has expired.", { exact: true }),
   ).toBeVisible();
-  // A form that cannot succeed must not collect a password or an authenticator key.
+  // A form that cannot succeed must not collect a password or an authenticator key — and must not
+  // draw a square either: a scannable key for an account that cannot be created is a key offered
+  // to whoever is holding the URL.
   await expect(page.locator("form")).toHaveCount(0);
   await expect(page.getByLabel("Repeat password")).toHaveCount(0);
   await expect(page.getByTestId("claim-seed")).toHaveCount(0);
+  await expect(page.getByTestId("totp-qr")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Activate account" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
 });

@@ -34,6 +34,7 @@
     "@mcpshield/server-factory": "workspace:*",
     "@mcpshield/ui": "workspace:*",
     "@modelcontextprotocol/server": "2.4.0",
+    "@nuintun/qrcode": "5.1.0",
     "drizzle-orm": "catalog:",
     "next": "15.5.29",
     "pg": "8.23.1",
@@ -50,6 +51,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "catalog:",
     "eslint-plugin-react-hooks": "7.1.1",
+    "jsqr": "1.4.0",
     "tailwindcss": "4.3.5",
     "typescript": "catalog:",
     "vitest": "catalog:"

@@ -124,6 +124,19 @@ test("the invitee sets their own password and enrols their own key from the link
   // Their own key, not the admin's and not another invitation's.
   expect(seed).not.toBe(ADMIN_SEED);
 
+  // The square is drawn beside the two written forms, not instead of them: a phone camera is the
+  // way nobody mistypes a key, and somebody without one still has the key and the link. It is one
+  // `role="img"` with a name, and the name says where the key is in words rather than being it.
+  const square = page.getByTestId("totp-qr");
+  await expect(square).toBeVisible();
+  await expect(square).toHaveAttribute("role", "img");
+  await expect(square).toHaveAttribute("aria-label", /written out below/u);
+  await expect(square.locator("rect").first()).toBeAttached();
+  await expect(page.getByText(`otpauth://totp/evorra:`, { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy key" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+
   await page.getByLabel(/^Password/u).fill(INVITED_PASSWORD);
   await page.getByLabel("Repeat password").fill(INVITED_PASSWORD);
   await page.getByLabel("Six digit code").fill(totpCodeFor(seed, Date.now()));
