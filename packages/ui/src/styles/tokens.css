@@ -85,6 +85,21 @@
   --color-cosmos-ok: #6ee7b7;
   --color-cosmos-err: #fca5a5;
 
+  /* The install instruction, and nothing else.
+
+     Named for the two things they draw, not for their hue: a `--color-teal-*` would read as a
+     second accent, and the next screen would use it as one. There is still one accent. These six
+     exist because that block is a procedure somebody runs, and a procedure reads as a procedure
+     when its steps are marked and its command sits on a dark ground, the way a terminal does.
+     `step-mark` is 5.5:1 on `step-tile` and 6.4:1 on the page; it is 2.8:1 on `code-bg`, so the
+     dark panel has its own lift in `code-accent` (12.2:1) rather than reusing it and failing. */
+  --color-step-tile: #d6f4f1;
+  --color-step-mark: #0f6b63;
+  --color-code-bg: #15161a;
+  --color-code-text: #e8e8ea;
+  --color-code-dim: #8b8f9a;
+  --color-code-accent: #5eead4;
+
   /* Headings. */
   --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   /* Running text. */

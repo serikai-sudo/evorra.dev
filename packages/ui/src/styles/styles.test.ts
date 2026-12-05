@@ -70,6 +70,14 @@ const PALETTE = [
   "cosmos-line",
   "cosmos-ok",
   "cosmos-err",
+  // The install instruction: a marked step list and a terminal panel. See the comment beside them
+  // in tokens.css for why they are named for their role rather than for the hue they happen to be.
+  "step-tile",
+  "step-mark",
+  "code-bg",
+  "code-text",
+  "code-dim",
+  "code-accent",
 ];
 
 /** The first three designs' names. A class naming one of these would silently render colourless. */
@@ -217,6 +225,15 @@ describe("the stylesheets", () => {
     expect(contrast(hex("accent"), hex("surface-2"))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex("accent-strong"), hex("accent-soft"))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hex("accent-ring"), hex("page"))).toBeGreaterThanOrEqual(3);
+    // The install instruction draws the same turquoise on a light tile and on a near-black panel,
+    // so it is two values and both are checked. `step-mark` on `code-bg` is 2.8:1, which is why
+    // `code-accent` exists at all; the assertion below is what keeps anyone from merging them.
+    expect(contrast(hex("step-mark"), hex("step-tile"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("step-mark"), hex("page"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("code-text"), hex("code-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("code-dim"), hex("code-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("code-accent"), hex("code-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("step-mark"), hex("code-bg"))).toBeLessThan(4.5);
   });
 
   it("close the type scale and declare the nine steps, each with a line height", () => {

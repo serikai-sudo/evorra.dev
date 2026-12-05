@@ -8,6 +8,7 @@ import { cn, focusRing } from "@mcpshield/ui/lib/utils";
 import Link from "next/link";
 import type { JSX } from "react";
 
+import { GettingAccess } from "@/components/getting-access";
 import { BrandMark } from "@/components/nav-icons";
 
 /**
@@ -97,6 +98,9 @@ export default function LandingPage(): JSX.Element {
           </a>
           <a href="#agents" className={cn(TEXT_LINK, "hidden sm:inline")}>
             Agents
+          </a>
+          <a href="#access" className={cn(TEXT_LINK, "hidden sm:inline")}>
+            Access
           </a>
           <Link href="/docs" className={TEXT_LINK}>
             Docs
@@ -194,6 +198,10 @@ export default function LandingPage(): JSX.Element {
               same signed manifest and the same audit chain the bank server already runs on.
             </p>
           </CosmosPanel>
+        </section>
+
+        <section id="access" className="mt-16 scroll-mt-10">
+          <GettingAccess surface="landing" />
         </section>
 
         <section className="mt-16">

@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { JSX, ReactNode } from "react";
 
+import { GettingAccess } from "@/components/getting-access";
 import { BrandMark } from "@/components/nav-icons";
 import { readSession } from "@/lib/session";
 
@@ -139,6 +140,16 @@ export default async function DocsPage(): Promise<JSX.Element> {
             convention.
           </p>
         </Section>
+
+        {/*
+          A sibling of the sections above rather than a child of one: it brings its own label and
+          its own heading, and the page's `gap-10` spaces it like the rest. Same words as the
+          landing, from the same module, because somebody sent here to find out how to get in
+          should not find a shorter answer than the page that sent them.
+        */}
+        <section>
+          <GettingAccess surface="docs" />
+        </section>
       </main>
 
       <footer className="border-t border-line px-5 py-7 text-sm text-ink-soft sm:px-8 lg:px-10">
