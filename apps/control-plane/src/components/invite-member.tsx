@@ -8,7 +8,7 @@ import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import { useActionState, type JSX } from "react";
 
-import { inviteMemberAction } from "@/app/(app)/governance/actions";
+import { inviteMemberAction } from "@/app/(app)/team/actions";
 // From `@/lib/instant`, not `@/lib/policies`: this is a client component, and that module reads
 // `node:crypto`, which webpack will not put in a browser bundle.
 import { utcInstant } from "@/lib/instant";

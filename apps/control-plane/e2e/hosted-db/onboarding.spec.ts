@@ -82,7 +82,7 @@ test("an admin invites an operator and is handed a one-time link, and nothing el
   await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
   await expect(page).toHaveURL(/\/policies$/u);
 
-  await page.goto("/governance");
+  await page.goto("/team");
   const panel = page.getByTestId("invite-panel");
   await panel.getByLabel("Work email").fill(INVITED_SUB);
   await panel.getByRole("radio", { name: /Operator/ }).check();
@@ -162,7 +162,15 @@ test("the new operator signs in with the two secrets only they know", async ({ p
   // An operator, so the policy register is theirs to propose into.
   const governance = await page.goto("/governance");
   expect(governance?.status()).toBe(200);
-  // And not an admin: inviting is not theirs.
+  // And not an admin: membership is not theirs. A 403 and not a hidden panel — an operator may
+  // approve a policy version and still may not take a colleague's access away, so the boundary
+  // names the role it wants rather than the group's "Operator access required".
+  await expect(page.getByTestId("team-link")).toHaveCount(0);
+  const team = await page.goto("/team");
+  expect(team?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Admin access required" }),
+  ).toBeVisible();
   await expect(page.getByTestId("invite-panel")).toHaveCount(0);
 });
 
@@ -203,10 +211,132 @@ test("the link works once: opening it again says so and asks for nothing", async
 test("an invitation for an address the register now holds is refused", async ({ page }) => {
   await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
   await expect(page).toHaveURL(/\/policies$/u);
-  await page.goto("/governance");
+  await page.goto("/team");
   const panel = page.getByTestId("invite-panel");
   await panel.getByLabel("Work email").fill(INVITED_SUB);
   await panel.getByTestId("invite-button").click();
   await expect(page.getByTestId("invite-problem")).toContainText("already has an account");
   await expect(page.getByTestId("invite-created")).toHaveCount(0);
+});
+
+test("an admin withdraws an unused invitation, and the link stops working", async ({ page }) => {
+  // The hole this closes: before `/team` an unused link could only be waited out, and its address
+  // stayed uninvitable until `expires_at` — seven days by default.
+  const WITHDRAWN = "withdrawn.joiner@bank.example";
+  await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
+  // Wait for the sign in to land before asking for a gated screen: without this, the
+  // navigation races the POST that sets the session cookie and `/team` answers 403.
+  await expect(page).toHaveURL(/\/policies$/u);
+  await page.goto("/team");
+
+  const panel = page.getByTestId("invite-panel");
+  await panel.getByLabel("Work email").fill(WITHDRAWN);
+  await panel.getByRole("radio", { name: /Operator/ }).check();
+  await panel.getByTestId("invite-button").click();
+  const withdrawnLink = (await page.getByTestId("invite-link").innerText()).trim();
+
+  // The invitation is on the list beside the form, and its row carries the way to withdraw it.
+  const row = page.getByTestId("open-invite-row").filter({ hasText: WITHDRAWN });
+  await expect(row).toHaveCount(1);
+  await row.getByTestId("revoke-button").click();
+  await expect(page.getByTestId("open-invite-row").filter({ hasText: WITHDRAWN })).toHaveCount(0);
+
+  // The link is dead at once, with the same words as a link that never existed: the claim path
+  // looks a token up among `pending` rows only, so there is nothing to tell apart.
+  const response = await page.goto(withdrawnLink);
+  expect(response?.status()).toBe(200);
+  await expect(
+    page.getByText("This invitation link is no longer valid or has expired.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("form")).toHaveCount(0);
+  expect(await registerRow(WITHDRAWN)).toBeUndefined();
+
+  // And the address is free again, which is the point: the partial unique index only reserves a
+  // live invitation.
+  await page.goto("/team");
+  const again = page.getByTestId("invite-panel");
+  await again.getByLabel("Work email").fill(WITHDRAWN);
+  await again.getByTestId("invite-button").click();
+  await expect(page.getByTestId("invite-created")).toContainText(WITHDRAWN);
+  await expect(page.getByTestId("invite-problem")).toHaveCount(0);
+});
+
+test("an admin takes a member's access away, and the chain records who did it", async ({
+  page,
+}) => {
+  await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
+  // Wait for the sign in to land before asking for a gated screen: without this, the
+  // navigation races the POST that sets the session cookie and `/team` answers 403.
+  await expect(page).toHaveURL(/\/policies$/u);
+  await page.goto("/team");
+
+  // The operator this file created, listed as somebody who can sign in.
+  const row = page.getByTestId("member-row").filter({ hasText: INVITED_SUB });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByText("active", { exact: true })).toBeVisible();
+
+  // Two presses, because this one cannot be undone by any screen in this build: there is no
+  // `operator_reactivated` event type, so reactivation would be a rights change with no record.
+  await row.getByTestId("deactivate-button").click();
+  await row.getByTestId("deactivate-confirm").click();
+  await expect(
+    page
+      .getByTestId("member-row")
+      .filter({ hasText: INVITED_SUB })
+      // Exact: the row now carries both the pill and the reason the control is gone from it
+      // ("already deactivated"), and either alone would satisfy a substring match.
+      .getByText("deactivated", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId("member-row").filter({ hasText: INVITED_SUB }).getByTestId("member-blocked"),
+  ).toContainText("already deactivated");
+
+  const stored = await registerRow(INVITED_SUB);
+  expect(stored?.active).toBe(false);
+
+  // The row and its entry were one transaction, and the entry is in the same chain as the
+  // invitation and the activation, which still verifies over all three.
+  const trail = await auditTrail();
+  expect(trail.valid).toBe(true);
+  expect(trail.types.filter((type) => type === "operator_deactivated")).toHaveLength(1);
+  expect(trail.types.indexOf("operator_deactivated")).toBeGreaterThan(
+    trail.types.indexOf("operator_activated"),
+  );
+
+  // And the member's own secrets no longer open the console: `active` is checked at both factors.
+  await signInWithPassword(page, INVITED_SUB, INVITED_PASSWORD);
+  await expect(page.getByTestId("sign-in-problem")).toHaveText(
+    "Those details did not match. Check them and try again.",
+  );
+
+  // The admin cannot do it to themselves: the control is not on their own row, because the only
+  // screen that could switch them back on is this one.
+  await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
+  // Wait for the sign in to land before asking for a gated screen: without this, the
+  // navigation races the POST that sets the session cookie and `/team` answers 403.
+  await expect(page).toHaveURL(/\/policies$/u);
+  await page.goto("/team");
+  const own = page.getByTestId("member-row").filter({ hasText: ADMIN_SUB });
+  await expect(own.getByTestId("deactivate-button")).toHaveCount(0);
+  await expect(own.getByTestId("member-blocked")).toContainText("your own account");
+});
+
+test("the account half of the chain is on the screen, newest first", async ({ page }) => {
+  await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
+  // Wait for the sign in to land before asking for a gated screen: without this, the
+  // navigation races the POST that sets the session cookie and `/team` answers 403.
+  await expect(page).toHaveURL(/\/policies$/u);
+  await page.goto("/team");
+
+  // Everything this file did to membership, read back out of the hash chain rather than from a
+  // table the screen keeps for itself.
+  // Exact text on each label, because `activated` is a substring of `deactivated` and a
+  // substring match would let one entry stand in for the other.
+  const rows = page.getByTestId("account-event-row");
+  await expect(rows.first().getByText("deactivated", { exact: true })).toBeVisible();
+  await expect(rows.getByText("invited", { exact: true }).first()).toBeVisible();
+  await expect(rows.getByText("activated", { exact: true }).first()).toBeVisible();
+  // Both sides of a change are named: who did it and whose account it was.
+  await expect(rows.first()).toContainText(INVITED_SUB);
+  await expect(rows.first()).toContainText(ADMIN_SUB);
 });

@@ -2,7 +2,7 @@ import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { verifyAuditChain } from "@mcpshield/audit";
+import { ACCOUNT_EVENT_KINDS, verifyAuditChain } from "@mcpshield/audit";
 import {
   auditEvents,
   createDatabase,
@@ -21,12 +21,20 @@ import {
   type IdentityVerifier,
   type OperatorSecretsPort,
 } from "@mcpshield/identity";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { mintClaimTotpEnvelope } from "./claim-totp";
-import { claimInvite, createInvite, newInviteToken, readPendingInvite } from "./invite-link";
+import {
+  claimInvite,
+  createInvite,
+  newInviteToken,
+  readPendingInvite,
+  revokeInvite,
+} from "./invite-link";
+import { deactivateMember } from "./team-register";
+import { accountActivity } from "./team-view";
 
 /**
  * The invitation and the claim against a real register, on a throwaway database migrated with the
@@ -586,5 +594,344 @@ describe("invitation and claim, on a real register", () => {
     expect(report.valid).toBe(true);
     expect(report.firstBreakAt).toBeUndefined();
     expect(report.head?.sequenceNumber).toBeGreaterThan(1n);
+  });
+});
+
+/**
+ * Withdrawing an invitation and taking a member's access away, on the same register.
+ *
+ * These two share this file's bootstrap rather than bringing their own: a second throwaway
+ * database and a second set of seeded operators would be a hundred lines copied to prove the same
+ * migrations run.
+ *
+ * What only a real database can show here: that the register's UPDATE guards admit exactly the
+ * columns these writers touch; that a withdrawn link is refused by the claim path, which is the
+ * behaviour the whole feature exists for; that the deactivation and its chain entry are one
+ * transaction, with the entry satisfying `audit_events_tool_name_presence` and the chain still
+ * verifying; and that a refused precondition leaves both the row and the chain exactly as they
+ * were.
+ *
+ * The rollback when the chain itself refuses the entry is proved in `team-register.test.ts` with a
+ * deliberately failing fake: forcing an append to fail against a live register would mean
+ * corrupting the chain head. What is proved here is the positive, and that nothing is written when
+ * the writer refuses.
+ */
+describe("withdrawing an invitation and deactivating a member", () => {
+  async function chainLength(): Promise<string> {
+    const rows = await database()
+      .select({ count: sql<string>`count(*)` })
+      .from(auditEvents);
+    return rows[0]?.count ?? "";
+  }
+
+  async function inviteId(email: string): Promise<string> {
+    const rows = await database()
+      .select({ id: operatorInvites.id })
+      .from(operatorInvites)
+      .where(and(eq(operatorInvites.sub, email), eq(operatorInvites.state, "pending")))
+      .limit(1);
+    const id = rows[0]?.id;
+    if (id === undefined) {
+      throw new Error("no pending invitation");
+    }
+    return id;
+  }
+
+  /**
+   * Sorted, not in insertion order: every invitation in this file is minted from the same frozen
+   * clock, so two rows for one address share `created_at` to the millisecond and the database owes
+   * no order between them.
+   */
+  async function stateOf(email: string): Promise<readonly string[]> {
+    const rows = await database()
+      .select({ state: operatorInvites.state })
+      .from(operatorInvites)
+      .where(eq(operatorInvites.sub, email));
+    return rows.map((row) => row.state).sort();
+  }
+
+  const revokeDeps = (): Parameters<typeof revokeInvite>[0] => ({ db: database() });
+
+  const deactivateDeps = (now = NOW): Parameters<typeof deactivateMember>[0] => ({
+    db: database(),
+    clock: () => now,
+  });
+
+  it("withdraws a live invitation, frees the address, and adds nothing to the chain", async () => {
+    const email = "withdrawn@bank.example";
+    await invite(email, "operator");
+    const id = await inviteId(email);
+    const before = await chainLength();
+
+    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id })).toEqual({
+      ok: true,
+      sub: email,
+    });
+    expect(await stateOf(email)).toEqual(["revoked"]);
+    // The honest limitation, pinned rather than left in prose: there is no event type for a
+    // withdrawal, so the chain holds the invitation and no record of its cancellation.
+    expect(await chainLength()).toBe(before);
+
+    // And the address is immediately invitable again: the partial unique index only reserves a
+    // `pending` row, which is why withdrawing one is the useful act.
+    await expect(
+      createInvite(inviteDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        email,
+        role: "reviewer",
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(await stateOf(email)).toEqual(["pending", "revoked"]);
+  });
+
+  it("refuses the link it withdrew, which is the point of withdrawing it", async () => {
+    const email = "cancelled@bank.example";
+    const token = await invite(email, "operator");
+    const enrolment = enrol(token, email);
+
+    expect(
+      await revokeInvite(revokeDeps(), {
+        actorRoles: ["admin"],
+        inviteId: await inviteId(email),
+      }),
+    ).toMatchObject({ ok: true });
+
+    // The claim path looks a token up by its hash and only among `pending` rows, so a withdrawn
+    // link is as good as one that never existed.
+    expect(await readPendingInvite({ db: database(), clock: () => NOW }, token)).toBeUndefined();
+    expect(
+      await claimInvite(claimDeps(), {
+        token,
+        password: "this-must-not-land",
+        totpCode: totpCodeFor(enrolment.secret, NOW),
+        envelope: enrolment.envelope,
+      }),
+    ).toEqual({ ok: false, code: "invalid_or_expired" });
+    const accounts = await database()
+      .select({ sub: operatorAccounts.sub })
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, email));
+    expect(accounts).toEqual([]);
+  });
+
+  it("tells a withdrawn, a used and an unknown invitation apart", async () => {
+    const email = "twice@bank.example";
+    await invite(email);
+    const id = await inviteId(email);
+    await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id });
+    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id })).toEqual({
+      ok: false,
+      code: "already_revoked",
+    });
+
+    // One that somebody used.
+    const claimed = "used@bank.example";
+    const token = await invite(claimed, "operator");
+    const used = await inviteId(claimed);
+    const enrolment = enrol(token, claimed);
+    await claimInvite(claimDeps(), {
+      token,
+      password: "chosen-by-the-invitee",
+      totpCode: totpCodeFor(enrolment.secret, NOW),
+      envelope: enrolment.envelope,
+    });
+    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: used })).toEqual({
+      ok: false,
+      code: "already_claimed",
+    });
+
+    // An id of the right shape that this register does not hold, and one of the wrong shape.
+    for (const unknown of ["inv_AAAAAAAAAAAAAAAAAAAAAA", "not-an-id", "", 7, null]) {
+      expect(
+        await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: unknown }),
+        JSON.stringify(unknown),
+      ).toEqual({ ok: false, code: "not_found" });
+    }
+    // And a role that may not: nothing is read at all.
+    expect(await revokeInvite(revokeDeps(), { actorRoles: ["operator"], inviteId: id })).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+  });
+
+  it("deactivates a member and records it in the same chain, in one transaction", async () => {
+    const email = "leaver@bank.example";
+    const token = await invite(email, "operator");
+    const enrolment = enrol(token, email);
+    await claimInvite(claimDeps(), {
+      token,
+      password: "chosen-by-the-invitee",
+      totpCode: totpCodeFor(enrolment.secret, NOW),
+      envelope: enrolment.envelope,
+    });
+    const beforeRow = await database()
+      .select()
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, email));
+
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        sub: email,
+      }),
+    ).toEqual({ ok: true, sub: email });
+
+    const afterRow = await database()
+      .select()
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, email));
+    // `active` and nothing else: the `0006` guard raises on any other column, so this is both the
+    // behaviour and the proof that the statement respected it.
+    expect(afterRow[0]).toEqual({ ...beforeRow[0], active: false });
+
+    const events = await database()
+      .select({
+        eventType: auditEvents.eventType,
+        toolName: auditEvents.toolName,
+        payload: auditEvents.payload,
+      })
+      .from(auditEvents)
+      .orderBy(asc(auditEvents.sequenceNumber));
+    const mine = events.filter((event) => JSON.stringify(event.payload).includes(email));
+    expect(mine.map((event) => event.eventType)).toEqual([
+      "operator_invited",
+      "operator_activated",
+      "operator_deactivated",
+    ]);
+    const entry = mine[2];
+    expect(entry?.toolName).toBeNull();
+    expect(entry?.payload).toMatchObject({
+      kind: "operator_deactivated",
+      operatorSub: ADMIN,
+      subjectSub: email,
+      outcome: "success",
+    });
+    // `operator_deactivated` carries no roles, and the schema refuses one.
+    expect(Object.keys(entry?.payload as Record<string, unknown>).sort()).toEqual([
+      "kind",
+      "operatorSub",
+      "outcome",
+      "recordedAt",
+      "requestId",
+      "subjectSub",
+      "timestamp",
+    ]);
+
+    // One chain for the admin's invitation, the invitee's activation and this, in the order they
+    // happened, and the real verifier recomputes every hash in it.
+    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+      valid: true,
+    });
+
+    // And a second press changes nothing.
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        sub: email,
+      }),
+    ).toEqual({ ok: false, code: "already_inactive" });
+  });
+
+  it("refuses the actor's own account, and leaves the row and the chain alone", async () => {
+    const before = await chainLength();
+    for (const sub of [ADMIN, ADMIN.toUpperCase()]) {
+      expect(
+        await deactivateMember(deactivateDeps(), {
+          actorSub: ADMIN,
+          actorRoles: ["admin"],
+          sub,
+        }),
+        sub,
+      ).toEqual({ ok: false, code: "self" });
+    }
+    const rows = await database()
+      .select({ active: operatorAccounts.active })
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, ADMIN));
+    expect(rows[0]?.active).toBe(true);
+    expect(await chainLength()).toBe(before);
+  });
+
+  it("refuses an account it does not hold, and a caller the register does not trust", async () => {
+    const before = await chainLength();
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        sub: "nobody@bank.example",
+      }),
+    ).toEqual({ ok: false, code: "not_found" });
+    // An actor the register knows as a reviewer, whatever a session might say.
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: REVIEWER,
+        actorRoles: ["admin"],
+        sub: OTHER_ADMIN,
+      }),
+    ).toEqual({ ok: false, code: "forbidden" });
+    expect(await chainLength()).toBe(before);
+  });
+
+  it("deactivates an admin while another remains, and the lone admin cannot be reached", async () => {
+    // `last_admin` is unreachable through this path, and the test says which refusal arrives
+    // instead rather than pretending the other one does: the actor is an active admin and is not
+    // the target, so an admin always remains.
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        sub: OTHER_ADMIN,
+      }),
+    ).toEqual({ ok: true, sub: OTHER_ADMIN });
+
+    const admins = await database()
+      .select({ sub: operatorAccounts.sub })
+      .from(operatorAccounts)
+      .where(
+        and(
+          eq(operatorAccounts.active, true),
+          sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+        ),
+      );
+    expect(admins.map((row) => row.sub)).toEqual([ADMIN]);
+    // The only admin left, targeting themselves: `self`, not `last_admin`.
+    expect(
+      await deactivateMember(deactivateDeps(), {
+        actorSub: ADMIN,
+        actorRoles: ["admin"],
+        sub: ADMIN,
+      }),
+    ).toEqual({ ok: false, code: "self" });
+  });
+
+  it("reads the account half of the chain, newest first, and only those four kinds", async () => {
+    const rows = await database()
+      .select({
+        sequenceNumber: auditEvents.sequenceNumber,
+        eventType: auditEvents.eventType,
+        recordedAt: auditEvents.recordedAt,
+        payload: auditEvents.payload,
+      })
+      .from(auditEvents)
+      .where(inArray(auditEvents.eventType, ACCOUNT_EVENT_KINDS))
+      .orderBy(desc(auditEvents.sequenceNumber))
+      .limit(25);
+    expect(rows.length).toBeGreaterThan(2);
+
+    const read = accountActivity(rows, 25);
+    // Every row this screen reads is one of the four, and every one of them projected.
+    expect(read.unreadable).toBe(0);
+    expect(read.events).toHaveLength(rows.length);
+    expect(new Set(read.events.map((event) => event.kind)).size).toBeGreaterThan(1);
+    // Newest first, and each entry names a person on both sides.
+    const numbers = read.events.map((event) => event.sequenceNumber);
+    expect([...numbers].sort((left, right) => right - left)).toEqual(numbers);
+    for (const event of read.events) {
+      expect(event.subject).toContain("@");
+      expect(event.actor).toContain("@");
+    }
   });
 });

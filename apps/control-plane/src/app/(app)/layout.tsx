@@ -25,6 +25,9 @@ const NAV: readonly (NavEntry & { readonly needs: OperatorRoleName })[] = [
   { id: "evidence", label: "Evidence", href: "/evidence/credit-dossier", needs: "reviewer" },
   { id: "agents", label: "Agents", href: "/agents", needs: "operator" },
   { id: "governance", label: "Governance", href: "/governance", needs: "operator" },
+  // Admin, not operator: everything on it changes who can sign in, so there is no in-page role
+  // branch anywhere on that screen — an item that is not here is not in the HTML.
+  { id: "team", label: "Team", href: "/team", needs: "admin" },
   { id: "activity", label: "Activity", href: "/activity", needs: "reviewer" },
   { id: "docs", label: "Docs", href: "/docs", needs: "reviewer" },
 ];

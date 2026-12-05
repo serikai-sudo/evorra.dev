@@ -1,11 +1,5 @@
 import { buildOperatorEvent, createTransactionalAuditAppender } from "@mcpshield/audit";
-import {
-  auditChainLock,
-  operatorAccounts,
-  operatorInvites,
-  type Database,
-  type DatabaseTransaction,
-} from "@mcpshield/db";
+import { operatorAccounts, operatorInvites, type Database } from "@mcpshield/db";
 import {
   hashPassword as scryptPassword,
   verifyTotp,
@@ -17,6 +11,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 
+import { beginChainWrite, instantOf } from "./chain-write";
 import { verifyClaimTotpEnvelope } from "./claim-totp";
 import { canonicalSubject } from "./operator-accounts";
 import { sqlStateOf } from "./sql-errors";
@@ -24,10 +19,10 @@ import { sqlStateOf } from "./sql-errors";
 /**
  * Creating an operator without anybody learning that operator's credentials.
  *
- * The path that exists today (`./operator-invite`) has an admin type the first password and read
- * the TOTP seed off a screen. Its own notes say what that costs: the creator can act as the person
- * they created, so the console grants nothing above `reviewer`, and four-eyes holds by convention
- * rather than by construction. Here an admin mints a one-time link and learns nothing else. The
+ * The path this replaced had an admin type the first password and read the TOTP seed off a screen.
+ * Its own notes said what that costs: the creator can act as the person they created, so the
+ * console granted nothing above `reviewer`, and four-eyes held by convention rather than by
+ * construction. Here an admin mints a one-time link and learns nothing else. The
  * invitee chooses their own password, enrols their own authenticator, and the account comes into
  * existence at that moment — so two operators approving a policy version really are two people.
  *
@@ -47,8 +42,8 @@ import { sqlStateOf } from "./sql-errors";
  * is claimed by somebody nobody is watching, so it must not be able to produce full rights.
  */
 
-/** Lock and statement timeout of either write, ms. Both are rare and must not wait long. */
-const TIMEOUT_MS = 5_000;
+/** Statement timeout of a revocation, ms. One UPDATE on a primary key; it must not wait. */
+const REVOKE_TIMEOUT_MS = 5_000;
 
 /** How long an unclaimed invitation stays claimable. Seven days; see `MCPSHIELD_INVITE_TTL_MS`. */
 export const INVITE_TTL_MS = 604_800_000;
@@ -59,7 +54,6 @@ const TOKEN_BYTES = 32;
 /** `inv_` and 16 random bytes in base64url, as the `operator_invites_id_shape` CHECK demands. */
 const ID_PATTERN = /^inv_[A-Za-z0-9_-]{22}$/;
 const ID_BYTES = 16;
-const MAX_INSTANT = 8_640_000_000_000_000;
 
 /** What `hashPassword` enforces as a floor, stated here so a weak password is refused by name. */
 const passwordSchema = z.string().min(12).max(1_024);
@@ -115,17 +109,6 @@ function newInviteId(random: (bytes: number) => Uint8Array): string | undefined 
   return ID_PATTERN.test(id) ? id : undefined;
 }
 
-/** An instant this console could have produced. A clock that is not one writes nothing. */
-function instantOf(clock: () => number): number | undefined {
-  let value: number;
-  try {
-    value = clock();
-  } catch {
-    return undefined;
-  }
-  return Number.isSafeInteger(value) && value > 0 && value <= MAX_INSTANT ? value : undefined;
-}
-
 /**
  * The operator running the deployment gets one line on stderr with the step and the SQLSTATE —
  * five characters of class, never the message, which carries the SQL and its parameters, which
@@ -135,16 +118,6 @@ function diagnose(step: string, error: unknown): void {
   process.stderr.write(
     `${JSON.stringify({ invite_unavailable: true, step, sqlstate: sqlStateOf(error) ?? null })}\n`,
   );
-}
-
-/** Timeouts are validated constants, not input: SET takes no bind parameters. */
-async function beginChainWrite(tx: DatabaseTransaction): Promise<void> {
-  const timeout = sql.raw(`'${String(TIMEOUT_MS)}ms'`);
-  await tx.execute(sql`SET LOCAL lock_timeout = ${timeout}`);
-  await tx.execute(sql`SET LOCAL statement_timeout = ${timeout}`);
-  // First, before any SELECT freezes this transaction's snapshot: writers then queue for the
-  // chain head instead of one of them losing the race and rolling back.
-  await tx.execute(sql`LOCK TABLE ${auditChainLock} IN EXCLUSIVE MODE`);
 }
 
 export type CreateInviteDeps = {
@@ -549,6 +522,101 @@ export async function claimInvite(
       return { ok: false, code: "already_member" };
     }
     diagnose("claim", error);
+    return UNAVAILABLE;
+  }
+}
+
+export type RevokeInviteResult =
+  | { readonly ok: true; readonly sub: string }
+  | { readonly ok: false; readonly code: "forbidden" }
+  /** No invitation of that id, including an id this console could not have minted. */
+  | { readonly ok: false; readonly code: "not_found" }
+  /** Somebody used it. There is an account now, and the members table is where it shows. */
+  | { readonly ok: false; readonly code: "already_claimed" }
+  | { readonly ok: false; readonly code: "already_revoked" }
+  | { readonly ok: false; readonly code: "unavailable" };
+
+/**
+ * Withdraws an invitation nobody has used.
+ *
+ * It lives here rather than beside the team screen's other write because this table has one owner:
+ * minting, claiming and withdrawing are one lifecycle, and the rule about what an id is, what
+ * `state` may become and which columns an UPDATE may touch should have one place to be wrong in.
+ *
+ * **It appends nothing to the chain, and it must not take the chain lock.** There is no
+ * `operator_revoked` event type — migration `0007` added four account types and this is not one of
+ * them — so there is nothing for the lock to serialise against, and taking it would queue a
+ * revocation behind every audit write in the deployment for no gain. The envelope below exists for
+ * the statement timeout, which is the only way this repository bounds a query.
+ *
+ * The register's guard permits a change to `state` and `claimed_at` and nothing else, and
+ * `operator_invites_claimed_at_matches_state` requires `claimed_at` to stay NULL for any state but
+ * `claimed`, so this sets `state` alone. A DELETE is not an alternative at all: the `0008` rule
+ * swallows it silently, so it would report success having changed nothing.
+ *
+ * `expires_at` is deliberately not in the predicate. A lapsed invitation is still `pending` and
+ * still holds its address through `operator_invites_pending_sub_key`, so withdrawing one is
+ * precisely the useful act — the same thing `createInvite` does for itself when it supersedes one.
+ */
+export async function revokeInvite(
+  deps: { readonly db: Database },
+  input: {
+    readonly actorRoles: readonly string[];
+    readonly inviteId: unknown;
+  },
+): Promise<RevokeInviteResult> {
+  // Role first, as everywhere on this path: nothing below it learns whether the register is
+  // reachable or whether an invitation of that id exists.
+  if (!input.actorRoles.includes("admin")) {
+    return { ok: false, code: "forbidden" };
+  }
+  const id = input.inviteId;
+  if (typeof id !== "string" || !ID_PATTERN.test(id)) {
+    // Not an id this console could have minted, so the register is never asked. The same answer as
+    // an id it does not hold: to an admin both mean "there is no such invitation", and a second
+    // code would only tell them apart a stale page from an edited one.
+    return { ok: false, code: "not_found" };
+  }
+  try {
+    return await deps.db.transaction(
+      async (tx): Promise<RevokeInviteResult> => {
+        // A constant, not input: SET takes no bind parameters.
+        await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${String(REVOKE_TIMEOUT_MS)}`));
+        const revoked = await tx
+          .update(operatorInvites)
+          .set({ state: "revoked" })
+          .where(and(eq(operatorInvites.id, id), eq(operatorInvites.state, "pending")))
+          .returning({ sub: operatorInvites.sub });
+        const row = revoked[0];
+        if (row !== undefined) {
+          return { ok: true, sub: row.sub };
+        }
+        // Only now, and only to say which. The rowcount above is the truth; this read is the
+        // reason. Reading first and updating after would race the other way: a claim landing in
+        // between would have this report a precise-sounding success for an update that did nothing.
+        const current = await tx
+          .select({ state: operatorInvites.state })
+          .from(operatorInvites)
+          .where(eq(operatorInvites.id, id))
+          .limit(1);
+        switch (current[0]?.state) {
+          case "claimed":
+            return { ok: false, code: "already_claimed" };
+          case "revoked":
+            return { ok: false, code: "already_revoked" };
+          case undefined:
+            return { ok: false, code: "not_found" };
+          default:
+            // `pending` after an update that matched nothing is not a state this register has.
+            return UNAVAILABLE;
+        }
+      },
+      // Read committed, the default: one statement decides the outcome and nothing here depends on
+      // a snapshot. Serializable would add a serialization failure for no gain.
+      { isolationLevel: "read committed" },
+    );
+  } catch (error) {
+    diagnose("revoke", error);
     return UNAVAILABLE;
   }
 }

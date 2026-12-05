@@ -31,37 +31,11 @@ test("governance: the register is unavailable, and nobody is invented", async ({
   await expect(page.getByTestId("approval-gap")).toContainText("An approval whose entry the chain");
   await expect(page.getByTestId("approval-gap")).toContainText("no longer the hole it was");
   await expect(page.getByRole("link", { name: "Open the audit chain" })).toBeVisible();
-});
 
-test("governance: an admin invites by link, and admin is explained rather than offered", async ({
-  page,
-}) => {
-  await page.goto("/governance");
-
-  const panel = page.getByTestId("invite-panel");
-  await expect(panel).toBeVisible();
-  await expect(panel.getByRole("heading", { name: "Invite a member" })).toBeVisible();
-  await expect(panel.getByLabel("Work email")).toBeVisible();
-  // The admin picks a role and nothing else: no password box and no authenticator key on this
-  // screen, because the two secrets of the new account are chosen by the person who will use it.
-  await expect(panel.getByLabel("Password")).toHaveCount(0);
-  await expect(panel.getByText("base32")).toHaveCount(0);
-
-  // Two roles are offered. `admin` is explained with no control at all, so there is no DOM path
-  // by which the value could be submitted even from a console.
-  await expect(panel.getByRole("radio", { name: /Reviewer/ })).toBeChecked();
-  await expect(panel.getByRole("radio", { name: /Operator/ })).toBeVisible();
-  await expect(panel.getByRole("radio", { name: /Admin/ })).toHaveCount(0);
-  await expect(panel.getByTestId("admin-not-invitable")).toContainText("Not invited directly");
-  await expect(panel.locator('input[name="role"]')).toHaveCount(2);
-  await expect(panel.locator('input[name="role"][value="admin"]')).toHaveCount(0);
-
-  // A real attempt, on a deployment with no register, must come back saying nothing was created
-  // — and must not print a link to a claim page that could not be honoured.
-  await panel.getByLabel("Work email").fill("new.joiner@bank.example");
-  await panel.getByRole("radio", { name: /Operator/ }).check();
-  await panel.getByTestId("invite-button").click();
-  await expect(page.getByTestId("invite-problem")).toContainText("Nothing was created");
-  await expect(page.getByTestId("invite-created")).toHaveCount(0);
-  await expect(page.getByTestId("invite-link")).toHaveCount(0);
+  // Membership left this screen: the invitation form and the list of who can sign in live on
+  // `/team`, and what is left here is the way there. The invite panel must be gone from this
+  // page, not merely moved down it.
+  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
+  await expect(page.getByTestId("team-link")).toBeVisible();
+  await expect(page.getByTestId("team-link")).toHaveAttribute("href", "/team");
 });
