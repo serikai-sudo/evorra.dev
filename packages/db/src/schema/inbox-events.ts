@@ -1,4 +1,4 @@
-import { check, foreignKey, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { check, foreignKey, pgTable, primaryKey, text, unique } from "drizzle-orm/pg-core";
 
 import { idShape, msPrecision, msTimestamp, oneOf, safeText } from "./agent-columns";
 import { conversations } from "./conversations";
@@ -21,7 +21,7 @@ import { workspaces } from "./workspaces";
 export const inboxEvents = pgTable(
   "inbox_events",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
@@ -32,6 +32,7 @@ export const inboxEvents = pgTable(
     receivedAt: msTimestamp("received_at"),
   },
   (table) => [
+    primaryKey({ name: "inbox_events_workspace_id_pk", columns: [table.workspaceId, table.id] }),
     // Deduplication, per tenant.
     unique("inbox_events_workspace_provider_key").on(table.workspaceId, table.providerEventId),
     // Composite: an event cannot be filed against a conversation in another workspace.
@@ -46,7 +47,7 @@ export const inboxEvents = pgTable(
     check("inbox_events_state_known", oneOf(table.state, ["received", "processed", "failed"])),
     msPrecision("inbox_events_received_at_ms", table.receivedAt),
   ],
-);
+).enableRLS();
 
 export type InboxEventRow = typeof inboxEvents.$inferSelect;
 export type NewInboxEventRow = typeof inboxEvents.$inferInsert;

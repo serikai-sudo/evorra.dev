@@ -1,3 +1,4 @@
+import { workspaceResponse } from "@/lib/workspace-request";
 import { exportLivePassport } from "@/lib/live-passport";
 
 /**
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 const JSON_TYPE = "application/json; charset=utf-8";
 
-export function GET(): Response {
+function readEvidence(): Response {
   const result = exportLivePassport();
   if (!result.ok) {
     // Nothing is built, so there is nothing to serve. A fixed status and an empty body: not the
@@ -49,3 +50,7 @@ export const POST = notAllowed;
 export const PUT = notAllowed;
 export const PATCH = notAllowed;
 export const DELETE = notAllowed;
+
+export async function GET(): Promise<Response> {
+  return workspaceResponse(readEvidence);
+}

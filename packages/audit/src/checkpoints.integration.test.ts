@@ -453,7 +453,15 @@ describe("the checkpoint writer against a real chain", () => {
   });
 
   it("an insert-only writer role can checkpoint but cannot disable the guards", async () => {
-    const database = await withEvents("least_privilege", 20);
+    const database = await withEvents("least_privilege", 0);
+    await database.run("INSERT INTO workspaces (id, name) VALUES ('writer', 'Writer')");
+    const scoped = createDatabase(database.url, "writer");
+    try {
+      const sink = createPostgresAuditSink({ db: scoped.db });
+      for (const event of sampleEvents(20)) await sink.record(event);
+    } finally {
+      await scoped.close();
+    }
     const role = `cp_writer_${String(process.pid)}`;
     const password = `pw_${String(process.pid)}`;
     await database.run(`DROP ROLE IF EXISTS ${role}`);
@@ -463,6 +471,12 @@ describe("the checkpoint writer against a real chain", () => {
     url.password = password;
     const writerDb = createDatabase(url.toString());
     try {
+      await database.run(`ALTER ROLE ${role} SET evorra.workspace_id = 'writer'`);
+      for (const table of ["audit_checkpoints", "audit_events"]) {
+        await database.run(
+          `CREATE POLICY dedicated_writer ON ${table} TO ${role} USING (workspace_id = 'writer')`,
+        );
+      }
       await database.run(`GRANT SELECT ON audit_events TO ${role}`);
       await database.run(`GRANT SELECT, INSERT ON audit_checkpoints TO ${role}`);
       await database.run(`GRANT UPDATE ON audit_chain_lock TO ${role}`);
@@ -488,6 +502,9 @@ describe("the checkpoint writer against a real chain", () => {
       expect((after.rows[0] as { readonly n: number }).n).toBe(1);
     } finally {
       await writerDb.close();
+      for (const table of ["audit_checkpoints", "audit_events"]) {
+        await database.run(`DROP POLICY IF EXISTS dedicated_writer ON ${table}`);
+      }
       await database.run(
         `REVOKE ALL ON audit_events, audit_checkpoints, audit_chain_lock FROM ${role}`,
       );

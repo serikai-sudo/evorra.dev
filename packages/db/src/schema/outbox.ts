@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, foreignKey, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { check, foreignKey, integer, pgTable, primaryKey, text, unique } from "drizzle-orm/pg-core";
 
 import { idShape, msPrecision, msTimestamp, oneOf, safeText } from "./agent-columns";
 import { conversations } from "./conversations";
@@ -21,7 +21,7 @@ import { workspaces } from "./workspaces";
 export const outbox = pgTable(
   "outbox",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
@@ -35,6 +35,7 @@ export const outbox = pgTable(
     updatedAt: msTimestamp("updated_at"),
   },
   (table) => [
+    primaryKey({ name: "outbox_workspace_id_pk", columns: [table.workspaceId, table.id] }),
     // Idempotency, per tenant.
     unique("outbox_workspace_idem_key").on(table.workspaceId, table.idemKey),
     // Composite: a message cannot be queued against a conversation in another workspace.
@@ -51,7 +52,7 @@ export const outbox = pgTable(
     msPrecision("outbox_created_at_ms", table.createdAt),
     msPrecision("outbox_updated_at_ms", table.updatedAt),
   ],
-);
+).enableRLS();
 
 export type OutboxRow = typeof outbox.$inferSelect;
 export type NewOutboxRow = typeof outbox.$inferInsert;

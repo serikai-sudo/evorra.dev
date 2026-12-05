@@ -4,17 +4,20 @@ import {
   type CheckpointWriter,
 } from "@mcpshield/audit";
 import { parseEnv, type EnvSource } from "@mcpshield/config/env";
-import type { Database } from "@mcpshield/db";
+import { policyVersions, slugSchema, workspaces, type Database } from "@mcpshield/db";
+import { desc, eq, isNotNull } from "drizzle-orm";
 import {
   createEd25519Signer,
   createEd25519Verifier,
   sealToolManifest,
+  verifyPolicyVersion,
   type Signer,
   type Verifier,
 } from "@mcpshield/evidence";
 import {
   createIdentityPrincipalResolver,
   createIdentityVerifier,
+  verifyToken,
   type IdentityClock,
 } from "@mcpshield/identity";
 import { createPolicyCompiler } from "@mcpshield/policy-compiler";
@@ -25,6 +28,7 @@ import {
   cedarLowering,
   contentId,
   liftToIR,
+  validateIR,
   type SecurityPolicyIR,
   type SignedToolManifest,
   type ToolBinding,
@@ -43,12 +47,13 @@ import { z } from "zod";
 
 import { readDatabaseConfig } from "@/env";
 
+import { envelopeOf } from "./policy-register";
 import { sharedDatabase } from "./backend";
 import { compilerContext, demoModel, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY, type Vocabulary } from "./fixtures";
 import { createIdentityPrincipalResolverAdapter, type RequestProvenance } from "./identity-adapter";
 import { createInMemoryMetricsSink, type InMemoryMetrics } from "./metrics-sink";
-import { processState } from "./process-state";
+import { workspaceState, currentWorkspace } from "./workspace-context";
 
 /**
  * The first live policy-enforced MCP server in this product. Until now the composition existed
@@ -73,6 +78,31 @@ import { processState } from "./process-state";
  * path also makes the deployment say out loud which worker build it is enforcing with.
  */
 const WORKER_PATH_VARIABLE = "MCPSHIELD_PEP_WORKER_PATH";
+
+export function workspaceAudience(base: string, workspaceId: string): string {
+  return `${base}/workspaces/${workspaceId}`;
+}
+
+export async function machineWorkspace(request: Request): Promise<string | undefined> {
+  const db = readDatabaseConfig(process.env);
+  const config = liveEnvSchema.safeParse(process.env);
+  const signer = createIdentityVerifier(process.env);
+  if (db.kind !== "present" || !config.success || !signer.ok) return undefined;
+  const token = readBearerToken({ http: { req: request } });
+  const result = verifyToken(token, signer.verifier, Date.now());
+  if (!result.ok || !config.data.MCPSHIELD_IDENTITY_TRUSTED_ISSUERS.includes(result.claims.iss))
+    return undefined;
+  const prefix = workspaceAudience(config.data.MCPSHIELD_IDENTITY_AUDIENCE, "");
+  if (!result.claims.aud.startsWith(prefix)) return undefined;
+  const id = slugSchema.safeParse(result.claims.aud.slice(prefix.length));
+  if (!id.success) return undefined;
+  const [row] = await sharedDatabase(db.value, id.data)
+    .select({ status: workspaces.status })
+    .from(workspaces)
+    .where(eq(workspaces.id, id.data))
+    .limit(1);
+  return row?.status === "active" ? id.data : undefined;
+}
 
 const liveEnvSchema = z.object({
   MCPSHIELD_IDENTITY_AUDIENCE: z
@@ -99,6 +129,7 @@ export type LiveServerUnavailable =
   | "policy_lift_failed"
   | "policy_lowering_failed"
   | "policy_compile_failed"
+  | "policy_unapproved"
   | "policy_mismatch"
   | "manifest_build_failed"
   | "manifest_seal_failed"
@@ -171,6 +202,7 @@ export type LiveServerResult =
   | { readonly ok: false; readonly code: LiveServerUnavailable };
 
 export type LiveServerOverrides = {
+  readonly policy?: BuiltPolicy & { readonly requirement: string };
   readonly source?: EnvSource;
   /** Identity derives `requestContext.hour` from this; injected so a test does not drift. */
   readonly identityNow?: IdentityClock;
@@ -341,7 +373,9 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
     return { ok: false, code: "evidence_invalid" };
   }
 
-  const built = await buildPolicy(VOCABULARY);
+  const built = overrides.policy
+    ? { ok: true as const, policy: overrides.policy }
+    : await buildPolicy(VOCABULARY);
   if (!built.ok) {
     return { ok: false, code: built.code };
   }
@@ -368,7 +402,7 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
 
   const identity = createIdentityPrincipalResolver({
     verifier: identityVerifier.verifier,
-    expectedAudience: config.MCPSHIELD_IDENTITY_AUDIENCE,
+    expectedAudience: workspaceAudience(config.MCPSHIELD_IDENTITY_AUDIENCE, currentWorkspace()),
     trustedIssuers: config.MCPSHIELD_IDENTITY_TRUSTED_ISSUERS,
     ...(overrides.identityNow === undefined ? {} : { now: overrides.identityNow }),
   });
@@ -378,7 +412,7 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
     extractContext: readRequestProvenance,
   });
 
-  const db = sharedDatabase(database.value);
+  const db = sharedDatabase(database.value, currentWorkspace());
   const metrics = createInMemoryMetricsSink();
 
   // The Cedar PDP lives in its own thread for the life of the process: a trap, a hang or a crash
@@ -448,7 +482,7 @@ async function compose(overrides: LiveServerOverrides): Promise<LiveServerResult
         resilience: true,
       }),
       evidence: Object.freeze({
-        requirement: SAMPLE_REQUIREMENT,
+        requirement: overrides.policy?.requirement ?? SAMPLE_REQUIREMENT,
         ir: policy.ir,
         bundle: policy.bundle,
         manifest,
@@ -529,6 +563,7 @@ export function readRequestProvenance(transportContext: unknown): RequestProvena
 // --- Process singleton --------------------------------------------------------------------------
 
 type LiveServerStore = {
+  version: bigint;
   instance: Promise<LiveServerResult> | undefined;
   settled: LiveMcpServer | undefined;
   settledFailure: LiveServerUnavailable | undefined;
@@ -541,27 +576,73 @@ type LiveServerStore = {
  * endpoint started a second PDP worker and a second checkpoint writer beside the page's. The store
  * lives on `globalThis` under one key (see `process-state.ts`), so every copy finds the same one.
  */
-const store = processState<LiveServerStore>("live-mcp-server", () => ({
-  instance: undefined,
-  settled: undefined,
-  settledFailure: undefined,
-}));
+const getStore = () =>
+  workspaceState<LiveServerStore>("live-mcp-server", () => ({
+    version: -1n,
+    instance: undefined,
+    settled: undefined,
+    settledFailure: undefined,
+  }));
 
 /**
  * The composition for this process, built once. A failure is remembered too: a deployment whose
  * key is malformed must not retry the whole build on every request, and it must not start a second
  * worker while the first one is still starting.
  */
-export function getLiveMcpServer(): Promise<LiveServerResult> {
-  store.instance ??= createLiveMcpServer().then((result) => {
-    if (result.ok) {
-      store.settled = result.live;
-    } else {
-      store.settledFailure = result.code;
+export async function getLiveMcpServer(): Promise<LiveServerResult> {
+  const store = getStore();
+  const config = readDatabaseConfig(process.env);
+  if (config.kind !== "present") {
+    store.settledFailure = config.kind === "absent" ? "database_absent" : "database_invalid";
+    return { ok: false, code: store.settledFailure };
+  }
+  try {
+    const db = sharedDatabase(config.value, currentWorkspace());
+    const [row] = await db
+      .select()
+      .from(policyVersions)
+      .where(isNotNull(policyVersions.approverSub))
+      .orderBy(desc(policyVersions.versionNumber))
+      .limit(1);
+    if (!row) {
+      store.settledFailure = "policy_unapproved";
+      return { ok: false, code: "policy_unapproved" };
     }
-    return result;
-  });
-  return store.instance;
+    if (store.instance && store.version >= row.versionNumber) return await store.instance;
+    const verifier = createEd25519Verifier(process.env);
+    const envelope = envelopeOf(row);
+    const ir = validateIR(row.policyIr);
+    if (
+      !verifier.ok ||
+      !envelope ||
+      !verifyPolicyVersion(envelope, { verifier: verifier.verifier }).valid ||
+      !ir.ok ||
+      contentId("ir", ir.ir) !== `ir-${row.irHash}`
+    )
+      return { ok: false, code: "policy_mismatch" };
+    const lowered = cedarLowering.lower(ir.ir);
+    if (!lowered.ok || canonicalDigest(lowered.output) !== row.bundleDigest)
+      return { ok: false, code: "policy_mismatch" };
+    const previous = store.instance;
+    store.version = row.versionNumber;
+    store.settled = undefined;
+    store.settledFailure = undefined;
+    store.instance = (async () => {
+      const prior = await previous;
+      if (prior?.ok) await prior.live.close();
+      const result = await createLiveMcpServer({
+        policy: { ir: ir.ir, bundle: lowered.output, requirement: row.requirementText },
+      });
+      if (store.version === row.versionNumber) {
+        if (result.ok) store.settled = result.live;
+        else store.settledFailure = result.code;
+      }
+      return result;
+    })();
+    return await store.instance;
+  } catch {
+    return { ok: false, code: "composition_failed" };
+  }
 }
 
 /**
@@ -573,6 +654,7 @@ export function getLiveMcpServer(): Promise<LiveServerResult> {
  * what it knows and claims nothing about what it does not.
  */
 export function getLiveServerSnapshot(): LiveMcpServer | undefined {
+  const store = getStore();
   return store.settled;
 }
 
@@ -591,7 +673,7 @@ export type LiveServerOutcome =
   | { readonly kind: "building" };
 
 export function getLiveServerOutcome(): LiveServerOutcome {
-  const { settled, settledFailure } = store;
+  const { settled, settledFailure } = getStore();
   if (settled !== undefined) {
     return { kind: "running", live: settled };
   }

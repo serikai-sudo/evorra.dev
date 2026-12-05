@@ -88,8 +88,11 @@ export type PolicyRegisterPort = {
   }) => Promise<void>;
 };
 
-export function postgresPolicyRegister(databaseUrl: string): PolicyRegisterPort {
-  const db = sharedDatabase(databaseUrl);
+export function postgresPolicyRegister(
+  databaseUrl: string,
+  workspaceId: string,
+): PolicyRegisterPort {
+  const db = sharedDatabase(databaseUrl, workspaceId);
   return {
     propose: (input) => proposePolicyVersion(db, input),
     recordProposal: async (input) => {
@@ -113,7 +116,7 @@ export type ProposerDeps = {
   /** The real compile-and-attack run. Never the result the browser reported. */
   readonly check: (formData: FormData) => Promise<CheckState>;
   readonly parseRequirement: (formData: FormData) => string | undefined;
-  readonly openRegister?: (databaseUrl: string) => PolicyRegisterPort;
+  readonly openRegister?: (databaseUrl: string, workspaceId: string) => PolicyRegisterPort;
   /** One JSON line when the audit chain refused the entry; the error text is not in it. */
   readonly warn?: (line: string) => void;
 };
@@ -157,12 +160,16 @@ export function createPolicyProposer(deps: ProposerDeps): PolicyProposer {
     }
     const artifacts = checked.artifacts;
 
-    const register = (deps.openRegister ?? postgresPolicyRegister)(deps.database.value);
+    const register = (deps.openRegister ?? postgresPolicyRegister)(
+      deps.database.value,
+      author.workspaceId,
+    );
     const written = await register.propose({
       requirementText,
       irHash: artifacts.irHash,
       bundleDigest: artifacts.bundleDigest,
       authorSub: author.sub,
+      ...(artifacts.policyIr ? { policyIr: artifacts.policyIr } : {}),
     });
     if (!written.ok) {
       switch (written.code) {

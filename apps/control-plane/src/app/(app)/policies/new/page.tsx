@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { SourceBadge } from "@mcpshield/ui/components/badge";
 import { Card } from "@mcpshield/ui/components/card";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
@@ -122,7 +123,7 @@ function VocabularyPanel({ vocabulary }: { readonly vocabulary: Vocabulary }): J
   );
 }
 
-export default async function NewPolicyPage(): Promise<JSX.Element> {
+async function NewPolicyPage(): Promise<JSX.Element> {
   const state = await readSession();
   // A reviewer has no business on a screen whose only purpose is to change the register. The
   // layout already keeps the link out of their navigation; this keeps the URL out of their reach,
@@ -151,3 +152,5 @@ export default async function NewPolicyPage(): Promise<JSX.Element> {
     </>
   );
 }
+
+export default workspacePage(NewPolicyPage);

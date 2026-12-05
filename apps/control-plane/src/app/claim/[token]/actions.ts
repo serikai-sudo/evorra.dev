@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { readDatabaseConfig } from "@/env";
 import { sharedDatabase } from "@/lib/backend";
 import type { ClaimRefusal, ClaimState } from "@/lib/claim-view";
-import { claimInvite } from "@/lib/invite-link";
+import { readOperatorIdentity } from "@/lib/session";
+import { claimInvite, workspaceForInvite } from "@/lib/invite-link";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { createRateLimiter, LOGIN_LIMIT } from "@/lib/rate-limit";
 
@@ -66,9 +67,13 @@ export async function claimAccount(_previous: ClaimState, form: FormData): Promi
   if (!auth.ok || database.kind !== "present") {
     return refused("unavailable");
   }
+  const workspace = await workspaceForInvite(sharedDatabase(database.value), form.get("token"));
+  if (!workspace) return refused("invalid_or_expired");
+  const identity = await readOperatorIdentity();
   const outcome = await claimInvite(
     {
-      db: sharedDatabase(database.value),
+      db: sharedDatabase(database.value, workspace),
+      ...(identity ? { authenticatedSub: identity.sub } : {}),
       clock: Date.now,
       verifier: auth.verifier,
       secrets: auth.secrets,
@@ -85,5 +90,5 @@ export async function claimAccount(_previous: ClaimState, form: FormData): Promi
   }
   // Outside any try: `redirect` works by throwing. The account exists and the link is spent, so
   // the only thing left is to send them to the door with the credentials they just chose.
-  redirect("/signin?claimed=1");
+  redirect(identity ? "/signin/workspaces" : "/signin?claimed=1");
 }

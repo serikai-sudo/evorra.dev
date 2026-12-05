@@ -1,4 +1,4 @@
-import { check, foreignKey, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { check, foreignKey, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 
 import { agents } from "./agents";
 import { idShape, msPrecision, msTimestamp, oneOf, safeText } from "./agent-columns";
@@ -18,7 +18,7 @@ import { workspaces } from "./workspaces";
 export const conversations = pgTable(
   "conversations",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
@@ -30,7 +30,7 @@ export const conversations = pgTable(
   },
   (table) => [
     // The target of every child's composite foreign key (`inbox_events`, `tool_runs`, `outbox`).
-    unique("conversations_workspace_id_key").on(table.workspaceId, table.id),
+    primaryKey({ name: "conversations_workspace_id_pk", columns: [table.workspaceId, table.id] }),
     // Composite: a conversation cannot be handled by an agent in another workspace.
     foreignKey({
       name: "conversations_agent_fk",
@@ -43,7 +43,7 @@ export const conversations = pgTable(
     check("conversations_state_known", oneOf(table.state, ["active", "handoff", "closed"])),
     msPrecision("conversations_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type ConversationRow = typeof conversations.$inferSelect;
 export type NewConversationRow = typeof conversations.$inferInsert;

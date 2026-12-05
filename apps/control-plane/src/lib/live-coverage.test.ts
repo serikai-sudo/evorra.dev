@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { domainCoverage, liftToIR } from "@mcpshield/security-ir";
 import { describe, expect, it } from "vitest";
 
@@ -101,3 +103,5 @@ describe("live attestations", () => {
     }
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

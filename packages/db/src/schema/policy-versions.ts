@@ -1,7 +1,20 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, customType, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import {
+  unique,
+  foreignKey,
+  bigint,
+  check,
+  customType,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
 
 import { operatorAccounts } from "./operator-accounts";
+
+import { workspaceColumn } from "./workspace-access";
+import { operatorMemberships } from "./operator-memberships";
 
 /** `bytea` <-> `Uint8Array`, as in `audit-events.ts` (its copy is module-private there). */
 const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
@@ -29,10 +42,12 @@ const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
 export const policyVersions = pgTable(
   "policy_versions",
   {
-    versionNumber: bigint("version_number", { mode: "bigint" }).primaryKey(),
+    workspaceId: workspaceColumn(),
+    versionNumber: bigint("version_number", { mode: "bigint" }).notNull(),
     /** The operator's own words, as submitted; the signature covers its SHA-256. */
     requirementText: text("requirement_text").notNull(),
     /** `contentId("ir", ir)`: 32 hex digits. */
+    policyIr: jsonb("policy_ir"),
     irHash: text("ir_hash").notNull(),
     /** SHA-256 over the canonical JSON of the compiled Cedar bundle: 64 hex digits. */
     bundleDigest: text("bundle_digest").notNull(),
@@ -52,6 +67,19 @@ export const policyVersions = pgTable(
       .default(sql`date_trunc('milliseconds', now())`),
   },
   (table) => [
+    foreignKey({
+      name: "policy_versions_authorSub_member_fk",
+      columns: [table.workspaceId, table.authorSub],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
+    foreignKey({
+      name: "policy_versions_approverSub_member_fk",
+      columns: [table.workspaceId, table.approverSub],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
+    unique("policy_versions_workspace_sequence")
+      .on(table.workspaceId, table.versionNumber)
+      .nullsNotDistinct(),
     check("policy_versions_version_number_positive", sql`${table.versionNumber} >= 1`),
     check(
       "policy_versions_requirement_length",
@@ -90,7 +118,7 @@ export const policyVersions = pgTable(
       sql`${table.createdAt} = date_trunc('milliseconds', ${table.createdAt})`,
     ),
   ],
-);
+).enableRLS();
 
 export type PolicyVersionRow = typeof policyVersions.$inferSelect;
 export type NewPolicyVersionRow = typeof policyVersions.$inferInsert;

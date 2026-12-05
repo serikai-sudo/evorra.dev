@@ -1,5 +1,7 @@
 "use server";
 
+import { inWorkspace } from "@/lib/workspace-context";
+import { readSession } from "@/lib/session";
 import { getBackend, type AuditVerifyState } from "@/lib/backend";
 
 /**
@@ -7,5 +9,7 @@ import { getBackend, type AuditVerifyState } from "@/lib/backend";
  * Takes no input: the previous state and all form fields are ignored.
  */
 export async function verifyAuditLog(): Promise<AuditVerifyState> {
-  return getBackend().verifyAudit();
+  const state = await readSession();
+  if (state.kind !== "signed_in") return { status: "unavailable" };
+  return inWorkspace(state.session.workspaceId, () => getBackend().verifyAudit());
 }

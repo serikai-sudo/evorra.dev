@@ -25,7 +25,7 @@ import { attestationsOf } from "./live-coverage";
 import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
 import { bareIrHash } from "./policies";
 import { readSignedPolicyVersion } from "./policy-register";
-import { processState } from "./process-state";
+import { workspaceState } from "./workspace-context";
 
 /**
  * The live deployment's Evidence Passport, version 2: one signed file carrying the requirement,
@@ -185,11 +185,12 @@ type PassportStore = {
 // Process-wide, not module-wide: the "Build the report" action and the screen that shows the
 // document are compiled into different webpack layers, each with its own copy of this module
 // (see `process-state.ts`).
-const store = processState<PassportStore>("live-passport", () => ({
-  inFlight: undefined,
-  built: undefined,
-  lastFailure: undefined,
-}));
+const getStore = () =>
+  workspaceState<PassportStore>("live-passport", () => ({
+    inFlight: undefined,
+    built: undefined,
+    lastFailure: undefined,
+  }));
 
 export type BuiltPassport = {
   readonly passport: PassportV2;
@@ -217,7 +218,7 @@ export type PassportState =
  * `getLiveServerOutcome()`. A screen calls this and never the build.
  */
 export function getLivePassportSnapshot(): PassportState {
-  const { inFlight, built, lastFailure } = store;
+  const { inFlight, built, lastFailure } = getStore();
   if (built !== undefined) {
     return {
       kind: "built",
@@ -233,6 +234,7 @@ export function getLivePassportSnapshot(): PassportState {
 
 /** Forgets what this process built. Only a test needs it; nothing in a deployment calls it. */
 export function resetLivePassport(): void {
+  const store = getStore();
   store.inFlight = undefined;
   store.built = undefined;
   store.lastFailure = undefined;
@@ -251,6 +253,7 @@ export async function buildLivePassport(
   deps: LivePassportDeps = {},
   options: { readonly force?: boolean } = {},
 ): Promise<LivePassportResult> {
+  const store = getStore();
   if (options.force !== true && store.built !== undefined) {
     return { ok: true, passport: store.built.passport };
   }
@@ -267,6 +270,7 @@ export async function buildLivePassport(
 }
 
 async function startBuild(deps: LivePassportDeps): Promise<LivePassportResult> {
+  const store = getStore();
   try {
     const result = await build(deps);
     if (!result.ok) {
@@ -359,6 +363,7 @@ async function build(deps: LivePassportDeps): Promise<LivePassportResult> {
 export function exportLivePassport():
   | { readonly ok: true; readonly body: string }
   | { readonly ok: false; readonly code: PassportUnavailable } {
+  const store = getStore();
   return store.built === undefined
     ? { ok: false, code: "unavailable" }
     : { ok: true, body: store.built.body };

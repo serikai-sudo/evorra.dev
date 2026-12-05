@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { generateKeyPairSync } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
@@ -331,3 +333,5 @@ describe("the deadlines of the two layers", () => {
     expect(AGENT_CALL_BUDGET_MS).toBeLessThan(RUNTIME_DEFAULTS.messageDeadlineMs);
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

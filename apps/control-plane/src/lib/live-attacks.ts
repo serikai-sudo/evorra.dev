@@ -12,7 +12,7 @@ import {
 import { sampleTarget } from "./compile";
 import { VOCABULARY, type Vocabulary } from "./fixtures";
 import { getLiveMcpServer, type LiveMcpServer } from "./mcp-server";
-import { processState } from "./process-state";
+import { workspaceState } from "./workspace-context";
 
 /**
  * The twenty-attack run the Attacks tab shows: the real security gate against the real composition
@@ -85,18 +85,19 @@ type RunStore = {
  * page that shows it are compiled into different webpack layers, each with its own copy of this
  * module, so a `let` here would be two variables (see `process-state.ts`).
  */
-const store = processState<RunStore>("live-attacks", () => ({
-  inFlight: undefined,
-  ran: undefined,
-  lastFailure: undefined,
-}));
+const getStore = () =>
+  workspaceState<RunStore>("live-attacks", () => ({
+    inFlight: undefined,
+    ran: undefined,
+    lastFailure: undefined,
+  }));
 
 /**
  * What this process has to show, free of charge: a store read, like `getLivePassportSnapshot()`.
  * The tab calls this and never the run.
  */
 export function getLiveAttacksSnapshot(): AttackRunState {
-  const { inFlight, ran, lastFailure } = store;
+  const { inFlight, ran, lastFailure } = getStore();
   if (ran !== undefined) {
     return {
       kind: "ran",
@@ -112,6 +113,7 @@ export function getLiveAttacksSnapshot(): AttackRunState {
 
 /** Forgets what this process ran. Only a test needs it; nothing in a deployment calls it. */
 export function resetLiveAttacks(): void {
+  const store = getStore();
   store.inFlight = undefined;
   store.ran = undefined;
   store.lastFailure = undefined;
@@ -178,6 +180,7 @@ export async function runLiveAttacks(
   deps: AttackRunDeps = {},
   options: { readonly force?: boolean } = {},
 ): Promise<AttackRunResult> {
+  const store = getStore();
   if (options.force !== true && store.ran !== undefined) {
     return { ok: true, record: store.ran };
   }
@@ -194,6 +197,7 @@ export async function runLiveAttacks(
 }
 
 async function startRun(deps: AttackRunDeps): Promise<AttackRunResult> {
+  const store = getStore();
   try {
     const result = await run(deps);
     if (!result.ok) {

@@ -1,4 +1,10 @@
-import { operatorAccounts, policyVersions, type Database } from "@mcpshield/db";
+import {
+  operatorAccounts,
+  operatorMemberships,
+  policyVersions,
+  type Database,
+  type DatabaseTransaction,
+} from "@mcpshield/db";
 import {
   verifyPolicyVersion,
   type PolicyVersionInput,
@@ -9,6 +15,7 @@ import {
   canonicalDigest,
   decodePolicyVersionSignature,
   type SignedPolicyVersion,
+  type SecurityPolicyIR,
 } from "@mcpshield/security-ir";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 
@@ -34,6 +41,7 @@ const TIMEOUT_MS = 5_000;
 const MAX_VERSION = Number.MAX_SAFE_INTEGER;
 
 export type ProposeInput = {
+  readonly policyIr?: SecurityPolicyIR;
   readonly requirementText: string;
   /** 32 hex digits, as the column stores it: `ir-` has already been stripped. */
   readonly irHash: string;
@@ -74,6 +82,23 @@ function invalid(input: ProposeInput): boolean {
   );
 }
 
+async function activePolicyOperator(tx: DatabaseTransaction, sub: string): Promise<boolean> {
+  const [member] = await tx
+    .select({ sub: operatorMemberships.sub })
+    .from(operatorMemberships)
+    .innerJoin(operatorAccounts, eq(operatorAccounts.sub, operatorMemberships.sub))
+    .where(
+      and(
+        eq(operatorMemberships.sub, sub),
+        eq(operatorMemberships.active, true),
+        eq(operatorAccounts.active, true),
+        sql`${operatorMemberships.roles} ?| array['admin','operator']`,
+      ),
+    )
+    .for("share", { of: operatorMemberships });
+  return member !== undefined;
+}
+
 /**
  * Appends a pending version and answers its number.
  *
@@ -103,6 +128,7 @@ export async function proposePolicyVersion(
         await tx.execute(sql`SET LOCAL lock_timeout = ${timeout}`);
         await tx.execute(sql`SET LOCAL statement_timeout = ${timeout}`);
         await tx.execute(sql`LOCK TABLE ${policyVersions} IN EXCLUSIVE MODE`);
+        if (!(await activePolicyOperator(tx, input.authorSub))) return undefined;
         const [last] = await tx
           .select({ versionNumber: policyVersions.versionNumber })
           .from(policyVersions)
@@ -118,6 +144,7 @@ export async function proposePolicyVersion(
           irHash: input.irHash,
           bundleDigest: input.bundleDigest,
           authorSub: input.authorSub,
+          policyIr: input.policyIr,
           // The four approval columns stay NULL together: this version is proposed, not approved,
           // and the database refuses any half of that pair on its own.
         });
@@ -125,6 +152,7 @@ export async function proposePolicyVersion(
       },
       { isolationLevel: "serializable" },
     );
+    if (versionNumber === undefined) return { ok: false, code: "rejected" };
     return { ok: true, versionNumber };
   } catch (error) {
     return { ok: false, code: failureCode(error) };
@@ -237,20 +265,7 @@ export async function approvePolicyVersion(
           return { ok: false, code: "self_approval" };
         }
 
-        // The approver as the register knows them, now, under the same lock.
-        //
-        // A session is an operator token that carries its roles for fifteen minutes and never
-        // looks at `operator_accounts`, so an operator deactivated a minute ago still holds a
-        // token that says `operator`. Before this writer existed that cost nothing; an approval
-        // is a signed statement that this person agreed, and it must not name somebody the bank
-        // has just withdrawn. The foreign key would catch an address that was never there; only
-        // this catches one that was.
-        const actors = await tx
-          .select({ active: operatorAccounts.active })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, input.approverSub))
-          .limit(1);
-        if (actors[0]?.active !== true) {
+        if (!(await activePolicyOperator(tx, input.approverSub))) {
           return { ok: false, code: "approver_inactive" };
         }
 
@@ -372,7 +387,7 @@ export async function readSignedPolicyVersion(
 }
 
 /** One row as the signed envelope, or nothing when the row cannot make one. */
-function envelopeOf(row: {
+export function envelopeOf(row: {
   readonly versionNumber: bigint;
   readonly requirementText: string;
   readonly irHash: string;

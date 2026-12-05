@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
@@ -53,7 +54,7 @@ function deployedPolicy(): DeployedPolicy | undefined {
   return irHash === undefined ? undefined : { irHash, serverLabel: LIVE_SERVER_ID };
 }
 
-export default async function PoliciesPage(): Promise<JSX.Element> {
+async function PoliciesPage(): Promise<JSX.Element> {
   const state = await readSession();
   const session = state.kind === "signed_in" ? state.session : undefined;
   const mayWrite = session !== undefined && hasRole(session, "operator");
@@ -213,3 +214,5 @@ function Register({ policies }: { readonly policies: readonly PolicySummary[] })
     </>
   );
 }
+
+export default workspacePage(PoliciesPage);

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
 import { AppShell, type NavEntry, type ShellOperator } from "@/components/app-shell";
-import { hasRole, readSession } from "@/lib/session";
+import { hasRole, readOperatorIdentity, readSession } from "@/lib/session";
 import type { OperatorRoleName } from "@mcpshield/ui/components/role-chip";
 
 /**
@@ -37,6 +37,7 @@ export default async function AppLayout({
 }: Readonly<{ children: ReactNode }>): Promise<JSX.Element> {
   const state = await readSession();
   if (state.kind !== "signed_in") {
+    if (await readOperatorIdentity()) redirect("/signin/workspaces");
     redirect("/signin");
   }
   const session = state.session;
@@ -47,7 +48,11 @@ export default async function AppLayout({
     href,
   }));
 
-  const operator: ShellOperator = { email: session.email, role: session.role };
+  const operator: ShellOperator = {
+    email: session.email,
+    role: session.role,
+    workspaceName: session.workspaceName,
+  };
 
   return (
     <AppShell nav={nav} operator={operator}>

@@ -3,11 +3,13 @@ import {
   auditEvents,
   createDatabase,
   operatorAccounts,
+  operatorMemberships,
+  workspaces,
   roleChangeProposals,
   type Database,
 } from "@mcpshield/db";
 import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -99,8 +101,11 @@ async function asAdmin(statement: string): Promise<void> {
   }
 }
 
-async function withRegister<T>(run: (db: Database) => Promise<T>): Promise<T> {
-  const handle = createDatabase(required("E2E_DATABASE_URL"));
+async function withRegister<T>(
+  run: (db: Database) => Promise<T>,
+  workspaceId?: string,
+): Promise<T> {
+  const handle = createDatabase(required("E2E_DATABASE_URL"), workspaceId);
   try {
     return await run(handle.db);
   } finally {
@@ -126,6 +131,11 @@ export async function createRegister(): Promise<void> {
         seedRow(OPERATOR_SUB, OPERATOR_PASSWORD, OPERATOR_SEED, "operator"),
         seedRow(ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED, "admin"),
       ]);
+    await db.insert(workspaces).values({ id: "bank", name: "Test Bank" });
+    await db.insert(operatorMemberships).values([
+      { workspaceId: "bank", sub: OPERATOR_SUB, roles: ["operator"] },
+      { workspaceId: "bank", sub: ADMIN_SUB, roles: ["admin"] },
+    ]);
   });
 }
 
@@ -135,6 +145,9 @@ export async function seedSecondAdmin(): Promise<void> {
     await db
       .insert(operatorAccounts)
       .values(seedRow(SECOND_ADMIN_SUB, SECOND_ADMIN_PASSWORD, SECOND_ADMIN_SEED, "admin"));
+    await db
+      .insert(operatorMemberships)
+      .values({ workspaceId: "bank", sub: SECOND_ADMIN_SUB, roles: ["admin"] });
   });
 }
 
@@ -200,7 +213,7 @@ function seedRow(
  * and the verdict of the real verifier over the whole thing. Nothing of the payload comes back —
  * a test that needed a value out of it would be reading what the trail deliberately digests.
  */
-export async function auditTrail(): Promise<{
+export async function auditTrail(workspaceId = "bank"): Promise<{
   readonly types: readonly string[];
   readonly valid: boolean;
 }> {
@@ -211,7 +224,7 @@ export async function auditTrail(): Promise<{
       .orderBy(asc(auditEvents.sequenceNumber));
     const report = await verifyAuditChain({ db, timeoutMs: 30_000 });
     return { types: rows.map((row) => row.eventType), valid: report.valid };
-  });
+  }, workspaceId);
 }
 
 export async function dropRegister(): Promise<void> {
@@ -253,5 +266,24 @@ export async function registerRow(sub: string): Promise<RegisterRow | undefined>
       roles: row.roles,
       active: row.active,
     };
+  });
+}
+
+export async function memberRow(sub: string) {
+  return withRegister(async (db) => {
+    const [member] = await db
+      .select({ roles: operatorMemberships.roles, active: operatorMemberships.active })
+      .from(operatorMemberships)
+      .where(and(eq(operatorMemberships.workspaceId, "bank"), eq(operatorMemberships.sub, sub)));
+    return member;
+  });
+}
+
+export async function grantSecondWorkspace(sub: string) {
+  return withRegister(async (db) => {
+    await db.insert(workspaces).values({ id: "second", name: "Second company" });
+    await db
+      .insert(operatorMemberships)
+      .values({ workspaceId: "second", sub, roles: ["reviewer"] });
   });
 }

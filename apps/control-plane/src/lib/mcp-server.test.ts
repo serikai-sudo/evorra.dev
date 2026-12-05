@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { generateKeyPairSync } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
@@ -175,3 +177,5 @@ describe("the transport readers", () => {
     }
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

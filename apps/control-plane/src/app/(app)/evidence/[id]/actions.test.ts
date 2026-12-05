@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { describe, expect, it } from "vitest";
 
 import { getLivePassportSnapshot, resetLivePassport } from "@/lib/live-passport";
@@ -25,3 +27,5 @@ describe("the build action", () => {
     expect(getLivePassportSnapshot()).toEqual({ kind: "none" });
   }, 30_000);
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

@@ -3,7 +3,8 @@ import {
   createOperatorAuditWriter,
   type OperatorOutcome,
 } from "@mcpshield/audit";
-import type { Database } from "@mcpshield/db";
+import { sharedDatabase } from "./backend";
+import { listWorkspaceAccess } from "./workspace-access";
 
 /**
  * Operator actions go into the same hash chain as an agent's tool calls, in the order they
@@ -25,11 +26,23 @@ export type LoginOutcome = Extract<
  * failure is reported on stderr as one line with a code and no values.
  */
 export async function recordLogin(
-  db: Database,
+  databaseUrl: string,
   operatorSub: string,
   outcome: LoginOutcome,
+  selectedWorkspace?: string,
 ): Promise<void> {
   try {
+    const access = await listWorkspaceAccess(
+      sharedDatabase(databaseUrl),
+      operatorSub,
+      selectedWorkspace,
+    );
+    const [workspace] = access;
+    if (access.length !== 1 || !workspace) {
+      process.stderr.write(`${JSON.stringify({ authentication: outcome })}\n`);
+      return;
+    }
+    const db = sharedDatabase(databaseUrl, workspace.workspaceId);
     const writer = createOperatorAuditWriter({ db, timeoutMs: 5_000 });
     await writer.record(buildOperatorEvent({ kind: "operator_login", operatorSub, outcome }));
   } catch {

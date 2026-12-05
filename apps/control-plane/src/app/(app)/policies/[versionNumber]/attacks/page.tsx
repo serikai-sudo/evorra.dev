@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Alert } from "@mcpshield/ui/components/alert";
 import { Card } from "@mcpshield/ui/components/card";
 import type { Metadata } from "next";
@@ -25,7 +26,7 @@ export const metadata: Metadata = { title: "Policy version · Attacks" };
  * sits under. When the two differ the page says so above the results and invents nothing for the
  * version in view: there is no per-version run, and a number that nothing produced would be a claim.
  */
-export default async function AttacksPage({
+async function AttacksPage({
   params,
 }: {
   readonly params: VersionParams;
@@ -150,3 +151,5 @@ function Body({
     }
   }
 }
+
+export default workspacePage(AttacksPage);

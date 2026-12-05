@@ -31,9 +31,9 @@ function requestOf(headers: Record<string, string> = {}): Request {
 }
 
 describe("the MCP route", () => {
-  it("answers 503 when there is no live server, with no body at all", async () => {
+  it("requires a workspace-bound bearer token", async () => {
     const response = await POST(requestOf());
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(403);
     expect(await response.text()).toBe("");
   });
 
@@ -49,8 +49,8 @@ describe("the MCP route", () => {
       expect(response.status, JSON.stringify(headers)).toBe(403);
     }
     // The port is not part of the check, so the loopback server's own host passes it.
-    expect((await POST(requestOf({ host: "127.0.0.1:3000" }))).status).toBe(503);
-    expect((await POST(requestOf({ host: "localhost:3000" }))).status).toBe(503);
+    expect((await POST(requestOf({ host: "127.0.0.1:3000" }))).status).toBe(403);
+    expect((await POST(requestOf({ host: "localhost:3000" }))).status).toBe(403);
   });
 
   it("serves no method but POST", () => {
@@ -83,12 +83,10 @@ describe("the MCP route", () => {
 });
 
 describe("the metrics route", () => {
-  it("answers 503 with a comment, not a zero", async () => {
+  it("requires a workspace to read metrics", async () => {
     const response = await metrics();
-    // A zero would read as "nothing happened" when in fact nothing is running.
-    expect(response.status).toBe(503);
-    expect(await response.text()).toBe("# evorra metrics unavailable\n");
-    expect(response.headers.get("content-type")).toBe("text/plain; version=0.0.4; charset=utf-8");
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("");
   });
 
   it("names no variable and no counter it cannot serve", async () => {
@@ -105,12 +103,9 @@ describe("the metrics route", () => {
 });
 
 describe("the evidence route", () => {
-  it("answers 503 with no body when there is nothing to describe", async () => {
-    // Synchronous since phase 6: it serves the document this process holds and never produces
-    // one, because producing a passport runs the attack corpus and this route has no
-    // authentication of its own.
-    const response = evidence();
-    expect(response.status).toBe(503);
+  it("requires a workspace to download evidence", async () => {
+    const response = await evidence();
+    expect(response.status).toBe(403);
     expect(await response.text()).toBe("");
     expect(response.headers.get("retry-after")).toBeNull();
   });
@@ -128,7 +123,7 @@ describe("the evidence route", () => {
   });
 
   it("names neither the variable at fault nor the policy", async () => {
-    const response = evidence();
+    const response = await evidence();
     const serialised = `${await response.text()}${JSON.stringify([...response.headers])}`;
     for (const literal of ["DATABASE_URL", "MCPSHIELD", "postgres", "credit-dossier-read"]) {
       expect(serialised, literal).not.toContain(literal);

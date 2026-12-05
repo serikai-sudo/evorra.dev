@@ -5,7 +5,8 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 
-import { getLiveMcpServer } from "@/lib/mcp-server";
+import { inWorkspace } from "@/lib/workspace-context";
+import { getLiveMcpServer, machineWorkspace } from "@/lib/mcp-server";
 
 /**
  * The MCP endpoint: the first place in this product where a real `tools/call` reaches a real
@@ -35,6 +36,12 @@ export async function POST(request: Request): Promise<Response> {
     return refused;
   }
 
+  const workspace = await machineWorkspace(request);
+  if (!workspace) return new Response(null, { status: 403 });
+  return inWorkspace(workspace, () => serve(request));
+}
+
+async function serve(request: Request): Promise<Response> {
   const result = await getLiveMcpServer();
   if (!result.ok) {
     // Fail closed, and say nothing about which variable is missing.

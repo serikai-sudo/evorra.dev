@@ -1,5 +1,6 @@
 "use server";
 
+import { inWorkspace } from "@/lib/workspace-context";
 import { revalidatePath } from "next/cache";
 
 import { runLiveAttacks } from "@/lib/live-attacks";
@@ -27,10 +28,11 @@ export type RunState =
  * where re-running the corpus is what the operator wants. Every other reader gets the kept one.
  */
 export async function runAttacks(): Promise<RunState> {
-  if ((await policyAuthor(readSession)) === undefined) {
+  const author = await policyAuthor(readSession);
+  if (!author) {
     return { status: "forbidden" };
   }
-  const result = await runLiveAttacks({}, { force: true });
+  const result = await inWorkspace(author.workspaceId, () => runLiveAttacks({}, { force: true }));
   // Without this the tab keeps the tree it rendered before the press: the action state changes and
   // nothing else does, so an operator who just ran the attacks would still read "no run yet" until
   // they reloaded by hand. The run lives in a module variable, which no cache tag covers, so the

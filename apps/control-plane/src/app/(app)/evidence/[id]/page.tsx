@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { verifyPassport, type VerifyReport } from "@mcpshield/evidence";
 import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
@@ -49,7 +50,7 @@ export const dynamic = "force-dynamic";
  * Verifying one, by contrast, needs no Cedar and no database and costs tens of milliseconds, so it
  * happens here, every time, and the slab shows a check that actually ran.
  */
-export default async function EvidencePage({
+async function EvidencePage({
   params,
 }: {
   readonly params: Promise<{ readonly id: string }>;
@@ -562,3 +563,5 @@ function KeySeparately(): JSX.Element {
     </Card>
   );
 }
+
+export default workspacePage(EvidencePage);

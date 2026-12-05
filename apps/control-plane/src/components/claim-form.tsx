@@ -164,3 +164,18 @@ export function ClaimForm({
     </form>
   );
 }
+
+export function ExistingInviteForm({ token }: { readonly token: string }): JSX.Element {
+  const [state, action, pending] = useActionState(claimAccount, CLAIM_IDLE);
+  return (
+    <form action={action} className="flex flex-col items-start gap-4">
+      <input type="hidden" name="token" value={token} />
+      {state.status === "refused" ? (
+        <Alert tone={CLAIM_TONE[state.code]}>{CLAIM_TEXT[state.code]}</Alert>
+      ) : null}
+      <Button type="submit" loading={pending}>
+        Accept invitation
+      </Button>
+    </form>
+  );
+}

@@ -37,6 +37,7 @@ export type NavEntry = {
 };
 
 export type ShellOperator = {
+  readonly workspaceName?: string;
   readonly email: string;
   readonly role: OperatorRoleName;
 };
@@ -204,6 +205,14 @@ export function AppShell({
             </Link>
           ) : (
             <>
+              {operator.workspaceName ? (
+                <Link
+                  href="/signin/workspaces"
+                  className="mb-3 block truncate text-sm font-medium text-accent-strong hover:underline"
+                >
+                  Workspace · {operator.workspaceName}
+                </Link>
+              ) : null}
               <div className="flex items-center gap-2.5">
                 <span
                   aria-hidden="true"

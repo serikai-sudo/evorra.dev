@@ -39,6 +39,7 @@ describe("role_change_proposals", () => {
       "state",
       "subject_sub",
       "to_roles",
+      "workspace_id",
     ]);
     for (const column of config.columns) {
       expect(column.name, column.name).toMatch(/^[a-z][a-z0-9_]*$/);

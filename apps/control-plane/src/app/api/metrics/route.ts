@@ -1,3 +1,4 @@
+import { workspaceResponse } from "@/lib/workspace-request";
 import { getLiveMcpServer } from "@/lib/mcp-server";
 import { renderPrometheus } from "@/lib/metrics-sink";
 
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 /** Prometheus text exposition, with the version the format has carried since 0.0.4. */
 const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
 
-export async function GET(): Promise<Response> {
+async function readMetrics(): Promise<Response> {
   const result = await getLiveMcpServer();
   if (!result.ok) {
     // No server, no counters. A zero would be a lie: it reads as "nothing happened" when in fact
@@ -30,4 +31,8 @@ export async function GET(): Promise<Response> {
     status: 200,
     headers: { "content-type": CONTENT_TYPE },
   });
+}
+
+export async function GET(): Promise<Response> {
+  return workspaceResponse(readMetrics);
 }

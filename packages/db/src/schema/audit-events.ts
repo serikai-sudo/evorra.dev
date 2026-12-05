@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  unique,
   bigint,
   check,
   customType,
@@ -10,6 +11,8 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+
+import { workspaceColumn } from "./workspace-access";
 
 /** `bytea` <-> `Uint8Array` (node-postgres returns a Buffer, which is a Uint8Array). */
 const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
@@ -29,7 +32,8 @@ const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
 export const auditEvents = pgTable(
   "audit_events",
   {
-    sequenceNumber: bigint("sequence_number", { mode: "bigint" }).primaryKey(),
+    workspaceId: workspaceColumn(),
+    sequenceNumber: bigint("sequence_number", { mode: "bigint" }).notNull(),
     requestId: text("request_id").notNull(),
     eventType: text("event_type").notNull(),
     /**
@@ -46,9 +50,12 @@ export const auditEvents = pgTable(
     hash: bytea("hash").notNull(),
   },
   (table) => [
-    index("audit_events_request_id_idx").on(table.requestId),
-    index("audit_events_occurred_at_idx").on(table.occurredAt.desc()),
-    index("audit_events_event_type_idx").on(table.eventType),
+    unique("audit_events_workspace_sequence")
+      .on(table.workspaceId, table.sequenceNumber)
+      .nullsNotDistinct(),
+    index("audit_events_request_id_idx").on(table.workspaceId, table.requestId),
+    index("audit_events_occurred_at_idx").on(table.workspaceId, table.occurredAt.desc()),
+    index("audit_events_event_type_idx").on(table.workspaceId, table.eventType),
     check("audit_events_sequence_number_positive", sql`${table.sequenceNumber} >= 1`),
     check(
       "audit_events_event_type_known",
@@ -82,7 +89,7 @@ export const auditEvents = pgTable(
       sql`${table.recordedAt} = date_trunc('milliseconds', ${table.recordedAt})`,
     ),
   ],
-);
+).enableRLS();
 
 /**
  * Always empty. Writers take `LOCK TABLE audit_chain_lock IN EXCLUSIVE MODE` as the first

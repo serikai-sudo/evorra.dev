@@ -15,7 +15,8 @@ import { recordLogin } from "@/lib/operator-audit";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { createRateLimiter, LOGIN_LIMIT } from "@/lib/rate-limit";
 import { domainAllowed, provisionSelfServiceAccount } from "@/lib/self-service";
-import { MFA_COOKIE, SESSION_COOKIE } from "@/lib/session";
+import { listWorkspaceAccess } from "@/lib/workspace-access";
+import { MFA_COOKIE, SESSION_COOKIE, WORKSPACE_COOKIE } from "@/lib/session";
 
 /**
  * Signing in, in two steps, on top of the operator contour of step 20a.
@@ -92,6 +93,7 @@ async function secureCookies(): Promise<boolean> {
 }
 
 type Ready = {
+  readonly databaseUrl: string;
   readonly db: ReturnType<typeof sharedDatabase>;
   readonly auth: NonNullable<ReturnType<typeof getOperatorAuth> & { ok: true }>;
 };
@@ -103,7 +105,7 @@ function ready(): Ready | undefined {
   if (!auth.ok || database.kind !== "present") {
     return undefined;
   }
-  return { db: sharedDatabase(database.value), auth };
+  return { db: sharedDatabase(database.value), databaseUrl: database.value, auth };
 }
 
 /**
@@ -111,11 +113,7 @@ function ready(): Ready | undefined {
  * after the second factor, after a password alone for an account that has no second factor, and
  * after a sign up — so the cookie is set in exactly one place and in exactly one way.
  */
-async function startSession(
-  context: Ready,
-  sub: string,
-  roles: readonly string[],
-): Promise<SignInState> {
+async function startSession(context: Ready, sub: string): Promise<SignInState> {
   const now = Date.now();
   const session = signOperatorToken(
     {
@@ -124,7 +122,7 @@ async function startSession(
       aud: context.auth.audience,
       iat: now,
       exp: now + SESSION_TTL_MS,
-      roles,
+      roles: ["reviewer"],
       mfaVerified: true,
       jti: randomUUID(),
     },
@@ -143,6 +141,17 @@ async function startSession(
     maxAge: SESSION_TTL_MS / 1000,
   });
   store.delete(MFA_COOKIE);
+  store.delete(WORKSPACE_COOKIE);
+  const access = await listWorkspaceAccess(context.db, sub);
+  if (access.length > 1) redirect("/signin/workspaces");
+  const [workspace] = access;
+  if (!workspace) redirect("/signin/organization");
+  store.set(WORKSPACE_COOKIE, workspace.workspaceId, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure,
+    path: "/",
+  });
   redirect("/policies");
 }
 
@@ -168,7 +177,7 @@ export async function signInWithPassword(
     return REFUSED;
   }
   if (!passwordLimiter.take(await callerKey()).allowed) {
-    await recordLogin(context.db, sub, "rate_limited");
+    await recordLogin(context.databaseUrl, sub, "rate_limited");
     return THROTTLED;
   }
 
@@ -179,7 +188,11 @@ export async function signInWithPassword(
     return UNAVAILABLE;
   }
 
-  await recordLogin(context.db, sub, decision.accepted ? "success" : "invalid_credentials");
+  await recordLogin(
+    context.databaseUrl,
+    sub,
+    decision.accepted ? "success" : "invalid_credentials",
+  );
   if (!decision.accepted) {
     return REFUSED;
   }
@@ -188,7 +201,7 @@ export async function signInWithPassword(
     // to send it to. `mfaVerified` in its token means this deployment's policy for the account
     // is satisfied, which is what the resolver asks. An operator's row never arrives here with
     // the flag off: the register ties it to the presence of a seed and refuses to change either.
-    return startSession(context, sub, decision.roles);
+    return startSession(context, sub);
   }
 
   const now = Date.now();
@@ -236,11 +249,11 @@ export async function verifyMfa(_previous: SignInState, form: FormData): Promise
   const sub = claims.claims.sub;
 
   if (!mfaLimiter.take(await callerKey()).allowed) {
-    await recordLogin(context.db, sub, "rate_limited");
+    await recordLogin(context.databaseUrl, sub, "rate_limited");
     return THROTTLED;
   }
   if (!parsed.success) {
-    await recordLogin(context.db, sub, "invalid_totp");
+    await recordLogin(context.databaseUrl, sub, "invalid_totp");
     return REFUSED;
   }
 
@@ -251,11 +264,11 @@ export async function verifyMfa(_previous: SignInState, form: FormData): Promise
     return UNAVAILABLE;
   }
 
-  await recordLogin(context.db, sub, decision.accepted ? "success" : "invalid_totp");
+  await recordLogin(context.databaseUrl, sub, decision.accepted ? "success" : "invalid_totp");
   if (!decision.accepted) {
     return REFUSED;
   }
-  return startSession(context, sub, decision.roles);
+  return startSession(context, sub);
 }
 
 /**
@@ -292,7 +305,7 @@ export async function signUpWithEmail(
     return CREATE_FAILED;
   }
   if (!signupLimiter.take(await callerKey()).allowed) {
-    await recordLogin(context.db, sub, "rate_limited");
+    await recordLogin(context.databaseUrl, sub, "rate_limited");
     return THROTTLED;
   }
   // Policy before work: an address outside the allowlist is refused before a scrypt is spent on
@@ -314,11 +327,11 @@ export async function signUpWithEmail(
       return UNAVAILABLE;
     }
     // A taken address — possibly an operator's. The person learns nothing; the trail does.
-    await recordLogin(context.db, sub, "invalid_credentials");
+    await recordLogin(context.databaseUrl, sub, "invalid_credentials");
     return CREATE_FAILED;
   }
-  await recordLogin(context.db, sub, "success");
-  return startSession(context, sub, account.roles);
+  await recordLogin(context.databaseUrl, sub, "success");
+  return startSession(context, sub);
 }
 
 /**
@@ -329,6 +342,7 @@ export async function signUpWithEmail(
 export async function signOut(): Promise<void> {
   const store = await cookies();
   store.delete(SESSION_COOKIE);
+  store.delete(WORKSPACE_COOKIE);
   store.delete(MFA_COOKIE);
   redirect("/signin");
 }

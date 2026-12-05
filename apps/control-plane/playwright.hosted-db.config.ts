@@ -110,6 +110,7 @@ export default defineConfig({
         DATABASE_URL: databaseUrl.toString(),
         ...OPERATOR,
         ...HOSTED,
+        EVORRA_ORGANIZATION_REVIEWERS: "e2e.admin@bank.example",
       },
       reuseExistingServer: false,
       timeout: 60_000,

@@ -13,6 +13,7 @@ import {
   cedarLowering,
   contentId,
   liftToIR,
+  type SecurityPolicyIR,
 } from "@mcpshield/security-ir";
 import {
   createSecurityGate,
@@ -104,6 +105,7 @@ export type CheckState =
 
 /** The two addresses a row of the register carries, in the spelling its columns use. */
 export type PolicyArtifacts = {
+  readonly policyIr?: SecurityPolicyIR;
   /** 32 hex digits, without the `ir-` prefix. */
   readonly irHash: string;
   /** 64 hex digits. */
@@ -436,6 +438,7 @@ function artifactsOf(
   const address = contentId("ir", lifted.ir);
   return {
     artifacts: {
+      policyIr: lifted.ir,
       irHash: address.slice("ir-".length),
       bundleDigest: canonicalDigest(bundle),
     },

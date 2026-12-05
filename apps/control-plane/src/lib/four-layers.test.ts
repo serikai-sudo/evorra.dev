@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import {
   canonicalJson,
   cedarLowering,
@@ -421,3 +423,5 @@ describe("Disclosure", () => {
     expect(markup).not.toMatch(/<h3[\s>]/u);
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

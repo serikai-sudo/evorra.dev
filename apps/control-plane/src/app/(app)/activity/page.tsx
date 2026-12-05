@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Card } from "@mcpshield/ui/components/card";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
@@ -26,7 +27,7 @@ export const dynamic = "force-dynamic";
  * happened, under one verification. No fixture: the chain is a backend that exists, so with no
  * database the screen says so rather than inventing entries.
  */
-export default async function ActivityPage({
+async function ActivityPage({
   searchParams,
 }: {
   readonly searchParams: Promise<{ readonly before?: string }>;
@@ -208,3 +209,5 @@ function EventRows({ event }: { readonly event: EventView }): JSX.Element {
     </>
   );
 }
+
+export default workspacePage(ActivityPage);

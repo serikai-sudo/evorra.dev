@@ -1,4 +1,5 @@
 import { Alert } from "@mcpshield/ui/components/alert";
+import Link from "next/link";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
@@ -50,6 +51,14 @@ export default async function SignInPage({ searchParams }: Props): Promise<JSX.E
           {KEYS_NOT_SET_COPY}
         </Alert>
       )}
+      {configured && view.signup ? (
+        <Link
+          href="/signin/organization"
+          className="mt-6 block text-sm font-medium text-accent hover:underline"
+        >
+          Register an organization
+        </Link>
+      ) : null}
     </>
   );
 }

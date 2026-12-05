@@ -1,3 +1,4 @@
+import { inWorkspace } from "./workspace-context";
 import { generateKeyPairSync } from "node:crypto";
 
 import type { SignedCheckpoint } from "@mcpshield/audit";
@@ -26,7 +27,7 @@ import {
   REGISTRY_ID,
   type SecurityPolicyIR,
 } from "@mcpshield/security-ir";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { aroundAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { compilerContext, SAMPLE_PROPOSAL } from "./compile";
 import { SAMPLE_REQUIREMENT, VOCABULARY } from "./fixtures";
@@ -559,3 +560,5 @@ describe("the rows themselves", () => {
     expect(passport.coverage.registryId).toBe(REGISTRY_ID);
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

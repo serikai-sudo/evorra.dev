@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "./workspace-context";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -70,13 +72,16 @@ beforeAll(async () => {
   url = target.toString();
 
   const opened = createDatabase(url);
-  handle = opened.db;
+  handle = opened.forWorkspace("test-workspace");
   close = opened.close;
   await migrate(opened.db, {
     migrationsFolder: MIGRATIONS,
     migrationsSchema: "drizzle",
     migrationsTable: "__drizzle_migrations",
   });
+  await opened.db.execute(
+    sql`insert into workspaces (id, name) values ('test-workspace', 'Test workspace')`,
+  );
   await opened.db.insert(operatorAccounts).values({
     sub: OPERATOR,
     email: OPERATOR,
@@ -85,7 +90,7 @@ beforeAll(async () => {
     roles: ["operator"],
     active: true,
   });
-  await seed(opened.db);
+  await seed(handle);
 }, 120_000);
 
 afterAll(async () => {
@@ -380,3 +385,5 @@ describe("the decisions loader over a real chain", () => {
     expect(loaded).toEqual({ source: "unavailable", reason: "did_not_answer" });
   }, 30_000);
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

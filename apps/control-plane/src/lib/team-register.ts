@@ -1,5 +1,10 @@
 import { buildOperatorEvent, createTransactionalAuditAppender } from "@mcpshield/audit";
-import { operatorAccounts, type Database, type DatabaseTransaction } from "@mcpshield/db";
+import {
+  operatorAccounts,
+  operatorMemberships,
+  type Database,
+  type DatabaseTransaction,
+} from "@mcpshield/db";
 import { and, eq, ne, sql } from "drizzle-orm";
 
 import { beginChainWrite, instantOf } from "./chain-write";
@@ -105,12 +110,14 @@ export async function otherActiveAdmins(
 ): Promise<number | undefined> {
   const counted = await tx
     .select({ others: sql<number>`count(*)::int`.mapWith(Number) })
-    .from(operatorAccounts)
+    .from(operatorMemberships)
     .where(
       and(
-        eq(operatorAccounts.active, true),
-        ne(operatorAccounts.sub, excluding),
-        sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+        eq(operatorMemberships.active, true),
+        ne(operatorMemberships.sub, excluding),
+        sql`exists (select 1 from ${operatorAccounts}
+          where ${operatorAccounts.sub} = ${operatorMemberships.sub} and ${operatorAccounts.active})`,
+        sql`${operatorMemberships.roles} @> '["admin"]'::jsonb`,
       ),
     );
   const others = counted[0]?.others;
@@ -169,9 +176,9 @@ export async function deactivateMember(
         // its roles for fifteen minutes and never looks at `operator_accounts`, so somebody
         // deactivated a minute ago still holds one that says `admin`.
         const actors = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, actor))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, actor))
           .limit(1);
         const live = actors[0];
         if (live?.active !== true || !holdsAdmin(live.roles)) {
@@ -181,9 +188,9 @@ export async function deactivateMember(
         // Locked before anything is counted or written, so two presses cannot each read the
         // other's row as it was and then both change it.
         const targets = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, sub))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, sub))
           .limit(1)
           .for("update");
         const target = targets[0];
@@ -223,10 +230,10 @@ export async function deactivateMember(
         // the register would no longer stop this statement from carrying a role change: naming one
         // column is this writer's own statement that it changes one thing.
         const switched = await tx
-          .update(operatorAccounts)
+          .update(operatorMemberships)
           .set({ active: false })
-          .where(and(eq(operatorAccounts.sub, sub), eq(operatorAccounts.active, true)))
-          .returning({ sub: operatorAccounts.sub });
+          .where(and(eq(operatorMemberships.sub, sub), eq(operatorMemberships.active, true)))
+          .returning({ sub: operatorMemberships.sub });
         if (switched.length !== 1) {
           throw new PostWriteRefusal({ ok: false, code: "already_inactive" });
         }

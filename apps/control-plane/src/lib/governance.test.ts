@@ -52,7 +52,14 @@ function session(role: OperatorRoleName, sub = "dauren@bank.example"): () => Pro
   return () =>
     Promise.resolve({
       kind: "signed_in",
-      session: { sub, email: sub, roles: [role], role },
+      session: {
+        workspaceId: "test-workspace",
+        workspaceName: "Test workspace",
+        sub,
+        email: sub,
+        roles: [role],
+        role,
+      },
     });
 }
 

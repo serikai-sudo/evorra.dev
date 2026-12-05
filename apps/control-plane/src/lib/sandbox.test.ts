@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { createEd25519VerifierFromKeys, verifyPassport, type Verifier } from "@mcpshield/evidence";
 import type { CompileProposal, LanguageModel } from "@mcpshield/policy-compiler";
 import {
@@ -457,3 +459,5 @@ describe("the stages", () => {
     expect(serialised).not.toContain("banking secrecy");
   }, 120_000);
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

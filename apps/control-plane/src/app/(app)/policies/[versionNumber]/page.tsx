@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Card } from "@mcpshield/ui/components/card";
 import { Fact, Facts } from "@mcpshield/ui/components/facts";
 import { MetricTile } from "@mcpshield/ui/components/metric-tile";
@@ -16,7 +17,7 @@ export const metadata: Metadata = { title: "Policy version" };
  * match against a signed version. The header and the tab bar come from the layout; a 404 and the
  * unavailable register are settled there too, so this page either has a version or renders nothing.
  */
-export default async function PolicyVersionPage({
+async function PolicyVersionPage({
   params,
 }: {
   readonly params: VersionParams;
@@ -176,3 +177,5 @@ function Detail({
     </div>
   );
 }
+
+export default workspacePage(PolicyVersionPage);

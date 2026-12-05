@@ -254,28 +254,15 @@ function dbFor(
         execute: () => Promise.resolve(undefined),
         select: () => {
           const read = (reads += 1);
+          const rows = read === 1 ? (row ? [row] : []) : actor?.active ? [actor] : [];
+          const lock = (strength: string) => {
+            if (read === 1) recorder.locked = strength === "update";
+            return Promise.resolve(rows);
+          };
           return {
             from: () => ({
-              where: () => ({
-                limit: () => {
-                  const rows =
-                    read === 1
-                      ? row === undefined
-                        ? []
-                        : [row]
-                      : actor === undefined
-                        ? []
-                        : [actor];
-                  // Awaitable on its own, and chainable with `.for`, because only the first read
-                  // takes the lock.
-                  return Object.assign(Promise.resolve(rows), {
-                    for: (strength: string) => {
-                      recorder.locked = strength === "update";
-                      return Promise.resolve(rows);
-                    },
-                  });
-                },
-              }),
+              where: () => ({ limit: () => ({ for: lock }) }),
+              innerJoin: () => ({ where: () => ({ for: lock }) }),
             }),
           };
         },

@@ -1,4 +1,4 @@
-import { auditEvents, operatorAccounts } from "@mcpshield/db";
+import { auditEvents, operatorMemberships } from "@mcpshield/db";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -39,7 +39,7 @@ function tableName(table: unknown): string {
   throw new Error("not a table");
 }
 
-const ACCOUNTS = tableName(operatorAccounts);
+const ACCOUNTS = tableName(operatorMemberships);
 const EVENTS = tableName(auditEvents);
 
 function answer(table: unknown, rows: readonly Row[]): Answer {
@@ -166,11 +166,11 @@ function answers(options: {
   readonly admins?: readonly Row[];
 }): readonly Answer[] {
   const queued: Answer[] = [
-    answer(operatorAccounts, options.actor ?? [{ active: true, roles: ["admin"] }]),
-    answer(operatorAccounts, options.target ?? [{ active: true, roles: ["operator"] }]),
+    answer(operatorMemberships, options.actor ?? [{ active: true, roles: ["admin"] }]),
+    answer(operatorMemberships, options.target ?? [{ active: true, roles: ["operator"] }]),
   ];
   if (options.admins !== undefined) {
-    queued.push(answer(operatorAccounts, options.admins));
+    queued.push(answer(operatorMemberships, options.admins));
   }
   queued.push(answer(auditEvents, []));
   return queued;
@@ -256,7 +256,7 @@ describe("deactivating a member", () => {
       [{ active: true, roles: ["operator"] }],
       [],
     ]) {
-      const fake = fakeDb({ answers: [answer(operatorAccounts, actor)] });
+      const fake = fakeDb({ answers: [answer(operatorMemberships, actor)] });
       await expect(deactivate(fake), JSON.stringify(actor)).resolves.toEqual({
         ok: false,
         code: "forbidden",
@@ -402,8 +402,8 @@ describe("deactivating a member", () => {
     // Exported and taking a transaction, not a database: the question is only worth asking under
     // the caller's lock, between the read that found the target and the write that changes it.
     expect(body).toMatch(/tx: DatabaseTransaction/u);
-    expect(body).toMatch(/ne\(operatorAccounts\.sub, excluding\)/u);
-    expect(body).toMatch(/eq\(operatorAccounts\.active, true\)/u);
+    expect(body).toMatch(/ne\(operatorMemberships\.sub, excluding\)/u);
+    expect(body).toMatch(/eq\(operatorMemberships\.active, true\)/u);
     // Against the jsonb column itself, so a row whose roles this build cannot read still counts as
     // the admin the database says it is.
     expect(body).toMatch(/roles\} @> '\["admin"\]'::jsonb/u);

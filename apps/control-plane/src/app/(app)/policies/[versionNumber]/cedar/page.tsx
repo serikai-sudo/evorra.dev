@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
@@ -6,7 +7,7 @@ import { loadVersionTab, type VersionParams } from "@/lib/version-hub";
 
 export const metadata: Metadata = { title: "Policy version · Cedar" };
 
-export default async function CedarPage({
+async function CedarPage({
   params,
 }: {
   readonly params: VersionParams;
@@ -25,3 +26,5 @@ export default async function CedarPage({
     />
   );
 }
+
+export default workspacePage(CedarPage);

@@ -34,3 +34,6 @@ export {
 } from "./role-change-proposals";
 export { toolRuns, type NewToolRunRow, type ToolRunRow } from "./tool-runs";
 export { workspaces, type NewWorkspaceRow, type WorkspaceRow } from "./workspaces";
+export { organizationApplications } from "./organization-applications";
+
+export { operatorMemberships } from "./operator-memberships";

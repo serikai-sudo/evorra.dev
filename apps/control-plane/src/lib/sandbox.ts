@@ -45,7 +45,7 @@ import { compileWithProposal, compilerContext, SAMPLE_PROPOSAL } from "./compile
 import { explainProposal, type PlainRule } from "./explain";
 import { SAMPLE_REQUIREMENT, VOCABULARY, type Vocabulary } from "./fixtures";
 import { attackCorpus, type AttackRunRecord } from "./live-attacks";
-import { processState } from "./process-state";
+import { workspaceState } from "./workspace-context";
 
 /**
  * The whole pipeline over one policy, for a screen that records nothing.
@@ -245,7 +245,7 @@ type SandboxStore = {
  * `process-state.ts`). A `let` here would be two variables and the page would never see the run.
  */
 function sandboxStore(): SandboxStore {
-  return processState<SandboxStore>("policy-sandbox", () => ({
+  return workspaceState<SandboxStore>("policy-sandbox", () => ({
     sample: undefined,
     policies: new Map(),
     stages: new Map(),

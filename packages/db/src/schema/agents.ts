@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { check, pgTable, primaryKey, text, unique } from "drizzle-orm/pg-core";
 
 import { ID_PATTERN, idShape, msPrecision, msTimestamp, oneOf, safeText } from "./agent-columns";
 import { workspaces } from "./workspaces";
@@ -17,16 +17,11 @@ import { workspaces } from "./workspaces";
  * also means the live version must belong to this same workspace. A composite foreign key with a
  * NULL column is not enforced (MATCH SIMPLE), and that is exactly right: a draft agent has no
  * live version yet.
- *
- * The unique pair `(workspace_id, id)` is not a second uniqueness claim — `id` is already the
- * primary key. It is the **target** every child's composite foreign key points at, which is how
- * the database, rather than a convention in the code, refuses a conversation in one workspace
- * that names an agent in another.
  */
 export const agents = pgTable(
   "agents",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
@@ -37,7 +32,7 @@ export const agents = pgTable(
     createdAt: msTimestamp("created_at"),
   },
   (table) => [
-    unique("agents_workspace_id_key").on(table.workspaceId, table.id),
+    primaryKey({ name: "agents_workspace_id_pk", columns: [table.workspaceId, table.id] }),
     // Two agents in one workspace may not share a name: the operator picks agents by name.
     unique("agents_workspace_name_key").on(table.workspaceId, table.name),
     idShape("agents_id_shape", table.id),
@@ -50,7 +45,7 @@ export const agents = pgTable(
     ),
     msPrecision("agents_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type AgentRow = typeof agents.$inferSelect;
 export type NewAgentRow = typeof agents.$inferInsert;

@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { existsSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -544,3 +546,5 @@ describe("the agent runtime over its real composition", () => {
     }
   }, 30_000);
 });
+
+aroundAll((run) => inWorkspace(DEMO_WORKSPACE_ID, run));

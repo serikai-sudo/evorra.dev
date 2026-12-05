@@ -1,3 +1,4 @@
+import { inWorkspace } from "@/lib/workspace-context";
 import { passportBody } from "@/lib/sandbox";
 import { readSession } from "@/lib/session";
 
@@ -22,7 +23,7 @@ export async function GET(request: Request): Promise<Response> {
   if (requested === null || !IR_ID.test(requested)) {
     return new Response(undefined, { status: 400 });
   }
-  const body = passportBody(requested);
+  const body = inWorkspace(state.session.workspaceId, () => passportBody(requested));
   if (body === undefined) {
     return new Response(undefined, { status: 404 });
   }
