@@ -1,0 +1,57 @@
+import { redirect } from "next/navigation";
+import type { JSX, ReactNode } from "react";
+
+import { AppShell, type NavEntry, type ShellOperator } from "@/components/app-shell";
+import { hasRole, readSession } from "@/lib/session";
+import type { OperatorRoleName } from "@mcpshield/ui/components/role-chip";
+
+/**
+ * The frame of every protected screen, and the one place the session is read.
+ *
+ * Not middleware. Middleware runs on the Edge runtime in this build of Next, and the operator
+ * contour needs `node:crypto` for Ed25519, scrypt and constant-time comparison. A layout is a
+ * Server Component on Node, and every screen under this group passes through it, so it is a real
+ * choke point rather than a convenience.
+ *
+ * A visitor with no valid session goes to the sign in page, and so does one whose deployment
+ * cannot authenticate anybody: that page carries the reason, and a screen that rendered the
+ * reason itself would be a protected screen served to someone who never signed in.
+ */
+
+/** Every item, with the weakest role that may use it. */
+const NAV: readonly (NavEntry & { readonly needs: OperatorRoleName })[] = [
+  { id: "policies", label: "Policies", href: "/policies", needs: "reviewer" },
+  { id: "servers", label: "Servers", href: "/servers/credit-dossier", needs: "reviewer" },
+  { id: "evidence", label: "Evidence", href: "/evidence/credit-dossier", needs: "reviewer" },
+  { id: "agents", label: "Agents", href: "/agents", needs: "operator" },
+  { id: "governance", label: "Governance", href: "/governance", needs: "operator" },
+  // Admin, not operator: everything on it changes who can sign in, so there is no in-page role
+  // branch anywhere on that screen — an item that is not here is not in the HTML.
+  { id: "team", label: "Team", href: "/team", needs: "admin" },
+  { id: "activity", label: "Activity", href: "/activity", needs: "reviewer" },
+  { id: "docs", label: "Docs", href: "/docs", needs: "reviewer" },
+];
+
+export default async function AppLayout({
+  children,
+}: Readonly<{ children: ReactNode }>): Promise<JSX.Element> {
+  const state = await readSession();
+  if (state.kind !== "signed_in") {
+    redirect("/signin");
+  }
+  const session = state.session;
+
+  const nav = NAV.filter((item) => hasRole(session, item.needs)).map(({ id, label, href }) => ({
+    id,
+    label,
+    href,
+  }));
+
+  const operator: ShellOperator = { email: session.email, role: session.role };
+
+  return (
+    <AppShell nav={nav} operator={operator}>
+      {children}
+    </AppShell>
+  );
+}

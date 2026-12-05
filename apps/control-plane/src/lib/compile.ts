@@ -8,6 +8,13 @@ import {
 } from "@mcpshield/policy-compiler";
 import type { ValidationBundle } from "@mcpshield/policy-engine";
 import {
+  canonicalDigest,
+  canonicalJson,
+  cedarLowering,
+  contentId,
+  liftToIR,
+} from "@mcpshield/security-ir";
+import {
   createSecurityGate,
   type AttackCategory,
   type AttackTarget,
@@ -85,12 +92,32 @@ export type CheckState =
       /** Server wall clock (ms since epoch) when the check finished. */
       readonly checkedAt: number;
       readonly demoModel: boolean;
+      /**
+       * What the register needs to record this policy, produced by the same run the gate
+       * attacked. Absent when the compiled policy could not be lifted, or when the lowering of
+       * the lifted IR is not byte for byte the bundle the compiler produced: a version whose IR
+       * address and bundle digest described two different compilations would be a false record,
+       * so there is nothing to propose.
+       */
+      readonly artifacts?: PolicyArtifacts;
     };
+
+/** The two addresses a row of the register carries, in the spelling its columns use. */
+export type PolicyArtifacts = {
+  /** 32 hex digits, without the `ir-` prefix. */
+  readonly irHash: string;
+  /** 64 hex digits. */
+  readonly bundleDigest: string;
+};
 
 // --- Demo model and gate target ------------------------------------------------------------
 
-/** The intent of the sample rule, as a model inside the bank's perimeter would propose it. */
-const SAMPLE_PROPOSAL: CompileProposal = {
+/**
+ * The intent of the sample rule, as a model inside the bank's perimeter would propose it. Exported
+ * because the live composition (`./mcp-server`) lifts this very proposal into the IR it enforces:
+ * the policy a visitor reads on the page and the policy the live server runs are one object.
+ */
+export const SAMPLE_PROPOSAL: CompileProposal = {
   kind: "policies",
   rules: [
     {
@@ -224,6 +251,60 @@ export function summariseGate(report: SecurityReport, durationMs: number): GateS
   };
 }
 
+// --- The compiler, with the proposal it accepted ---------------------------------------------
+
+/**
+ * What the compiler answered, plus the proposal it accepted.
+ *
+ * `compile()` hands back policies, not the intent behind them, and two callers need that intent:
+ * the plain-English view of a rule and the lift to Security IR. A recording wrapper around the
+ * model port is the only way to it, so it lives here once — the composer of the register and the
+ * sandbox ask the same question of the same compiler and cannot drift apart.
+ *
+ * Diagnostic *codes* only, never messages: a message quotes the rule and the vocabulary back.
+ */
+export type ProposalCompile =
+  | {
+      readonly status: "compiled";
+      /** The proposal the compiler accepted: already checked against the vocabulary. */
+      readonly proposal: unknown;
+      readonly bundle: ValidationBundle;
+    }
+  | { readonly status: "needs_clarification"; readonly questions: readonly string[] }
+  | { readonly status: "rejected"; readonly codes: readonly string[] };
+
+/** Never rejects for a model that misbehaves: a throwing `propose` is `rejected` + `model_failure`. */
+export async function compileWithProposal(
+  model: LanguageModel,
+  requirement: string,
+  context: CompilerContext,
+): Promise<ProposalCompile> {
+  let proposal: unknown;
+  const recording: LanguageModel = {
+    propose: async (input) => {
+      const answer = await model.propose(input);
+      proposal = answer;
+      return answer;
+    },
+  };
+  const compiled = await createPolicyCompiler(recording).compile(requirement, context);
+  switch (compiled.status) {
+    case "needs_clarification":
+      return { status: "needs_clarification", questions: compiled.questions };
+    case "rejected":
+      return {
+        status: "rejected",
+        codes: [...new Set(compiled.errors.map((error) => error.code))].sort(),
+      };
+    case "compiled":
+      return {
+        status: "compiled",
+        proposal,
+        bundle: { policies: compiled.policies, schema: compiled.schema },
+      };
+  }
+}
+
 // --- Checker -------------------------------------------------------------------------------
 
 const formSchema = z.object({
@@ -284,36 +365,26 @@ export function createPolicyChecker(deps: PolicyCheckerDeps): PolicyChecker {
       return { status: "unavailable" };
     }
     // The compiler validates the proposal; we keep the one it accepted for the plain-English view.
-    let proposal: unknown;
-    const recording: LanguageModel = {
-      propose: async (input) => {
-        const answer = await selected.model.propose(input);
-        proposal = answer;
-        return answer;
-      },
-    };
-    const compiled = await createPolicyCompiler(recording).compile(requirement, context);
+    const compiled = await compileWithProposal(selected.model, requirement, context);
     switch (compiled.status) {
       case "needs_clarification":
         return { status: "needs_clarification", questions: compiled.questions };
-      case "rejected": {
-        const codes = [...new Set(compiled.errors.map((error) => error.code))].sort();
-        return codes.includes("model_failure")
+      case "rejected":
+        return compiled.codes.includes("model_failure")
           ? { status: "unavailable" }
-          : { status: "rejected", codes };
-      }
+          : { status: "rejected", codes: compiled.codes };
       case "compiled":
         break;
     }
     const started = monotonic();
-    const report = await gate.run(
-      sampleTarget({ policies: compiled.policies, schema: compiled.schema }, vocabulary),
-    );
+    const report = await gate.run(sampleTarget(compiled.bundle, vocabulary));
     const durationMs = monotonic() - started;
+    const bundle = compiled.bundle;
     return {
       status: "checked",
-      rules: explainProposal(proposal, vocabulary),
-      cedar: Object.entries(compiled.policies)
+      ...(artifactsOf(compiled.proposal, context, bundle) ?? {}),
+      rules: explainProposal(compiled.proposal, vocabulary),
+      cedar: Object.entries(bundle.policies)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([id, text]) => ({ id, text })),
       gate: summariseGate(report, durationMs),
@@ -343,41 +414,32 @@ export function createPolicyChecker(deps: PolicyCheckerDeps): PolicyChecker {
   };
 }
 
-// --- Deploy --------------------------------------------------------------------------------
-
-export type DeployState =
-  | { readonly status: "idle" }
-  /** The fresh check did not pass (or needs answers): nothing goes live. */
-  | { readonly status: "not_ready" }
-  | { readonly status: "busy" }
-  | { readonly status: "invalid" }
-  | { readonly status: "unavailable" };
-
 /**
- * v1 has no runtime to start servers (step `pep`): a passing deploy opens the demo server.
- * Nothing changes on deploy, so there is nothing to audit yet.
+ * Lifts the accepted proposal and checks that lowering it reproduces the bundle the compiler
+ * built. Both are needed: the IR address identifies the policy and the bundle digest identifies
+ * this compilation of it, and the register stores both so a regulator can match a row against a
+ * signed artifact. A mismatch yields nothing rather than a pair that disagrees.
  */
-export const DEMO_SERVER_PATH = "/servers/credit-dossier";
-
-/**
- * Deployment requires a fresh, passing check of the text submitted with the deploy request;
- * an earlier result shown in the browser is never trusted.
- */
-export function deployDecision(outcome: CheckState): "deploy" | DeployState {
-  if (outcome.status === "checked" && outcome.gate.passed) {
-    return "deploy";
+function artifactsOf(
+  proposal: unknown,
+  context: CompilerContext,
+  bundle: ValidationBundle,
+): { readonly artifacts: PolicyArtifacts } | undefined {
+  const lifted = liftToIR(proposal, context);
+  if (!lifted.ok) {
+    return undefined;
   }
-  switch (outcome.status) {
-    case "busy":
-    case "invalid":
-    case "unavailable":
-      return { status: outcome.status };
-    case "idle":
-    case "rejected":
-    case "needs_clarification":
-    case "checked":
-      return { status: "not_ready" };
+  const lowered = cedarLowering.lower(lifted.ir);
+  if (!lowered.ok || canonicalJson(lowered.output) !== canonicalJson(bundle)) {
+    return undefined;
   }
+  const address = contentId("ir", lifted.ir);
+  return {
+    artifacts: {
+      irHash: address.slice("ir-".length),
+      bundleDigest: canonicalDigest(bundle),
+    },
+  };
 }
 
 let processChecker: PolicyChecker | undefined;
@@ -386,4 +448,24 @@ let processChecker: PolicyChecker | undefined;
 export function getPolicyChecker(): PolicyChecker {
   processChecker ??= createPolicyChecker({ modelConfig: readModelConfig(process.env) });
   return processChecker;
+}
+
+let sampleChecker: PolicyChecker | undefined;
+
+/**
+ * The checker that can compile the built-in sample rule and nothing else, with no model.
+ *
+ * `modelConfig: absent` is not a reading of the environment here, it is the configuration: the
+ * checker resolves to `demoModel`, which answers the sample requirement with `SAMPLE_PROPOSAL`
+ * and every other text with a question. So this path cannot reach a model by construction —
+ * including when `MCPSHIELD_MODEL_*` is set, which is the difference that matters: a deployment
+ * whose model settings are wrong gets `unavailable` from `getPolicyChecker()`, and the sample
+ * policy is exactly what it must still be able to propose.
+ *
+ * Its own instance, so its one-at-a-time slot is its own: a composer check in flight must not
+ * make this answer `busy`, and the other way round.
+ */
+export function getSampleChecker(): PolicyChecker {
+  sampleChecker ??= createPolicyChecker({ modelConfig: { kind: "absent" } });
+  return sampleChecker;
 }

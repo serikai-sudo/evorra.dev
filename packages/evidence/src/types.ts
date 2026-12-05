@@ -1,10 +1,16 @@
+import type { SignedCheckpoint } from "@mcpshield/audit";
 import type {
+  Attestations,
   CedarBundle,
   ConsistencyReport,
+  CoverageReport,
   DatabasePolicySpec,
   DataFlowPolicySpec,
+  DomainId,
   NetworkPolicySpec,
   SecurityPolicyIR,
+  SignedPolicyVersion,
+  SignedToolManifest,
 } from "@mcpshield/security-ir";
 
 /**
@@ -154,6 +160,99 @@ export type PassportInput = {
   readonly attacks: AttacksRecord;
 };
 
+// --- Passport v2: the nested, proof-carrying form -----------------------------------------------
+
+/**
+ * The signed artefacts a v2 passport nests. Each is a document this repository already produces
+ * and signs under its own domain prefix, so nesting adds no new cryptography: the passport's
+ * verifier is handed the artefact and the artefact's own verifier decides.
+ */
+export const NESTED_SECTIONS = ["toolManifest", "checkpoint", "policyVersion"] as const;
+
+export type NestedSection = (typeof NESTED_SECTIONS)[number];
+
+/**
+ * The attestations a signed artefact can back, and the artefact that backs each. This table is
+ * the step's whole point: for these three keys a flag is no longer believed, because a document
+ * exists that settles it.
+ */
+export const ATTESTATION_BACKING = Object.freeze({
+  toolManifest: "toolManifest",
+  auditIntegrity: "checkpoint",
+  controlPlaneIntegrity: "policyVersion",
+} as const satisfies Readonly<Record<string, NestedSection>>);
+
+export type BackedAttestationKey = keyof typeof ATTESTATION_BACKING;
+
+/**
+ * The attestations that stay the producer's word. Identity is a property of the live request path
+ * and resilience is a property of configured bounds; neither leaves a signed document behind, so
+ * no amount of checking inside a passport could promote them. The passport says so rather than
+ * presenting them as verified.
+ */
+export const CLAIMED_ATTESTATIONS = ["identityIntegrity", "resourceResilience"] as const;
+
+export type ClaimedAttestationKey = (typeof CLAIMED_ATTESTATIONS)[number];
+
+/**
+ * The nested sections whose content names the policy they belong to, and must therefore agree
+ * with the passport's own IR. A checkpoint is deliberately absent: it anchors an audit chain, not
+ * a policy, and carries no IR address at all — a code for a mismatch it cannot have would
+ * describe the contract falsely.
+ */
+export const IR_BOUND_SECTIONS = ["toolManifest", "policyVersion"] as const;
+
+export type IrBoundSection = (typeof IR_BOUND_SECTIONS)[number];
+
+export type PassportSectionV2 = PassportSection | "coverage" | "attestations" | NestedSection;
+
+/**
+ * SHA-256 (hex) of the canonical JSON of each section. A nested section's digest is present
+ * exactly when the section is, so the digests describe the document rather than a wished-for one.
+ */
+export type PassportDigestsV2 = Readonly<
+  Record<PassportSection | "coverage" | "attestations", string>
+> &
+  Readonly<Partial<Record<NestedSection, string>>>;
+
+export type PassportV2 = {
+  readonly version: "passport-v2";
+  readonly requirement: string;
+  readonly ir: SecurityPolicyIR;
+  readonly irId: string;
+  readonly layers: PassportLayers;
+  readonly consistency: ConsistencyReport;
+  readonly attacks: AttacksRecord;
+  /** `domainCoverage(ir, undefined, { attestations })`, re-derived and compared by the verifier. */
+  readonly coverage: CoverageReport;
+  /** The attestations the producer applied when it computed `coverage`. */
+  readonly attestations: Attestations;
+  readonly toolManifest?: SignedToolManifest | undefined;
+  readonly checkpoint?: SignedCheckpoint | undefined;
+  readonly policyVersion?: SignedPolicyVersion | undefined;
+  readonly producedAt: string;
+  readonly digests: PassportDigestsV2;
+  readonly signature?: PassportSignature;
+};
+
+/** Either version, for the few places that handle a passport without caring which it is. */
+export type AnyPassport = Passport | PassportV2;
+
+/** What `sealPassportV2` takes. `version` is explicit so the branch cannot be guessed. */
+export type PassportV2Input = {
+  readonly version: "passport-v2";
+  readonly requirement: string;
+  readonly ir: SecurityPolicyIR;
+  readonly layers: PassportLayers;
+  readonly consistency: ConsistencyReport;
+  readonly attacks: AttacksRecord;
+  readonly coverage: CoverageReport;
+  readonly attestations: Attestations;
+  readonly toolManifest?: SignedToolManifest | undefined;
+  readonly checkpoint?: SignedCheckpoint | undefined;
+  readonly policyVersion?: SignedPolicyVersion | undefined;
+};
+
 // --- Ports ------------------------------------------------------------------------------------
 
 export type Clock = { now(): Date };
@@ -196,6 +295,25 @@ export type SealResult =
   | { readonly ok: true; readonly passport: Passport }
   | { readonly ok: false; readonly code: SealErrorCode };
 
+/**
+ * A v2 seal refuses everything a v2 verify would refuse, so a sealed passport always verifies.
+ * One code, as in v1: the producer holds the inputs and fixes them one at a time.
+ */
+export type SealErrorCodeV2 =
+  | SealErrorCode
+  /** The recorded coverage is not what the open compiler derives from this IR and these attestations. */
+  | "coverage_mismatch"
+  | `coverage_dishonest:${DomainId}`
+  /** A nested artefact is present and does not verify under the producer's own key. */
+  | `nested_unverified:${NestedSection}`
+  | `nested_ir_mismatch:${IrBoundSection}`
+  /** An attestation with a signed artefact behind it was claimed without that artefact. */
+  | `attestation_unbacked:${BackedAttestationKey}`;
+
+export type SealResultV2 =
+  | { readonly ok: true; readonly passport: PassportV2 }
+  | { readonly ok: false; readonly code: SealErrorCodeV2 };
+
 export type FailureCode =
   | "invalid_passport"
   | "unsigned"
@@ -208,6 +326,12 @@ export type FailureCode =
   | "not_fully_enforced"
   | "digest_mismatch"
   | "attacks_incomplete"
+  /** v2 only, all deny-by-default: the nested half of the document. */
+  | "coverage_mismatch"
+  | `coverage_dishonest:${DomainId}`
+  | `nested_bad_signature:${NestedSection}`
+  | `nested_ir_mismatch:${IrBoundSection}`
+  | `attestation_unbacked:${BackedAttestationKey}`
   | "verify_error";
 
 /** `detail` is a fixed sub-code (a section or a reason), never data from the passport. */

@@ -96,6 +96,12 @@ function agentEvent(index: number): AuditEvent {
 
 const SUB_AUTHOR = "author@bank.example";
 const SUB_APPROVER = "approver@bank.example";
+/**
+ * Deliberately not seeded into `operator_accounts`. An invitation is recorded before the account
+ * it concerns exists, and `audit_events` carries no foreign key to the register — the chain says
+ * what was done, and the register says who exists now.
+ */
+const SUB_NEWCOMER = "newcomer@bank.example";
 const HASH = "scrypt$16384$8$1$c2FsdHNhbHRzYWx0c2E=$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGg=";
 
 async function seedOperators(database: TestDatabase): Promise<void> {
@@ -126,8 +132,23 @@ describe("operator events on the real chain", () => {
     const sink = createPostgresAuditSink({ db: database.db });
     const operator = createOperatorAuditWriter({ db: database.db });
 
-    // The order a deployment actually produces: a policy is proposed and approved, the agent then
-    // makes calls under it, and the deployment is recorded afterwards.
+    // The order a deployment actually produces: someone is invited and activates their account,
+    // a policy is proposed and approved, the agent then makes calls under it, the deployment is
+    // recorded afterwards, and the account changes hands and is finally closed.
+    await recordOperatorAction(operator, {
+      kind: "operator_invited",
+      operatorSub: SUB_AUTHOR,
+      subjectSub: SUB_NEWCOMER,
+      roles: ["reviewer"],
+      outcome: "success",
+    });
+    await recordOperatorAction(operator, {
+      kind: "operator_activated",
+      operatorSub: SUB_NEWCOMER,
+      subjectSub: SUB_NEWCOMER,
+      roles: ["reviewer"],
+      outcome: "success",
+    });
     await recordOperatorAction(operator, {
       kind: "policy_proposed",
       operatorSub: SUB_AUTHOR,
@@ -157,10 +178,24 @@ describe("operator events on the real chain", () => {
       operatorSub: SUB_APPROVER,
       outcome: "invalid_totp",
     });
+    await recordOperatorAction(operator, {
+      kind: "role_changed",
+      operatorSub: SUB_AUTHOR,
+      subjectSub: SUB_NEWCOMER,
+      fromRoles: ["reviewer"],
+      toRoles: ["operator"],
+      outcome: "success",
+    });
+    await recordOperatorAction(operator, {
+      kind: "operator_deactivated",
+      operatorSub: SUB_AUTHOR,
+      subjectSub: SUB_NEWCOMER,
+      outcome: "success",
+    });
 
     const report = await verifyAuditChain({ db: database.db });
     expect(report.valid).toBe(true);
-    expect(report.checked).toBe(14);
+    expect(report.checked).toBe(18);
     expect(report.firstBreakAt).toBeUndefined();
 
     // The ordering a single chain proves: both approvals precede every agent call, and the
@@ -174,14 +209,19 @@ describe("operator events on the real chain", () => {
       .from(auditEvents)
       .orderBy(asc(auditEvents.sequenceNumber));
     expect(rows.map((row) => row.eventType)).toEqual([
+      "operator_invited",
+      "operator_activated",
       "policy_proposed",
       "policy_approved",
       ...Array.from({ length: 10 }, () => "authorize"),
       "policy_deployed",
       "operator_login",
+      "role_changed",
+      "operator_deactivated",
     ]);
-    // Only the agent rows name a tool.
-    expect(rows.filter((row) => row.toolName === null)).toHaveLength(4);
+    // Only the agent rows name a tool; the eight operator rows carry NULL, which the CHECK of
+    // migration 0007 ties to their event type.
+    expect(rows.filter((row) => row.toolName === null)).toHaveLength(8);
     expect(new Set(rows.filter((row) => row.toolName !== null).map((row) => row.toolName))).toEqual(
       new Set(["credit-dossier-read"]),
     );

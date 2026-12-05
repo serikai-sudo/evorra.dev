@@ -53,6 +53,8 @@ export const EVIDENCE_CODES = [
   "signed_resilience",
   /** Operator identity with MFA and RBAC, and a signed register of policy versions. */
   "signed_governance",
+  /** Ed25519 agent identity bound to this server, resolved before the policy is consulted. */
+  "signed_identity",
   "profile",
   "none",
 ] as const;
@@ -137,6 +139,7 @@ const ATTESTED_BY: ReadonlyMap<DomainId, CrossDomainInvariantId> = new Map([
   ["15", "resource_resilience_enforced"],
   ["20", "control_plane_integrity"],
   ["22", "audit_trail_integrity"],
+  ["05", "identity_integrity"],
 ]);
 
 /** Each attested domain names its own evidence, so two mechanisms never share one code. */
@@ -145,6 +148,7 @@ const ATTESTED_EVIDENCE: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new
   ["audit_trail_integrity", "signed_checkpoints"],
   ["resource_resilience_enforced", "signed_resilience"],
   ["control_plane_integrity", "signed_governance"],
+  ["identity_integrity", "signed_identity"],
 ]);
 
 const EVIDENCE_OF: ReadonlyMap<CrossDomainInvariantId, EvidenceCode> = new Map([

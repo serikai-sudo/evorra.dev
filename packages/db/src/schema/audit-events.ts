@@ -54,15 +54,20 @@ export const auditEvents = pgTable(
       "audit_events_event_type_known",
       sql`${table.eventType} IN (
         'authorize', 'upstream_ok', 'upstream_error', 'deny_response',
-        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed'
+        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed',
+        'operator_invited', 'operator_activated', 'role_changed', 'operator_deactivated'
       )`,
     ),
-    // NULL exactly for the four operator kinds. Without this, an agent row could be written with
-    // no tool name and only `verifyAuditChain` would notice; the column and the payload are meant
-    // to agree, and the database can say so itself.
+    // NULL exactly for the operator kinds — the login, the three policy actions and the four
+    // account actions of migration 0007. Without this, an agent row could be written with no tool
+    // name and only `verifyAuditChain` would notice; the column and the payload are meant to
+    // agree, and the database can say so itself.
     check(
       "audit_events_tool_name_presence",
-      sql`(${table.eventType} IN ('operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed'))
+      sql`(${table.eventType} IN (
+        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed',
+        'operator_invited', 'operator_activated', 'role_changed', 'operator_deactivated'
+      ))
         = (${table.toolName} IS NULL)`,
     ),
     check("audit_events_prev_hash_length", sql`octet_length(${table.prevHash}) = 32`),

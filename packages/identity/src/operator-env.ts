@@ -15,7 +15,7 @@ import {
   type OperatorSecretsPort,
 } from "./operator-secrets";
 import { createIdentityKeyPairFromKeys } from "./signer";
-import type { IdentityEnvErrorCode, IdentitySigner } from "./types";
+import type { IdentityEnvErrorCode, IdentitySigner, IdentityVerifier } from "./types";
 
 /**
  * Configuration of the operator contour from the environment, kept apart from the agent
@@ -134,6 +134,14 @@ export type OperatorAuthFromEnvResult =
       readonly ok: true;
       readonly resolver: OperatorAuthResolver;
       readonly signer: IdentitySigner;
+      /**
+       * The other half of the session key. The resolver is the right check for a session, but a
+       * control plane also mints tokens that are deliberately not sessions, such as the one that
+       * carries a subject from the password step to the second factor. Verifying those needs the
+       * verifier directly, and deriving a second one from the same key would be the same key with
+       * one more chance to pair it wrongly.
+       */
+      readonly verifier: IdentityVerifier;
       readonly secrets: OperatorSecretsPort;
       readonly audience: string;
       readonly issuer: string;
@@ -221,6 +229,7 @@ export function createOperatorAuthFromEnv(source: EnvSource): OperatorAuthFromEn
     ok: true,
     resolver: createOperatorAuthResolver(config),
     signer: keys.signer,
+    verifier: keys.verifier,
     secrets: createOperatorSecretsPort(totpKey.value),
     audience: audience.value,
     issuer,

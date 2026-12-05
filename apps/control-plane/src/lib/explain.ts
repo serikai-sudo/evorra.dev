@@ -185,7 +185,7 @@ function describeForbid(rule: DescribedRule, vocabulary: Vocabulary): PlainRule 
       lead: [
         `${verb} any record that is itself marked `,
         { strong: dataClassLabel(vocabulary, rule.resource.dataClass), tone: "danger" },
-        " is denied — this catches the record even if the request didn't flag it.",
+        " is denied. This catches the record even if the request didn't flag it.",
       ],
       bullets: [],
     };

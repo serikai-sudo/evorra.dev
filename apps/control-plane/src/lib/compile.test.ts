@@ -1,12 +1,12 @@
 import type { LanguageModel, OpenAiCompatibleModelEnv } from "@mcpshield/policy-compiler";
 import type { SecurityGate, SecurityReport } from "@mcpshield/security-gate";
+import { canonicalDigest } from "@mcpshield/security-ir";
 import { describe, expect, it } from "vitest";
 
 import {
   CATEGORY_LABELS,
   createPolicyChecker,
   DEMO_MODEL_QUESTION,
-  deployDecision,
   MAX_REQUIREMENT_LENGTH,
   parseRequirement,
   summariseGate,
@@ -181,43 +181,41 @@ describe("policy checker failure modes (fail closed, no demo fallback)", () => {
       expect(state.demoModel).toBe(false);
       expect(state.gate.passed).toBe(false);
       expect(state.gate.attacks.some((attack) => attack.status === "broke_through")).toBe(true);
-      expect(deployDecision(state)).toEqual({ status: "not_ready" });
+      // It compiled, so it has addresses. Only the gate stands between it and the register, and
+      // the proposer is what refuses it (`propose.test.ts`).
+      expect(state.artifacts?.irHash).toMatch(/^[0-9a-f]{32}$/);
     },
   );
 });
 
-describe("deployDecision", () => {
-  const gate = (passed: boolean) =>
-    ({
-      passed,
-      defeated: passed ? 20 : 19,
-      total: 20,
-      categories: [],
-      attacks: [],
-      durationMs: 1,
-    }) satisfies Extract<CheckState, { status: "checked" }>["gate"];
-  const checkedState = (passed: boolean): CheckState => ({
-    status: "checked",
-    rules: undefined,
-    cedar: [],
-    gate: gate(passed),
-    checkedAt: 0,
-    demoModel: true,
-  });
+describe("the addresses a passing check carries", () => {
+  it(
+    "are produced by the run that was attacked, in the spelling the register stores",
+    { timeout: 120_000 },
+    async () => {
+      const checker = createPolicyChecker({ modelConfig: { kind: "absent" } });
+      const state = checked(await checker.check(form({ requirement: SAMPLE_REQUIREMENT })));
+      expect(state.gate.passed).toBe(true);
+      // 32 hex and 64 hex, with no `ir-` prefix: exactly what `policy_versions` accepts and what
+      // a `policy_proposed` audit entry accepts. A prefixed address would fail both CHECKs.
+      expect(state.artifacts?.irHash).toMatch(/^[0-9a-f]{32}$/);
+      expect(state.artifacts?.bundleDigest).toMatch(/^[0-9a-f]{64}$/);
 
-  it("deploys only a fresh passing check", () => {
-    expect(deployDecision(checkedState(true))).toBe("deploy");
-    expect(deployDecision(checkedState(false))).toEqual({ status: "not_ready" });
-  });
+      // The bundle digest covers the policies and the schema this very run produced, so a second
+      // compilation of the same text is not what gets recorded.
+      const again = checked(await checker.check(form({ requirement: SAMPLE_REQUIREMENT })));
+      expect(again.artifacts).toEqual(state.artifacts);
+      expect(
+        canonicalDigest({ policies: state.cedar.map((policy) => policy.text), schema: {} }),
+      ).not.toBe(state.artifacts?.bundleDigest);
+    },
+  );
 
-  it.each([
-    [{ status: "busy" }, { status: "busy" }],
-    [{ status: "invalid" }, { status: "invalid" }],
-    [{ status: "unavailable" }, { status: "unavailable" }],
-    [{ status: "rejected", codes: ["x"] }, { status: "not_ready" }],
-    [{ status: "needs_clarification", questions: ["q"] }, { status: "not_ready" }],
-  ] satisfies [CheckState, unknown][])("maps %o to %o", (state, expected) => {
-    expect(deployDecision(state)).toEqual(expected);
+  it("are absent from every state that is not a check that finished", async () => {
+    const checker = createPolicyChecker({ modelConfig: { kind: "invalid" } });
+    const state = await checker.check(form({ requirement: SAMPLE_REQUIREMENT }));
+    expect(state.status).toBe("unavailable");
+    expect("artifacts" in state).toBe(false);
   });
 });
 

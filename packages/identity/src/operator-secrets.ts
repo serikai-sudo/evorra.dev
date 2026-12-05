@@ -344,10 +344,16 @@ export function unwrapTotpSecret(
   }
 }
 
-/** A fresh base32 TOTP seed, 160 bits as RFC 4226 §4 recommends. */
-export function generateTotpSecret(): string {
+/**
+ * A fresh base32 TOTP seed, 160 bits as RFC 4226 §4 recommends.
+ *
+ * The source of randomness is injectable so that a caller which must be reproducible under test —
+ * the enrolment half of an invitation claim — can pin the seed without a second base32 encoder
+ * existing in the repository. Production passes nothing and gets `randomBytes`.
+ */
+export function generateTotpSecret(random: (bytes: number) => Uint8Array = randomBytes): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bytes = randomBytes(20);
+  const bytes = random(20);
   let bits = 0;
   let value = 0;
   let out = "";

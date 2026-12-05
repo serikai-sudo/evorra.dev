@@ -1,0 +1,257 @@
+import { verifyAuditChain } from "@mcpshield/audit";
+import {
+  auditEvents,
+  createDatabase,
+  operatorAccounts,
+  roleChangeProposals,
+  type Database,
+} from "@mcpshield/db";
+import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
+import { asc, eq, sql } from "drizzle-orm";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { createHmac } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+/**
+ * The register the hosted-db journey runs against: a throwaway database named by the config,
+ * migrated with the real migrations, holding one operator with a password and a TOTP seed. The
+ * values are test values and nothing more; the seed is the RFC 6238 test secret.
+ */
+
+export const OPERATOR_SUB = "e2e.officer@bank.example";
+export const OPERATOR_PASSWORD = "operator passphrase for e2e";
+/** `12345678901234567890` in base32: the secret of the RFC 6238 test vectors. */
+export const OPERATOR_SEED = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+/**
+ * The admin of the onboarding journey. A second row rather than a second role on the operator:
+ * that row is asserted byte for byte by the Google cases, and an admin is also the only account
+ * that may reach the invite panel, so the two concerns stay separable.
+ */
+export const ADMIN_SUB = "e2e.admin@bank.example";
+export const ADMIN_PASSWORD = "admin passphrase for e2e";
+/** `abcdefghijklmnopqrst` in base32. Deliberately not the operator's seed. */
+export const ADMIN_SEED = "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U";
+
+export const INVITED_SUB = "invited.joiner@bank.example";
+export const INVITED_PASSWORD = "the joiner picks this one";
+
+/**
+ * The second admin of the role-change journey, seeded on demand rather than with the other two.
+ *
+ * Granting `admin` takes two admins, so that journey needs a register with two — and the files
+ * that assert a row byte for byte must keep getting the register they were written against. One
+ * call from one spec is the smallest way to say both.
+ */
+export const SECOND_ADMIN_SUB = "e2e.second@bank.example";
+export const SECOND_ADMIN_PASSWORD = "second admin passphrase for e2e";
+/** `tsrqponmlkjihgfedcba` in base32. Deliberately neither of the other two seeds. */
+export const SECOND_ADMIN_SEED = "ORZXQ6LPOBZG6ZDFMZTWQ2LKNNWG233Q";
+
+export const NEWCOMER_SUB = "newcomer@demo.example";
+export const NEWCOMER_PASSWORD = "twelve characters at least";
+/** Mixed case on purpose: the register must hold it lower cased. */
+export const VISITOR_EMAIL = "Visitor@Demo.Example";
+export const VISITOR_SUB = "visitor@demo.example";
+
+export const GOOGLE_FAILED =
+  "Sign in with Google did not complete. Try again, or use your password.";
+export const CREATE_FAILED = "Could not create an account with those details.";
+
+const MIGRATIONS = fileURLToPath(new URL("../../../../packages/db/migrations", import.meta.url));
+/** Cheap on purpose; the record is self-describing, so the server verifies it as it is. */
+const CHEAP = { cost: 1024, blockSize: 8, parallelization: 1 } as const;
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (value === undefined || value === "") {
+    throw new Error(`${name} is set by playwright.hosted-db.config.ts`);
+  }
+  return value;
+}
+
+export function fakeGoogle(): string {
+  return required("E2E_FAKE_GOOGLE");
+}
+
+/** RFC 6238 over the seed, from the definition rather than from the code under test. */
+export function totpCodeFor(secretBase32: string, nowMs: number): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const char of secretBase32.replace(/=+$/u, "")) {
+    bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
+  }
+  const bytes = Buffer.from((bits.match(/.{8}/gu) ?? []).map((byte) => Number.parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(nowMs / 1000 / 30)));
+  const mac = createHmac("sha1", bytes).update(counter).digest();
+  const offset = mac.readUInt8(mac.length - 1) & 0x0f;
+  const value = mac.readUInt32BE(offset) & 0x7f_ff_ff_ff;
+  return (value % 1_000_000).toString().padStart(6, "0");
+}
+
+async function asAdmin(statement: string): Promise<void> {
+  const admin = createDatabase(required("E2E_SERVER_DATABASE_URL"));
+  try {
+    await admin.db.execute(sql.raw(statement));
+  } finally {
+    await admin.close();
+  }
+}
+
+async function withRegister<T>(run: (db: Database) => Promise<T>): Promise<T> {
+  const handle = createDatabase(required("E2E_DATABASE_URL"));
+  try {
+    return await run(handle.db);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Creates the database the server was pointed at, migrates it and seeds the operator. */
+export async function createRegister(): Promise<void> {
+  const name = required("E2E_DATABASE_NAME");
+  await asAdmin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  await asAdmin(`CREATE DATABASE "${name}"`);
+  await withRegister(async (db) => {
+    await migrate(db, {
+      migrationsFolder: MIGRATIONS,
+      migrationsSchema: "drizzle",
+      migrationsTable: "__drizzle_migrations",
+    });
+    // As the seed script inserts them: provider and mfa_required come from the defaults of 0006.
+    await db
+      .insert(operatorAccounts)
+      .values([
+        seedRow(OPERATOR_SUB, OPERATOR_PASSWORD, OPERATOR_SEED, "operator"),
+        seedRow(ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED, "admin"),
+      ]);
+  });
+}
+
+/** A second admin in the register this run created. Only the role-change journey needs one. */
+export async function seedSecondAdmin(): Promise<void> {
+  await withRegister(async (db) => {
+    await db
+      .insert(operatorAccounts)
+      .values(seedRow(SECOND_ADMIN_SUB, SECOND_ADMIN_PASSWORD, SECOND_ADMIN_SEED, "admin"));
+  });
+}
+
+export type ProposalRecord = {
+  readonly subjectSub: string;
+  readonly proposerSub: string;
+  readonly state: string;
+  readonly approverSub: string | null;
+  readonly fromRoles: unknown;
+  readonly toRoles: unknown;
+};
+
+/** Every proposal the register holds, oldest first, as a reader of the register sees them. */
+export async function proposals(): Promise<readonly ProposalRecord[]> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({
+        subjectSub: roleChangeProposals.subjectSub,
+        proposerSub: roleChangeProposals.proposerSub,
+        state: roleChangeProposals.state,
+        approverSub: roleChangeProposals.approverSub,
+        fromRoles: roleChangeProposals.fromRoles,
+        toRoles: roleChangeProposals.toRoles,
+      })
+      .from(roleChangeProposals)
+      .orderBy(asc(roleChangeProposals.createdAt), asc(roleChangeProposals.id));
+    return rows;
+  });
+}
+
+/** One account with both factors, wrapped under this run's key and bound to its own address. */
+function seedRow(
+  sub: string,
+  password: string,
+  seed: string,
+  role: "operator" | "admin",
+): typeof operatorAccounts.$inferInsert {
+  const hashed = hashPassword(password, CHEAP);
+  if (!hashed.ok) {
+    throw new Error(hashed.code);
+  }
+  // The address is additional data of the wrap, so a blob cannot be moved to another account.
+  const wrapped = wrapTotpSecret(
+    seed,
+    Buffer.from(required("MCPSHIELD_OPERATOR_TOTP_KEY"), "hex"),
+    sub,
+  );
+  if (!wrapped.ok) {
+    throw new Error(wrapped.code);
+  }
+  return {
+    sub,
+    email: sub,
+    passwordHash: hashed.encoded,
+    totpSecret: wrapped.wrapped,
+    roles: [role],
+    active: true,
+  };
+}
+
+/**
+ * The chain as a reader of the trail sees it: the event types in the order they were appended,
+ * and the verdict of the real verifier over the whole thing. Nothing of the payload comes back —
+ * a test that needed a value out of it would be reading what the trail deliberately digests.
+ */
+export async function auditTrail(): Promise<{
+  readonly types: readonly string[];
+  readonly valid: boolean;
+}> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({ eventType: auditEvents.eventType })
+      .from(auditEvents)
+      .orderBy(asc(auditEvents.sequenceNumber));
+    const report = await verifyAuditChain({ db, timeoutMs: 30_000 });
+    return { types: rows.map((row) => row.eventType), valid: report.valid };
+  });
+}
+
+export async function dropRegister(): Promise<void> {
+  await asAdmin(`DROP DATABASE IF EXISTS "${required("E2E_DATABASE_NAME")}" WITH (FORCE)`);
+}
+
+export type RegisterRow = {
+  readonly provider: string;
+  readonly mfaRequired: boolean;
+  readonly hasSeed: boolean;
+  readonly passwordHash: string;
+  readonly roles: unknown;
+  readonly active: boolean;
+};
+
+/** One row as the register holds it, with the seed reduced to its presence. */
+export async function registerRow(sub: string): Promise<RegisterRow | undefined> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({
+        provider: operatorAccounts.provider,
+        mfaRequired: operatorAccounts.mfaRequired,
+        totpSecret: operatorAccounts.totpSecret,
+        passwordHash: operatorAccounts.passwordHash,
+        roles: operatorAccounts.roles,
+        active: operatorAccounts.active,
+      })
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, sub));
+    const row = rows[0];
+    if (row === undefined) {
+      return undefined;
+    }
+    return {
+      provider: row.provider,
+      mfaRequired: row.mfaRequired,
+      hasSeed: row.totpSecret !== null,
+      passwordHash: row.passwordHash,
+      roles: row.roles,
+      active: row.active,
+    };
+  });
+}
