@@ -89,7 +89,7 @@ test("team: the promotion card asks nobody when the register is unreadable", asy
   await expect(
     panel.getByRole("heading", { name: "Granting admin needs two admins" }),
   ).toBeVisible();
-  await expect(panel.getByTestId("promotion-no-register")).toContainText("see above");
+  await expect(panel.getByTestId("promotion-no-register")).toContainText("See above");
   await expect(panel.getByTestId("propose-role-form")).toHaveCount(0);
   await expect(panel.getByTestId("role-change-row")).toHaveCount(0);
   await expect(panel.getByTestId("approve-role-button")).toHaveCount(0);

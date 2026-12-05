@@ -56,7 +56,7 @@ export default async function ActivityPage({
                 ? formatCount(head.data.entries)
                 : head.source === "live"
                   ? "0"
-                  : "—"
+                  : "–"
             }
             hint="the chain's head sequence"
           />
@@ -67,7 +67,7 @@ export default async function ActivityPage({
                 ? `#${String(checkpoint.data.sequenceNumber)}`
                 : checkpoint.source === "live"
                   ? "none yet"
-                  : "—"
+                  : "–"
             }
             hint={
               checkpoint.source === "live" && checkpoint.data !== null

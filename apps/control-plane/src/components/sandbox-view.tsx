@@ -507,7 +507,7 @@ function ProofPanel({ view }: { readonly view: ProofView }): JSX.Element {
                   </td>
                   <td className="px-5 py-4 text-sm text-ink-muted">
                     {row.counterexample === undefined ? (
-                      <span className="text-ink-dim">—</span>
+                      <span className="text-ink-dim">–</span>
                     ) : (
                       <>
                         <span className="font-mono text-sm text-ink-strong">

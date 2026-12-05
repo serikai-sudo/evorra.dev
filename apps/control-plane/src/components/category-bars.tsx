@@ -16,7 +16,7 @@ export function CategoryBars({ bars }: { readonly bars: readonly CategoryBar[] }
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-body font-semibold text-ink-strong">{bar.label}</span>
             <span className="font-mono text-sm text-ink-muted tabular-nums">
-              {bar.score === null ? "—" : String(bar.score)}
+              {bar.score === null ? "–" : String(bar.score)}
             </span>
           </div>
           <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-surface-2">

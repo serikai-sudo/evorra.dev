@@ -37,7 +37,7 @@ describe("an event as a row", () => {
     expect(success.label).toBe("operator login");
     expect(success.tone).toBe("info");
     expect(success.actor).toBe("a.serik@bank.example");
-    expect(success.subject).toBe("—");
+    expect(success.subject).toBe("–");
 
     const failed = toEventView(
       row({ eventType: "operator_login", toolName: null, payload: { outcome: "invalid_totp" } }),
@@ -75,8 +75,8 @@ describe("an event as a row", () => {
 
   it("reads nothing off a payload that is not an object", () => {
     const view = toEventView(row({ toolName: null, payload: "not an object" }));
-    expect(view.actor).toBe("—");
-    expect(view.subject).toBe("—");
+    expect(view.actor).toBe("–");
+    expect(view.subject).toBe("–");
     expect(view.payloadJson).toBe('"not an object"');
   });
 });

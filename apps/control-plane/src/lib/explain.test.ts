@@ -56,7 +56,7 @@ describe("explainProposal", () => {
       "Any request where the context is tagged banking secrecy is denied, no matter who the user is or what they're trying to do.",
     );
     expect(plain(record?.lead ?? [])).toBe(
-      "Reading or writing any record that is itself marked banking secrecy is denied — this catches the record even if the request didn't flag it.",
+      "Reading or writing any record that is itself marked banking secrecy is denied. This catches the record even if the request didn't flag it.",
     );
   });
 

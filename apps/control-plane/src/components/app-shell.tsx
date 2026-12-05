@@ -230,7 +230,24 @@ export function AppShell({
       </aside>
 
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
-        {children}
+        {/*
+          The screen settles in instead of appearing in one frame. A CSS animation only plays when
+          the element mounts, so the key is the path: a real navigation remounts this wrapper and
+          the animation runs, while `router.refresh()` and a `?before=` page keep the same path and
+          so keep the same key — the live feed and the attack run still land under the reader
+          without the screen blinking at them.
+
+          The wrapper and not `<main>` itself: `#main` is the skip link's target and the element the
+          skip link focuses, so its identity has to survive a navigation.
+
+          Not a view transition. `@view-transition { navigation: auto }` governs cross-document
+          navigation, and every move inside this group is a same-document one, so the rule would
+          never fire; React's `<ViewTransition>` is on the experimental channel, and the react pin
+          here is exact.
+        */}
+        <div key={pathname} className="motion-safe:animate-screen-in">
+          {children}
+        </div>
       </main>
     </div>
   );

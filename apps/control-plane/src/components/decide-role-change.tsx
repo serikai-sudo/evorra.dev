@@ -86,7 +86,7 @@ export function DecideRoleChange({ proposal }: { readonly proposal: ProposalView
           // subject of this panel, and an admin should learn it here.
           <span data-testid="proposal-blocked" className="text-sm text-ink-soft">
             {proposal.blockedReason === undefined
-              ? "—"
+              ? "–"
               : PROPOSAL_BLOCK_TEXT[proposal.blockedReason]}
           </span>
         )}

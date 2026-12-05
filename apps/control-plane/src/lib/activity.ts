@@ -99,7 +99,7 @@ function subjectOf(row: EventRow): string {
     return row.toolName;
   }
   const version = numberField(row.payload, "versionNumber");
-  return version === undefined ? "—" : `policy #${String(version)}`;
+  return version === undefined ? "–" : `policy #${String(version)}`;
 }
 
 /** The actor of a row: an agent, or the operator who acted. */
@@ -109,7 +109,7 @@ function actorOf(row: EventRow): string {
     return shortId(agent);
   }
   const operator = field(row.payload, "operatorSub");
-  return operator === undefined ? "—" : shortId(operator);
+  return operator === undefined ? "–" : shortId(operator);
 }
 
 export function toEventView(row: EventRow): EventView {

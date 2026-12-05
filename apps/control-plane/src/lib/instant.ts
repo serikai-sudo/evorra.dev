@@ -13,10 +13,10 @@
  */
 export function utcInstant(iso: string | undefined): string {
   if (iso === undefined) {
-    return "—";
+    return "–";
   }
   const at = new Date(iso);
   return Number.isNaN(at.getTime())
-    ? "—"
+    ? "–"
     : `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
