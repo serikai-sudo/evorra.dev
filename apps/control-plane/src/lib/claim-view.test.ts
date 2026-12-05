@@ -149,7 +149,7 @@ describe("the role an invitation carries", () => {
   });
 
   it("answers a dash for a row that names none", () => {
-    expect(roleLabel([])).toBe("—");
+    expect(roleLabel([])).toBe("–");
   });
 });
 

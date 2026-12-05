@@ -213,7 +213,7 @@ function Executors({ view }: { readonly view: ManifestView }): JSX.Element {
                     {tool.implementation}
                   </td>
                   <td className="px-5 py-4 font-mono text-sm text-ink-muted">
-                    {tool.arguments.length === 0 ? "—" : tool.arguments.join(", ")}
+                    {tool.arguments.length === 0 ? "–" : tool.arguments.join(", ")}
                   </td>
                   <td className="px-5 py-4 font-mono text-sm text-ink-muted">
                     {tool.endpoints.length === 0 && tool.effects.length === 0
@@ -433,7 +433,7 @@ function DecisionsTable({ rows }: { readonly rows: readonly DecisionRow[] }): JS
                   )}
                 </td>
                 <td className="px-5 py-4 font-mono text-sm text-ink-muted">
-                  {row.toolName === "" ? "—" : row.toolName}
+                  {row.toolName === "" ? "–" : row.toolName}
                 </td>
                 <td className="px-5 py-4">
                   {row.kind === "decided" ? (

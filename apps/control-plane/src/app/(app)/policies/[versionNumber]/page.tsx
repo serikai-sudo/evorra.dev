@@ -130,13 +130,13 @@ function Detail({
             {utcInstant(policy.createdAt)}
           </Fact>
           <Fact label="Approved by" row>
-            {policy.approverSub ?? "— not yet approved"}
+            {policy.approverSub ?? "Not yet approved"}
           </Fact>
           <Fact label="Approved at" row>
             {utcInstant(policy.approvedAt)}
           </Fact>
           <Fact label="Signing key" mono row>
-            {policy.signatureKeyId ?? "—"}
+            {policy.signatureKeyId ?? "–"}
           </Fact>
         </Facts>
         <p className="mt-4 border-t border-line-soft pt-4 text-sm text-ink-muted">

@@ -277,7 +277,7 @@ function MemberRow({ member }: { readonly member: MemberView }): JSX.Element {
           // Said rather than left as a missing button: the reason is the subject of this screen,
           // and an admin should learn it here and not by pressing and being refused.
           <span data-testid="member-blocked" className="text-sm text-ink-soft">
-            {member.blockedReason === undefined ? "—" : MEMBER_BLOCK_TEXT[member.blockedReason]}
+            {member.blockedReason === undefined ? "–" : MEMBER_BLOCK_TEXT[member.blockedReason]}
           </span>
         )}
       </td>

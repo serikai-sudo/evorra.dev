@@ -122,7 +122,7 @@ export function roleLabel(roles: readonly InvitableRole[]): string {
       strongest = role;
     }
   }
-  return strongest === undefined ? "—" : ROLE_LABEL[strongest];
+  return strongest === undefined ? "–" : ROLE_LABEL[strongest];
 }
 
 /** The key in groups of four, which is how it is typed into an authenticator. */

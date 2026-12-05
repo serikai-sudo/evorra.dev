@@ -693,7 +693,7 @@ export const CANCEL_ROLE_TONE: Readonly<Record<CancelRoleRefusal, "warn" | "err"
 
 /** Why a row offers no button, said rather than left as a gap. */
 export const PROPOSAL_BLOCK_TEXT: Readonly<Record<ProposalBlock, string>> = {
-  proposer: "you proposed this — a second admin approves it",
+  proposer: "you proposed this; a second admin approves it",
   subject: "this is about your own account",
 };
 
@@ -722,7 +722,7 @@ export const INVITES_EMPTY = "Nobody has an unused invitation.";
  * that created it, and a refresh of that screen lost it on purpose.
  */
 export const INVITES_NO_LINK =
-  "The links themselves are not stored — only a hash of each — so none of them can be shown again. If somebody lost theirs, withdraw it and invite them again.";
+  "Only a hash of each link is stored, so none of them can be shown again. If somebody lost theirs, withdraw it and invite them again.";
 
 /**
  * An expired invitation still holds its address, and this is the only screen that says so. The
@@ -734,7 +734,7 @@ export const INVITES_EXPIRED_NOTE =
 export const PROMOTION_HEADING = "Granting admin needs two admins";
 
 export const PROMOTION_LEAD =
-  "An invitation can only ever carry reviewer or operator — the register's own CHECK refuses admin — because a link is claimed by somebody nobody is watching. So admin is granted here instead: one admin proposes it, a second approves, and the change is written to the audit chain as role_changed.";
+  "An invitation can only ever carry reviewer or operator, because a link is claimed by somebody nobody is watching, and the register's own CHECK refuses admin. So admin is granted here instead: one admin proposes it, a second approves, and the change is written to the audit chain as role_changed.";
 
 /**
  * What the proposer is told they are not doing. The second admin is the whole mechanism, so the
@@ -753,7 +753,7 @@ export const PROPOSALS_EMPTY = "No role change is waiting for a decision.";
  * copy of it would be the same sentence twice under two headings with the same words.
  */
 export const PROMOTION_NO_REGISTER =
-  "Nobody can be proposed while the operator register is unavailable — see above.";
+  "Nobody can be proposed while the operator register is unavailable. See above.";
 
 /** Said on the subject picker: a deactivated account has no rights worth moving. */
 export const PROMOTION_SUBJECT_NOTE = "Active members only.";

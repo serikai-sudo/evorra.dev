@@ -362,9 +362,9 @@ describe("the version number in a URL", () => {
 describe("an instant on a screen", () => {
   it("is UTC to the second, with no locale in it", () => {
     expect(utcInstant("2026-11-21T09:15:30.123Z")).toBe("2026-11-21 09:15:30 UTC");
-    expect(utcInstant(undefined)).toBe("—");
+    expect(utcInstant(undefined)).toBe("–");
     for (const value of ["", "not a date", "2026-13-40T00:00:00Z"]) {
-      expect(utcInstant(value), value).toBe("—");
+      expect(utcInstant(value), value).toBe("–");
     }
   });
 });
