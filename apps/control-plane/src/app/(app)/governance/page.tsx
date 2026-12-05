@@ -10,8 +10,9 @@ import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
 import { ApproveVersion } from "@/components/approve-version";
-import { InviteOperator } from "@/components/invite-operator";
+import { InviteMember } from "@/components/invite-member";
 import { Unavailable } from "@/components/unavailable";
+import { INVITE_HEADING, INVITE_LEAD } from "@/lib/invite-view";
 import { getBackend, POLICIES_LIMIT, type DeployedPolicy, type Sourced } from "@/lib/backend";
 import { getLiveServerSnapshot } from "@/lib/mcp-server";
 import type { OperatorsRead, OperatorSummary } from "@/lib/operators";
@@ -134,12 +135,12 @@ function Operators({
 
       {mayInvite ? (
         <div data-testid="invite-panel" className="border-t border-line-soft pt-5">
-          <h3 className="font-display text-h3 font-semibold text-ink-strong">Add a reader</h3>
-          <p className="mt-1.5 mb-3.5 max-w-[56ch] text-sm text-ink-muted">
-            The password and the authenticator seed are shown once, here, and stored only in a form
-            nobody can read back.
-          </p>
-          <InviteOperator />
+          <MonoLabel>team</MonoLabel>
+          <h3 className="mt-2 font-display text-h3 font-semibold text-ink-strong">
+            {INVITE_HEADING}
+          </h3>
+          <p className="mt-1.5 mb-3.5 max-w-[56ch] text-sm text-ink-muted">{INVITE_LEAD}</p>
+          <InviteMember />
         </div>
       ) : null}
     </Card>
@@ -332,16 +333,15 @@ function Trace(): JSX.Element {
         </Link>
       </div>
       <div
-        data-testid="creation-gap"
+        data-testid="approval-gap"
         className="rounded-xl border border-warn-line bg-warn-bg px-5 py-4"
       >
-        <h2 className="font-display text-h3 font-semibold text-warn-fg">
-          Two things are not in it
-        </h2>
+        <h2 className="font-display text-h3 font-semibold text-warn-fg">One thing is not in it</h2>
         <p className="mt-1.5 text-sm text-warn-fg">
-          Creating an account, which the chain has no event type for, so this screen creates readers
-          only. And an approval whose entry the chain refused: the register keeps it, the press says
-          so, and nobody can approve that version again. Both are reported rather than assumed away.
+          An approval whose entry the chain refused: the register keeps it, the press says so, and
+          nobody can approve that version again. It is reported rather than assumed away. Inviting
+          somebody and activating an account are both in the chain, so creating an account is no
+          longer the hole it was.
         </p>
       </div>
     </div>

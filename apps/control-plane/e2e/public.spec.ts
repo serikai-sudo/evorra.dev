@@ -80,6 +80,30 @@ test("the second factor page carries the same panel, and one h1", async ({ page 
   await expect(page.getByRole("button", { name: "Verify and sign in" })).toBeVisible();
 });
 
+test("a claim link this deployment cannot honour says so once, and asks for nothing", async ({
+  page,
+}) => {
+  // Public by necessity: the visitor has no account yet. This deployment has no register, so the
+  // link cannot be looked up — and that answers exactly as a spent or lapsed one does, because a
+  // stranger holding a URL has no business learning which of those it is.
+  const response = await page.goto(`/claim/${"z".repeat(43)}`);
+  expect(response?.status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "This link cannot be used" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole("complementary", { name: "About evorra" })).toBeVisible();
+  await expect(
+    page.getByText("This invitation link is no longer valid or has expired.", { exact: true }),
+  ).toBeVisible();
+  // A form that cannot succeed must not collect a password or an authenticator key.
+  await expect(page.locator("form")).toHaveCount(0);
+  await expect(page.getByLabel("Repeat password")).toHaveCount(0);
+  await expect(page.getByTestId("claim-seed")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Activate account" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+});
+
 test("an unknown public address is a styled 404, not the framework's", async ({ page }) => {
   const response = await page.goto("/no-such-page");
   expect(response?.status()).toBe(404);

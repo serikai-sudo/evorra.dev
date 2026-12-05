@@ -53,7 +53,7 @@ async function signInWithPassword(page: Page, email: string, password: string): 
   // Hosted mode opens on the choice of door; the password form is one click in.
   await page.getByRole("button", { name: "Sign in with email" }).click();
   await page.getByLabel("Work email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel(/^Password/u).fill(password);
   await page.getByRole("button", { name: "Continue to two-factor" }).click();
 }
 
@@ -90,9 +90,10 @@ test("an email sign up creates a reviewer and lands on the console with a Strict
     roles: ["reviewer"],
     active: true,
   });
-  // A reviewer: the screens that change the register are not theirs.
+  // A reviewer: the screens that change the register are not theirs. A real 403, inside the
+  // shell, because the role is the reason — not a 404, which would say the screen is not there.
   const governance = await page.goto("/governance");
-  expect(governance?.status()).toBe(404);
+  expect(governance?.status()).toBe(403);
 });
 
 test("the new account signs in with its password alone and never sees the code page", async ({

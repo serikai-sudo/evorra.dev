@@ -13,7 +13,6 @@ import {
   type GovernanceDeps,
   type GovernancePort,
 } from "./governance";
-import type { InviteResult } from "./operator-invite";
 import type { ApproveResult } from "./policy-register";
 import type { SessionState } from "./session";
 
@@ -60,7 +59,6 @@ function session(role: OperatorRoleName, sub = "dauren@bank.example"): () => Pro
 type Calls = {
   approved: unknown[];
   recorded: unknown[];
-  invited: unknown[];
   warnings: string[];
   /** Every port call in the order it happened, so "the row, then the trail" is checkable. */
   order: string[];
@@ -70,7 +68,6 @@ function port(
   calls: Calls,
   answers: {
     readonly approve?: ApproveResult;
-    readonly invite?: InviteResult;
     readonly recordFails?: boolean;
   } = {},
 ): GovernancePort {
@@ -106,19 +103,6 @@ function port(
         ? Promise.reject(new Error("chain refused"))
         : Promise.resolve();
     },
-    invite: (input) => {
-      calls.invited.push(input);
-      return Promise.resolve(
-        answers.invite ?? {
-          ok: true,
-          sub: "new@bank.example",
-          roles: ["reviewer"],
-          temporaryPassword: "pw-16-characters",
-          secretBase32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-          uri: "otpauth://totp/evorra:new@bank.example?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-        },
-      );
-    },
   };
 }
 
@@ -130,13 +114,6 @@ function deps(
   return {
     readSession: session("operator"),
     database: PRESENT,
-    secrets: {
-      kind: "present",
-      value: {
-        wrap: () => ({ ok: true, wrapped: new Uint8Array(45) }),
-        unwrap: () => ({ ok: true, secretBase32: "GEZDGNBVGY3TQOJQ" }),
-      },
-    },
     keys: () => KEYS,
     openPort: () => port(calls, answers),
     warn: (line) => calls.warnings.push(line),
@@ -145,11 +122,11 @@ function deps(
 }
 
 function freshCalls(): Calls {
-  return { approved: [], recorded: [], invited: [], warnings: [], order: [] };
+  return { approved: [], recorded: [], warnings: [], order: [] };
 }
 
 describe("who may act", () => {
-  it("lets an operator approve and an admin create, and nobody else", async () => {
+  it("lets an operator approve and an admin invite, and nobody else", async () => {
     for (const [role, approve, invite] of [
       ["admin", true, true],
       ["operator", true, false],
@@ -304,18 +281,10 @@ describe("approving", () => {
         throw new Error("boom");
       },
       recordApproval: () => Promise.resolve(),
-      invite: () => {
-        throw new Error("boom");
-      },
     };
     expect(await createGovernance(deps(calls, { openPort: () => exploding })).approve(7)).toEqual({
       status: "unavailable",
     });
-    expect(
-      await createGovernance(
-        deps(calls, { readSession: session("admin"), openPort: () => exploding }),
-      ).invite({ email: "a@bank.example", roles: ["reviewer"] }),
-    ).toEqual({ status: "unavailable" });
   });
 
   it("carries no address, key or SQL into the answer", async () => {
@@ -326,93 +295,6 @@ describe("approving", () => {
     const serialised = JSON.stringify(outcome);
     for (const literal of ["bank.example", "9f", "policy_versions"]) {
       expect(serialised, literal).not.toContain(literal);
-    }
-  });
-});
-
-describe("inviting", () => {
-  it("creates the account and hands back both secrets once", async () => {
-    const calls = freshCalls();
-    const outcome = await createGovernance(deps(calls, { readSession: session("admin") })).invite({
-      email: "new@bank.example",
-      roles: ["reviewer"],
-    });
-
-    expect(outcome).toEqual({
-      status: "created",
-      sub: "new@bank.example",
-      roles: ["reviewer"],
-      temporaryPassword: "pw-16-characters",
-      secretBase32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-      uri: "otpauth://totp/evorra:new@bank.example?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-    });
-    // The acting admin travels with the request: the writer checks the register still lists them
-    // as active, which a fifteen-minute session cannot.
-    expect(calls.invited).toEqual([
-      { email: "new@bank.example", roles: ["reviewer"], actorSub: "dauren@bank.example" },
-    ]);
-    // No audit entry, because no event type exists for creating an account. The screen says so.
-    expect(calls.recorded).toEqual([]);
-  });
-
-  it("refuses an operator who is not an admin", async () => {
-    const calls = freshCalls();
-    for (const role of ["operator", "reviewer"] as const) {
-      expect(
-        await createGovernance(deps(calls, { readSession: session(role) })).invite({
-          email: "new@bank.example",
-          roles: ["reviewer"],
-        }),
-        role,
-      ).toEqual({ status: "forbidden" });
-    }
-    expect(calls.invited).toEqual([]);
-  });
-
-  it("refuses a form that did not submit strings", async () => {
-    const calls = freshCalls();
-    const governance = createGovernance(deps(calls, { readSession: session("admin") }));
-    for (const input of [
-      { email: null, roles: ["reviewer"] },
-      { email: 7, roles: ["reviewer"] },
-      { email: "a@bank.example", roles: [7] },
-      { email: "a@bank.example", roles: [null] },
-    ]) {
-      expect(await governance.invite(input), JSON.stringify(input)).toEqual({ status: "invalid" });
-    }
-    expect(calls.invited).toEqual([]);
-  });
-
-  it("creates nobody when this deployment cannot seal a seed", async () => {
-    // An account with one factor is not an account, so the absence of the operator key is the end
-    // of it rather than something to work around.
-    const calls = freshCalls();
-    expect(
-      await createGovernance(
-        deps(calls, { readSession: session("admin"), secrets: { kind: "absent" } }),
-      ).invite({ email: "a@bank.example", roles: ["reviewer"] }),
-    ).toEqual({ status: "unavailable" });
-    expect(calls.invited).toEqual([]);
-  });
-
-  it("passes every refusal of the writer through as its own answer", async () => {
-    for (const [code, status] of [
-      ["invalid_input", "invalid"],
-      ["role_not_grantable", "role_not_grantable"],
-      ["actor_inactive", "inactive"],
-      ["taken", "taken"],
-      ["secret_failed", "unavailable"],
-      ["unconfirmed", "unconfirmed"],
-      ["rejected", "rejected"],
-      ["unavailable", "unavailable"],
-    ] as const) {
-      const calls = freshCalls();
-      expect(
-        await createGovernance(
-          deps(calls, { readSession: session("admin") }, { invite: { ok: false, code } }),
-        ).invite({ email: "a@bank.example", roles: ["reviewer"] }),
-        code,
-      ).toEqual({ status });
     }
   });
 });

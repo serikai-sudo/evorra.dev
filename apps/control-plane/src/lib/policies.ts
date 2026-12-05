@@ -318,15 +318,8 @@ export const POLICY_STATUS_LABEL: Readonly<Record<PolicyStatus, string>> = {
 export const LIVE_SERVER_ID = "credit-dossier";
 
 /**
- * An instant to the second, in UTC. An auditor comparing a row with a signed artifact works in
- * the instant the artifact carries, so no local time and no locale formatting.
+ * Re-exported from `./instant`, where it lives so that a client component can print a date
+ * without pulling this module's `node:crypto` into the browser bundle. Every screen that imports
+ * it from here keeps working.
  */
-export function utcInstant(iso: string | undefined): string {
-  if (iso === undefined) {
-    return "—";
-  }
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? "—"
-    : `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
-}
+export { utcInstant } from "./instant";

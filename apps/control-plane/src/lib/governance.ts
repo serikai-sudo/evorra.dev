@@ -5,29 +5,27 @@ import {
   type PolicyVersionInput,
   type PolicyVersionSealResult,
 } from "@mcpshield/evidence";
-import type { OperatorSecretsPort } from "@mcpshield/identity";
 
 import type { OptionalConfig } from "@/env";
 
 import { sharedDatabase } from "./backend";
 import { getEvidenceKeys, type EvidenceKeys } from "./evidence-keys";
-import {
-  inviteOperator,
-  type InvitableRole,
-  type InviteDeps,
-  type InviteInput,
-  type InviteResult,
-} from "./operator-invite";
 import { approvePolicyVersion, type ApproveInput, type ApproveResult } from "./policy-register";
 import { hasRole, type OperatorSession, type SessionState } from "./session";
 
 /**
- * The two decisions of the governance screen, separated from the Server Actions that wire them.
+ * The approval decision of the governance screen, separated from the Server Action that wires it,
+ * plus the two role resolvers the screen's actions share.
  *
  * The actions themselves can only be exercised through a request: they read cookies and revalidate
  * a path. Everything worth testing is here — who may act, what is checked before anything is
  * written, in which order the two writes of an approval happen, and what the operator is told when
  * the second one fails.
+ *
+ * Inviting somebody used to be the second decision here, back when it meant writing an account
+ * with a password the admin had just read off the screen. It is now a one-time link the admin
+ * never learns anything else about, so the whole decision belongs to `./invite-link` and the
+ * action calls it directly.
  */
 
 /** Lock, statement and append timeout of the audit write, ms. */
@@ -59,29 +57,6 @@ export type ApproveOutcome =
    * operator is told to look rather than told it worked: the approval is final once it lands, so
    * pressing again on the assumption that nothing happened is answered by the register itself.
    */
-  | { readonly status: "unconfirmed" }
-  | { readonly status: "unavailable" };
-
-export type InviteOutcome =
-  /** The one time these two secrets exist in a readable form. */
-  | {
-      readonly status: "created";
-      readonly sub: string;
-      readonly roles: readonly InvitableRole[];
-      readonly temporaryPassword: string;
-      readonly secretBase32: string;
-      readonly uri: string;
-    }
-  /** Only an admin may create an account. */
-  | { readonly status: "forbidden" }
-  | { readonly status: "invalid" }
-  /** A role the console does not grant was asked for: it creates readers only. */
-  | { readonly status: "role_not_grantable" }
-  /** The register no longer knows this admin as active, whatever their session still says. */
-  | { readonly status: "inactive" }
-  | { readonly status: "taken" }
-  | { readonly status: "rejected" }
-  /** The write did not answer, so whether the account exists is not known. */
   | { readonly status: "unconfirmed" }
   | { readonly status: "unavailable" };
 
@@ -133,7 +108,7 @@ export async function policyApprover(
   }
 }
 
-/** The admin who may create an operator, or nobody. Fail closed. */
+/** The admin who may invite somebody, or nobody. Fail closed. */
 export async function operatorAdmin(
   readSession: () => Promise<SessionState>,
 ): Promise<OperatorSession | undefined> {
@@ -147,7 +122,7 @@ export async function operatorAdmin(
   }
 }
 
-/** The two writes of an approval, and the one write of an invite. One port, one database. */
+/** The two writes of an approval. One port, one database. */
 export type GovernancePort = {
   readonly approve: (input: ApproveInput) => Promise<ApproveResult>;
   /** Appends `policy_approved` to the shared chain. Rejects when the chain refuses it. */
@@ -156,7 +131,6 @@ export type GovernancePort = {
     readonly versionNumber: number;
     readonly irHash: string;
   }) => Promise<void>;
-  readonly invite: (input: InviteInput, deps: InviteDeps) => Promise<InviteResult>;
 };
 
 export function postgresGovernance(databaseUrl: string): GovernancePort {
@@ -175,15 +149,12 @@ export function postgresGovernance(databaseUrl: string): GovernancePort {
         irHash: input.irHash,
       });
     },
-    invite: (input, inviteDeps) => inviteOperator(db, input, inviteDeps),
   };
 }
 
 export type GovernanceDeps = {
   readonly readSession: () => Promise<SessionState>;
   readonly database: OptionalConfig<string>;
-  /** The operator contour's secrets port, which seals a new account's TOTP seed to its address. */
-  readonly secrets: OptionalSecrets;
   /** The evidence key pair that signs an approval. */
   readonly keys?: () => EvidenceKeys;
   readonly openPort?: (databaseUrl: string) => GovernancePort;
@@ -192,18 +163,8 @@ export type GovernanceDeps = {
   readonly warn?: (line: string) => void;
 };
 
-/** Present only when the operator contour is configured; absent means nobody can be created. */
-export type OptionalSecrets =
-  { readonly kind: "present"; readonly value: OperatorSecretsPort } | { readonly kind: "absent" };
-
-export type InviteRequest = {
-  readonly email: unknown;
-  readonly roles: readonly unknown[];
-};
-
 export type Governance = {
   approve(versionNumber: unknown): Promise<ApproveOutcome>;
-  invite(input: InviteRequest): Promise<InviteOutcome>;
 };
 
 export function createGovernance(deps: GovernanceDeps): Governance {
@@ -275,60 +236,6 @@ export function createGovernance(deps: GovernanceDeps): Governance {
     return { status: "approved", versionNumber: written.versionNumber };
   };
 
-  const decideInvite = async (input: InviteRequest): Promise<InviteOutcome> => {
-    const admin = await operatorAdmin(deps.readSession);
-    if (admin === undefined) {
-      return { status: "forbidden" };
-    }
-    if (typeof input.email !== "string") {
-      return { status: "invalid" };
-    }
-    const roles = input.roles.filter((role): role is string => typeof role === "string");
-    if (roles.length !== input.roles.length) {
-      return { status: "invalid" };
-    }
-    if (deps.database.kind !== "present") {
-      return { status: "unavailable" };
-    }
-    if (deps.secrets.kind !== "present") {
-      // No sealing key means no second factor, and an account with one factor is not an account.
-      return { status: "unavailable" };
-    }
-
-    const port = (deps.openPort ?? postgresGovernance)(deps.database.value);
-    const created = await port.invite(
-      { email: input.email, roles, actorSub: admin.sub },
-      { secrets: deps.secrets.value },
-    );
-    if (!created.ok) {
-      switch (created.code) {
-        case "invalid_input":
-          return { status: "invalid" };
-        case "role_not_grantable":
-          return { status: "role_not_grantable" };
-        case "actor_inactive":
-          return { status: "inactive" };
-        case "taken":
-          return { status: "taken" };
-        case "secret_failed":
-        case "unavailable":
-          return { status: "unavailable" };
-        case "unconfirmed":
-          return { status: "unconfirmed" };
-        case "rejected":
-          return { status: "rejected" };
-      }
-    }
-    return {
-      status: "created",
-      sub: created.sub,
-      roles: created.roles,
-      temporaryPassword: created.temporaryPassword,
-      secretBase32: created.secretBase32,
-      uri: created.uri,
-    };
-  };
-
   return {
     // Fail closed rather than throw. An action that rejects gives the screen a generic error and
     // no state, so a broken dependency would look like a refused press. `unavailable` and
@@ -336,13 +243,6 @@ export function createGovernance(deps: GovernanceDeps): Governance {
     approve: async (versionNumber) => {
       try {
         return await decideApprove(versionNumber);
-      } catch {
-        return { status: "unavailable" };
-      }
-    },
-    invite: async (input) => {
-      try {
-        return await decideInvite(input);
       } catch {
         return { status: "unavailable" };
       }

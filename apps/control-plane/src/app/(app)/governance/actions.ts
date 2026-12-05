@@ -1,43 +1,33 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { randomBytes } from "node:crypto";
 
-import { readDatabaseConfig } from "@/env";
-import {
-  createGovernance,
-  type ApproveOutcome,
-  type InviteOutcome,
-  type OptionalSecrets,
-} from "@/lib/governance";
-import { getOperatorAuth } from "@/lib/operator-auth";
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+
+import { readDatabaseConfig, readInviteTtlMs } from "@/env";
+import { sharedDatabase } from "@/lib/backend";
+import { createGovernance, operatorAdmin, type ApproveOutcome } from "@/lib/governance";
+import { createInvite } from "@/lib/invite-link";
+import { inviteLinkFor, type InviteRefusal, type InviteState } from "@/lib/invite-view";
 import { readSession } from "@/lib/session";
 
 /**
  * The two Server Actions of the governance screen.
  *
  * Both are POST endpoints, and this build of Next has no middleware in front of one, so the role
- * is checked inside `createGovernance` and not by the page that rendered the button. A reviewer
- * who finds the action id in the client bundle of a screen they can load reaches the same gate.
+ * is checked inside the action and not by the page that rendered the button. A reviewer who finds
+ * the action id in the client bundle of a screen they can load reaches the same gate.
  *
- * The thinking is in `@/lib/governance`, which can be tested without a request. These two wire it
- * to a form and tell the screen to re-read the register afterwards.
+ * The approval's thinking is in `@/lib/governance`; the invitation's is in `@/lib/invite-link`.
+ * Both can be tested without a request. These two wire them to a form and tell the screen to
+ * re-read the register afterwards.
  */
 
 export type ApproveState = { readonly status: "idle" } | ApproveOutcome;
-export type InviteState = { readonly status: "idle" } | InviteOutcome;
-
-/** The secrets port, or nothing: a deployment that cannot authenticate cannot create operators. */
-function secrets(): OptionalSecrets {
-  const auth = getOperatorAuth();
-  return auth.ok ? { kind: "present", value: auth.secrets } : { kind: "absent" };
-}
 
 function governance(): ReturnType<typeof createGovernance> {
-  return createGovernance({
-    readSession,
-    database: readDatabaseConfig(process.env),
-    secrets: secrets(),
-  });
+  return createGovernance({ readSession, database: readDatabaseConfig(process.env) });
 }
 
 /**
@@ -70,23 +60,70 @@ export async function approvePolicyVersion(
   return outcome;
 }
 
-/** The roles from the form, as checkboxes submit them: absent means none were ticked. */
-function rolesOf(formData: FormData): readonly unknown[] {
-  return formData.getAll("roles");
+function refusedInvite(code: InviteRefusal): InviteState {
+  return Object.freeze({ status: "refused", code });
 }
 
-export async function inviteOperatorAction(
+/**
+ * Where the link is shown. The origin comes from the request, so a console behind a proxy that
+ * does not set `x-forwarded-proto` is read as plain `http` — `inviteLinkFor` refuses anything
+ * that is not `https` or loopback and falls back to the path alone, rather than printing a link
+ * that points somewhere an admin did not mean to send a colleague.
+ */
+async function requestOrigin(): Promise<string> {
+  const header = await headers();
+  const proto = header.get("x-forwarded-proto") === "https" ? "https" : "http";
+  return `${proto}://${header.get("host") ?? ""}`;
+}
+
+/**
+ * Inviting a member: the admin names an address and a role, and gets a link they can send once.
+ *
+ * Three gates, as everywhere on this screen. The page hides the panel from anyone below admin;
+ * this action asks `operatorAdmin` again, because the panel being absent is not a check; and
+ * `createInvite` re-reads the register under the chain lock, because a session says `admin` for
+ * fifteen minutes whatever the register has since decided.
+ */
+export async function inviteMemberAction(
   _previous: InviteState,
   formData: FormData,
 ): Promise<InviteState> {
-  const outcome = await governance().invite({
-    email: formData.get("email"),
-    roles: rolesOf(formData),
-  });
-  if (outcome.status === "created") {
-    revalidatePath("/governance");
+  const admin = await operatorAdmin(readSession);
+  if (admin === undefined) {
+    return refusedInvite("forbidden");
   }
-  // The two secrets travel back in this state and nowhere else. They are not logged, not written
-  // to a second table and not re-readable: the admin copies them now or creates another account.
-  return outcome;
+  const database = readDatabaseConfig(process.env);
+  const ttl = readInviteTtlMs(process.env);
+  if (database.kind !== "present" || ttl.kind === "invalid") {
+    // A lifetime that was set and cannot be read is not a reason to use the default: the window
+    // is the whole exposure of a link nobody has used yet.
+    return refusedInvite("unavailable");
+  }
+  const outcome = await createInvite(
+    {
+      db: sharedDatabase(database.value),
+      clock: Date.now,
+      random: randomBytes,
+      ...(ttl.kind === "present" ? { ttlMs: ttl.value } : {}),
+    },
+    {
+      actorSub: admin.sub,
+      actorRoles: [admin.role],
+      email: formData.get("email"),
+      role: formData.get("role"),
+    },
+  );
+  if (!outcome.ok) {
+    return refusedInvite(outcome.code);
+  }
+  // The register holds a new row, so the list beside the panel is now out of date.
+  revalidatePath("/governance");
+  // The token travels back in this state and nowhere else: it is not logged, not stored and not
+  // re-readable, because the register keeps only its hash.
+  return Object.freeze({
+    status: "created",
+    link: inviteLinkFor(await requestOrigin(), outcome.token),
+    sub: outcome.sub,
+    expiresAt: outcome.expiresAt.toISOString(),
+  });
 }
