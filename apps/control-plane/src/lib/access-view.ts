@@ -140,22 +140,39 @@ export const FIRST_ADMIN_HEADING = "Where the first admin comes from";
 /**
  * The one thing the four steps above presuppose and never state: who the first admin is.
  *
- * Every path in this block begins "ask an admin", which leaves the chain without a first link, and
- * the question a reader has next is which service they register with. The answer is none, and that
- * is worth saying rather than implying. How the account is actually made at install time belongs in
- * `DEPLOY.md`, where somebody running an install is already looking; a public page naming a command
- * or an environment variable would be speaking to the wrong person, which is the rule
- * `e2e/public.spec.ts` states for the auth pages.
+ * Written as a procedure rather than prose because it is one, and it is the only part of this page
+ * addressed to the person installing evorra rather than the person using it. The command below is
+ * the real one, from `package.json` and `scripts/seed-admin.ts`: the same script name, the same
+ * argument order, and the two variables it actually reads. Its optional fourth argument, the role,
+ * is left off because the first seed is an admin and step 03 says so.
  */
-export const FIRST_ADMIN_BODY: readonly string[] = Object.freeze([
-  "Nobody registers with anything. There is no sign-up server and no outside identity provider: " +
-    "evorra runs inside your own network, and the operator register is a table in your own " +
-    "database. The first admin account is created on the server when the platform is installed, " +
-    "by whoever deploys it, and that person sets their own password and authenticator at the same " +
-    "time. Every account after it descends from that one by invitation.",
-  "The six-digit code is computed on your phone from a key and the clock, with no network. That is " +
-    "what lets a second factor work inside an air-gapped bank.",
+export const FIRST_ADMIN_STEPS: readonly AccessStep[] = Object.freeze([
+  Object.freeze({
+    n: "01",
+    title: "Nobody invites the first admin",
+    body: "There is no one to invite from, so the account is written straight into the register.",
+  }),
+  Object.freeze({
+    n: "02",
+    title: "The engineer who deploys evorra runs the seed script",
+    body: "Once, on the server, at install time.",
+  }),
+  Object.freeze({
+    n: "03",
+    title: "An email, a password and a TOTP seed",
+    body: "The three become one row in operator_accounts, with the admin role.",
+  }),
+  Object.freeze({
+    n: "04",
+    title: "Everyone else is invited",
+    body: "From the Team screen, by that admin. Nothing is ever seeded again.",
+  }),
 ]);
+
+export const FIRST_ADMIN_COMMAND = "pnpm seed:admin <email> <password> <base32-totp-seed>";
+
+export const FIRST_ADMIN_COMMAND_NOTE =
+  "Reads DATABASE_URL and MCPSHIELD_OPERATOR_TOTP_KEY from the environment.";
 
 export const ADMIN_FAQ: readonly AccessQuestion[] = Object.freeze([
   Object.freeze({

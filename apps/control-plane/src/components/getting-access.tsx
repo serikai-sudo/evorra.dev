@@ -3,6 +3,7 @@ import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { cn } from "@mcpshield/ui/lib/utils";
 import type { JSX } from "react";
 
+import { InstallSteps } from "@/components/install-steps";
 import {
   ACCESS_FAQ,
   ACCESS_HEADING,
@@ -12,7 +13,6 @@ import {
   ADMIN_HEADING,
   ADMIN_LEAD,
   ADMIN_STEPS,
-  FIRST_ADMIN_BODY,
   FIRST_ADMIN_HEADING,
   type AccessQuestion,
   type AccessStep,
@@ -65,11 +65,7 @@ export function GettingAccess({ surface }: { readonly surface: "landing" | "docs
 
       <Steps steps={ADMIN_STEPS} className="mt-6 md:grid-cols-3" />
       <h3 className={subheading}>{FIRST_ADMIN_HEADING}</h3>
-      {FIRST_ADMIN_BODY.map((paragraph) => (
-        <p key={paragraph} className="mt-3 max-w-[64ch] text-body-lg text-ink-muted">
-          {paragraph}
-        </p>
-      ))}
+      <InstallSteps />
 
       <Questions questions={ADMIN_FAQ} className={cn("mt-7", twoUp)} />
     </>

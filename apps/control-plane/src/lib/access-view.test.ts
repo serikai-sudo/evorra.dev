@@ -9,8 +9,10 @@ import {
   ADMIN_HEADING,
   ADMIN_LEAD,
   ADMIN_STEPS,
-  FIRST_ADMIN_BODY,
+  FIRST_ADMIN_COMMAND,
+  FIRST_ADMIN_COMMAND_NOTE,
   FIRST_ADMIN_HEADING,
+  FIRST_ADMIN_STEPS,
   type AccessQuestion,
   type AccessStep,
 } from "./access-view";
@@ -45,8 +47,13 @@ const EVERY_STRING: readonly string[] = [
   ADMIN_HEADING,
   ADMIN_LEAD,
   FIRST_ADMIN_HEADING,
-  ...FIRST_ADMIN_BODY,
-  ...[...ACCESS_STEPS, ...ADMIN_STEPS].flatMap((step) => [step.n, step.title, step.body]),
+  FIRST_ADMIN_COMMAND,
+  FIRST_ADMIN_COMMAND_NOTE,
+  ...[...ACCESS_STEPS, ...ADMIN_STEPS, ...FIRST_ADMIN_STEPS].flatMap((step) => [
+    step.n,
+    step.title,
+    step.body,
+  ]),
   ...[...ACCESS_FAQ, ...ADMIN_FAQ].flatMap((item) => [item.q, item.a]),
 ];
 
@@ -111,33 +118,39 @@ describe("the access copy", () => {
     expect(all).toContain("four eyes");
   });
 
-  it("says where the chain of invitations starts, and that it starts nowhere outside", () => {
+  it("says where the chain of invitations starts, as steps somebody can follow", () => {
     /*
-     * Without this the block presupposes an admin it never accounts for, and leaves "which service
-     * do I register with" to be guessed. Each claim is pinned on its own so a later edit cannot
-     * quietly drop one and leave the paragraph sounding complete.
+     * Without this the block presupposes an admin it never accounts for. Each claim is pinned on
+     * its own so a later edit cannot quietly drop one and leave the procedure sounding complete.
      */
-    const body = FIRST_ADMIN_BODY.join(" ");
-    expect(FIRST_ADMIN_BODY.length).toBeGreaterThan(0);
+    const steps = FIRST_ADMIN_STEPS.map((step) => `${step.title}. ${step.body}`).join(" ");
     expect(FIRST_ADMIN_HEADING).toBe("Where the first admin comes from");
+    expect(FIRST_ADMIN_STEPS.map((step) => step.n)).toEqual(["01", "02", "03", "04"]);
     for (const claim of [
-      "no sign-up server",
-      "no outside identity provider",
-      "when the platform is installed",
-      "descends from that one by invitation",
-      "with no network",
+      "Nobody invites the first admin",
+      "no one to invite from",
+      "straight into the register",
+      "at install time",
+      "operator_accounts",
+      "Everyone else is invited",
     ]) {
-      expect(body).toContain(claim);
+      expect(steps).toContain(claim);
+    }
+    for (const step of FIRST_ADMIN_STEPS) {
+      expect(Object.isFrozen(step)).toBe(true);
+      expect(step.body.length).toBeGreaterThan(0);
     }
   });
 
-  it("explains the first admin without turning the page into an install guide", () => {
-    // A public page speaks to whoever will use the console, not to whoever deploys it: the same
-    // rule `e2e/public.spec.ts` holds the auth pages to. The command and its variables stay in
-    // DEPLOY.md.
-    expect(FIRST_ADMIN_BODY.join(" ")).not.toMatch(
-      /MCPSHIELD_|DATABASE_URL|pnpm |seed:admin|base32|node --/u,
-    );
+  it("prints the command that actually exists, and the variables it actually reads", () => {
+    /*
+     * Pinned verbatim against `package.json` and `scripts/seed-admin.ts`: the script name, the
+     * argument order, and the two variables that script reads. A page that printed a command which
+     * does not run would be worse than the paragraph this replaced.
+     */
+    expect(FIRST_ADMIN_COMMAND).toBe("pnpm seed:admin <email> <password> <base32-totp-seed>");
+    expect(FIRST_ADMIN_COMMAND_NOTE).toContain("DATABASE_URL");
+    expect(FIRST_ADMIN_COMMAND_NOTE).toContain("MCPSHIELD_OPERATOR_TOTP_KEY");
   });
 
   it("is frozen, so a screen cannot edit the words it renders", () => {
