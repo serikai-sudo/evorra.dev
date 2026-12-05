@@ -1,0 +1,1791 @@
+{
+  "id": "fd58a68a-d869-49d4-8e6d-eaf47c99d1e1",
+  "prevId": "40106ba4-f67f-4b8b-9a1c-f325666fb8bc",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.agent_versions": {
+      "name": "agent_versions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "policy_version_number": {
+          "name": "policy_version_number",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model_config": {
+          "name": "model_config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "config_hash": {
+          "name": "config_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agent_versions_workspace_id_workspaces_id_fk": {
+          "name": "agent_versions_workspace_id_workspaces_id_fk",
+          "tableFrom": "agent_versions",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_versions_policy_version_number_policy_versions_version_number_fk": {
+          "name": "agent_versions_policy_version_number_policy_versions_version_number_fk",
+          "tableFrom": "agent_versions",
+          "tableTo": "policy_versions",
+          "columnsFrom": [
+            "policy_version_number"
+          ],
+          "columnsTo": [
+            "version_number"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_versions_agent_fk": {
+          "name": "agent_versions_agent_fk",
+          "tableFrom": "agent_versions",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "workspace_id",
+            "agent_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agent_versions_workspace_id_key": {
+          "name": "agent_versions_workspace_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "agent_versions_id_shape": {
+          "name": "agent_versions_id_shape",
+          "value": "\"agent_versions\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "agent_versions_agent_id_shape": {
+          "name": "agent_versions_agent_id_shape",
+          "value": "\"agent_versions\".\"agent_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "agent_versions_config_hash_hex": {
+          "name": "agent_versions_config_hash_hex",
+          "value": "\"agent_versions\".\"config_hash\" ~ '^[0-9a-f]{32}$'"
+        },
+        "agent_versions_created_at_ms": {
+          "name": "agent_versions_created_at_ms",
+          "value": "\"agent_versions\".\"created_at\" = date_trunc('milliseconds', \"agent_versions\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.agents": {
+      "name": "agents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active_version_id": {
+          "name": "active_version_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'draft'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agents_workspace_id_workspaces_id_fk": {
+          "name": "agents_workspace_id_workspaces_id_fk",
+          "tableFrom": "agents",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agents_workspace_id_key": {
+          "name": "agents_workspace_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        "agents_workspace_name_key": {
+          "name": "agents_workspace_name_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "name"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "agents_id_shape": {
+          "name": "agents_id_shape",
+          "value": "\"agents\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "agents_name_shape": {
+          "name": "agents_name_shape",
+          "value": "length(\"agents\".\"name\") between 1 and 256\n      and \"agents\".\"name\" !~ '[[:cntrl:]]'\n      and \"agents\".\"name\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "agents_status_known": {
+          "name": "agents_status_known",
+          "value": "\"agents\".\"status\" in ('draft', 'published', 'paused')"
+        },
+        "agents_active_version_shape": {
+          "name": "agents_active_version_shape",
+          "value": "\"agents\".\"active_version_id\" is null\n        or \"agents\".\"active_version_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "agents_created_at_ms": {
+          "name": "agents_created_at_ms",
+          "value": "\"agents\".\"created_at\" = date_trunc('milliseconds', \"agents\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_chain_lock": {
+      "name": "audit_chain_lock",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_chain_lock_never_used": {
+          "name": "audit_chain_lock_never_used",
+          "value": "\"audit_chain_lock\".\"id\" = 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_checkpoints": {
+      "name": "audit_checkpoints",
+      "schema": "",
+      "columns": {
+        "sequence_number": {
+          "name": "sequence_number",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature_key_id": {
+          "name": "signature_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature_value": {
+          "name": "signature_value",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_checkpoints_sequence_number_positive": {
+          "name": "audit_checkpoints_sequence_number_positive",
+          "value": "\"audit_checkpoints\".\"sequence_number\" >= 1"
+        },
+        "audit_checkpoints_hash_length": {
+          "name": "audit_checkpoints_hash_length",
+          "value": "octet_length(\"audit_checkpoints\".\"hash\") = 32"
+        },
+        "audit_checkpoints_signature_value_length": {
+          "name": "audit_checkpoints_signature_value_length",
+          "value": "octet_length(\"audit_checkpoints\".\"signature_value\") = 64"
+        },
+        "audit_checkpoints_key_id_hex": {
+          "name": "audit_checkpoints_key_id_hex",
+          "value": "\"audit_checkpoints\".\"signature_key_id\" ~ '^[0-9a-f]{32}$'"
+        },
+        "audit_checkpoints_recorded_at_ms": {
+          "name": "audit_checkpoints_recorded_at_ms",
+          "value": "\"audit_checkpoints\".\"recorded_at\" = date_trunc('milliseconds', \"audit_checkpoints\".\"recorded_at\")"
+        },
+        "audit_checkpoints_created_at_ms": {
+          "name": "audit_checkpoints_created_at_ms",
+          "value": "\"audit_checkpoints\".\"created_at\" = date_trunc('milliseconds', \"audit_checkpoints\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_events": {
+      "name": "audit_events",
+      "schema": "",
+      "columns": {
+        "sequence_number": {
+          "name": "sequence_number",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prev_hash": {
+          "name": "prev_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "audit_events_request_id_idx": {
+          "name": "audit_events_request_id_idx",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_occurred_at_idx": {
+          "name": "audit_events_occurred_at_idx",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_event_type_idx": {
+          "name": "audit_events_event_type_idx",
+          "columns": [
+            {
+              "expression": "event_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_events_sequence_number_positive": {
+          "name": "audit_events_sequence_number_positive",
+          "value": "\"audit_events\".\"sequence_number\" >= 1"
+        },
+        "audit_events_event_type_known": {
+          "name": "audit_events_event_type_known",
+          "value": "\"audit_events\".\"event_type\" IN (\n        'authorize', 'upstream_ok', 'upstream_error', 'deny_response',\n        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed',\n        'operator_invited', 'operator_activated', 'role_changed', 'operator_deactivated'\n      )"
+        },
+        "audit_events_tool_name_presence": {
+          "name": "audit_events_tool_name_presence",
+          "value": "(\"audit_events\".\"event_type\" IN (\n        'operator_login', 'policy_proposed', 'policy_approved', 'policy_deployed',\n        'operator_invited', 'operator_activated', 'role_changed', 'operator_deactivated'\n      ))\n        = (\"audit_events\".\"tool_name\" IS NULL)"
+        },
+        "audit_events_prev_hash_length": {
+          "name": "audit_events_prev_hash_length",
+          "value": "octet_length(\"audit_events\".\"prev_hash\") = 32"
+        },
+        "audit_events_hash_length": {
+          "name": "audit_events_hash_length",
+          "value": "octet_length(\"audit_events\".\"hash\") = 32"
+        },
+        "audit_events_occurred_at_ms": {
+          "name": "audit_events_occurred_at_ms",
+          "value": "\"audit_events\".\"occurred_at\" = date_trunc('milliseconds', \"audit_events\".\"occurred_at\")"
+        },
+        "audit_events_recorded_at_ms": {
+          "name": "audit_events_recorded_at_ms",
+          "value": "\"audit_events\".\"recorded_at\" = date_trunc('milliseconds', \"audit_events\".\"recorded_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.conversations": {
+      "name": "conversations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contact_ref": {
+          "name": "contact_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "conversations_workspace_id_workspaces_id_fk": {
+          "name": "conversations_workspace_id_workspaces_id_fk",
+          "tableFrom": "conversations",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "conversations_agent_fk": {
+          "name": "conversations_agent_fk",
+          "tableFrom": "conversations",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "workspace_id",
+            "agent_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "conversations_workspace_id_key": {
+          "name": "conversations_workspace_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "conversations_id_shape": {
+          "name": "conversations_id_shape",
+          "value": "\"conversations\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "conversations_agent_id_shape": {
+          "name": "conversations_agent_id_shape",
+          "value": "\"conversations\".\"agent_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "conversations_contact_ref_shape": {
+          "name": "conversations_contact_ref_shape",
+          "value": "length(\"conversations\".\"contact_ref\") between 1 and 256\n      and \"conversations\".\"contact_ref\" !~ '[[:cntrl:]]'\n      and \"conversations\".\"contact_ref\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "conversations_state_known": {
+          "name": "conversations_state_known",
+          "value": "\"conversations\".\"state\" in ('active', 'handoff', 'closed')"
+        },
+        "conversations_created_at_ms": {
+          "name": "conversations_created_at_ms",
+          "value": "\"conversations\".\"created_at\" = date_trunc('milliseconds', \"conversations\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.inbox_events": {
+      "name": "inbox_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_event_id": {
+          "name": "provider_event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'received'"
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "inbox_events_workspace_id_workspaces_id_fk": {
+          "name": "inbox_events_workspace_id_workspaces_id_fk",
+          "tableFrom": "inbox_events",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "inbox_events_conversation_fk": {
+          "name": "inbox_events_conversation_fk",
+          "tableFrom": "inbox_events",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "workspace_id",
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "inbox_events_workspace_provider_key": {
+          "name": "inbox_events_workspace_provider_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "provider_event_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "inbox_events_id_shape": {
+          "name": "inbox_events_id_shape",
+          "value": "\"inbox_events\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "inbox_events_conversation_id_shape": {
+          "name": "inbox_events_conversation_id_shape",
+          "value": "\"inbox_events\".\"conversation_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "inbox_events_provider_event_id_shape": {
+          "name": "inbox_events_provider_event_id_shape",
+          "value": "length(\"inbox_events\".\"provider_event_id\") between 1 and 256\n      and \"inbox_events\".\"provider_event_id\" !~ '[[:cntrl:]]'\n      and \"inbox_events\".\"provider_event_id\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "inbox_events_state_known": {
+          "name": "inbox_events_state_known",
+          "value": "\"inbox_events\".\"state\" in ('received', 'processed', 'failed')"
+        },
+        "inbox_events_received_at_ms": {
+          "name": "inbox_events_received_at_ms",
+          "value": "\"inbox_events\".\"received_at\" = date_trunc('milliseconds', \"inbox_events\".\"received_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.memberships": {
+      "name": "memberships",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_sub": {
+          "name": "user_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "memberships_workspace_id_workspaces_id_fk": {
+          "name": "memberships_workspace_id_workspaces_id_fk",
+          "tableFrom": "memberships",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "memberships_workspace_id_user_sub_pk": {
+          "name": "memberships_workspace_id_user_sub_pk",
+          "columns": [
+            "workspace_id",
+            "user_sub"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "memberships_role_known": {
+          "name": "memberships_role_known",
+          "value": "\"memberships\".\"role\" in ('owner', 'admin', 'editor', 'operator', 'viewer')"
+        },
+        "memberships_user_sub_canonical": {
+          "name": "memberships_user_sub_canonical",
+          "value": "length(\"memberships\".\"user_sub\") between 1 and 256\n        and \"memberships\".\"user_sub\" = lower(\"memberships\".\"user_sub\")\n        and \"memberships\".\"user_sub\" = normalize(\"memberships\".\"user_sub\", NFC)\n        and \"memberships\".\"user_sub\" !~ '[[:space:]]'"
+        },
+        "memberships_created_at_ms": {
+          "name": "memberships_created_at_ms",
+          "value": "\"memberships\".\"created_at\" = date_trunc('milliseconds', \"memberships\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.operator_accounts": {
+      "name": "operator_accounts",
+      "schema": "",
+      "columns": {
+        "sub": {
+          "name": "sub",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "totp_secret": {
+          "name": "totp_secret",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'password'"
+        },
+        "mfa_required": {
+          "name": "mfa_required",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "roles": {
+          "name": "roles",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {
+        "operator_accounts_email_key": {
+          "name": "operator_accounts_email_key",
+          "columns": [
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "operator_accounts_sub_length": {
+          "name": "operator_accounts_sub_length",
+          "value": "length(\"operator_accounts\".\"sub\") between 1 and 256"
+        },
+        "operator_accounts_email_shape": {
+          "name": "operator_accounts_email_shape",
+          "value": "\"operator_accounts\".\"email\" ~ '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$'"
+        },
+        "operator_accounts_sub_is_email": {
+          "name": "operator_accounts_sub_is_email",
+          "value": "\"operator_accounts\".\"sub\" = \"operator_accounts\".\"email\""
+        },
+        "operator_accounts_email_canonical": {
+          "name": "operator_accounts_email_canonical",
+          "value": "\"operator_accounts\".\"email\" = lower(\"operator_accounts\".\"email\") and \"operator_accounts\".\"email\" = normalize(\"operator_accounts\".\"email\", NFC)"
+        },
+        "operator_accounts_provider_known": {
+          "name": "operator_accounts_provider_known",
+          "value": "\"operator_accounts\".\"provider\" in ('password', 'google')"
+        },
+        "operator_accounts_password_hash_scheme": {
+          "name": "operator_accounts_password_hash_scheme",
+          "value": "(\"operator_accounts\".\"provider\" = 'password' and \"operator_accounts\".\"password_hash\" ~ '^scrypt\\$')\n        or (\"operator_accounts\".\"provider\" = 'google' and \"operator_accounts\".\"password_hash\" = 'oauth:google')"
+        },
+        "operator_accounts_totp_secret_length": {
+          "name": "operator_accounts_totp_secret_length",
+          "value": "\"operator_accounts\".\"totp_secret\" is null or octet_length(\"operator_accounts\".\"totp_secret\") between 45 and 1024"
+        },
+        "operator_accounts_mfa_matches_secret": {
+          "name": "operator_accounts_mfa_matches_secret",
+          "value": "\"operator_accounts\".\"mfa_required\" = (\"operator_accounts\".\"totp_secret\" is not null)"
+        },
+        "operator_accounts_roles_known": {
+          "name": "operator_accounts_roles_known",
+          "value": "jsonb_typeof(\"operator_accounts\".\"roles\") = 'array'\n        and jsonb_array_length(\"operator_accounts\".\"roles\") between 1 and 3\n        and \"operator_accounts\".\"roles\" <@ '[\"reviewer\", \"operator\", \"admin\"]'::jsonb"
+        },
+        "operator_accounts_created_at_ms": {
+          "name": "operator_accounts_created_at_ms",
+          "value": "\"operator_accounts\".\"created_at\" = date_trunc('milliseconds', \"operator_accounts\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.operator_invites": {
+      "name": "operator_invites",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sub": {
+          "name": "sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "roles": {
+          "name": "roles",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "invited_by": {
+          "name": "invited_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "operator_invites_token_hash_key": {
+          "name": "operator_invites_token_hash_key",
+          "columns": [
+            {
+              "expression": "token_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "operator_invites_pending_sub_key": {
+          "name": "operator_invites_pending_sub_key",
+          "columns": [
+            {
+              "expression": "sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"operator_invites\".\"state\" = 'pending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "operator_invites_invited_by_operator_accounts_sub_fk": {
+          "name": "operator_invites_invited_by_operator_accounts_sub_fk",
+          "tableFrom": "operator_invites",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "invited_by"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "operator_invites_id_shape": {
+          "name": "operator_invites_id_shape",
+          "value": "\"operator_invites\".\"id\" ~ '^inv_[A-Za-z0-9_-]{22}$'"
+        },
+        "operator_invites_sub_canonical": {
+          "name": "operator_invites_sub_canonical",
+          "value": "length(\"operator_invites\".\"sub\") between 1 and 256\n        and \"operator_invites\".\"sub\" = lower(\"operator_invites\".\"sub\")\n        and \"operator_invites\".\"sub\" = normalize(\"operator_invites\".\"sub\", NFC)\n        and \"operator_invites\".\"sub\" !~ '[[:space:]]'"
+        },
+        "operator_invites_roles_invitable": {
+          "name": "operator_invites_roles_invitable",
+          "value": "jsonb_typeof(\"operator_invites\".\"roles\") = 'array'\n        and jsonb_array_length(\"operator_invites\".\"roles\") between 1 and 2\n        and \"operator_invites\".\"roles\" <@ '[\"reviewer\", \"operator\"]'::jsonb"
+        },
+        "operator_invites_token_hash_length": {
+          "name": "operator_invites_token_hash_length",
+          "value": "octet_length(\"operator_invites\".\"token_hash\") = 32"
+        },
+        "operator_invites_state_known": {
+          "name": "operator_invites_state_known",
+          "value": "\"operator_invites\".\"state\" in ('pending', 'claimed', 'revoked')"
+        },
+        "operator_invites_expires_after_created": {
+          "name": "operator_invites_expires_after_created",
+          "value": "\"operator_invites\".\"expires_at\" > \"operator_invites\".\"created_at\""
+        },
+        "operator_invites_claimed_at_matches_state": {
+          "name": "operator_invites_claimed_at_matches_state",
+          "value": "(\"operator_invites\".\"state\" = 'claimed') = (\"operator_invites\".\"claimed_at\" is not null)"
+        },
+        "operator_invites_created_at_ms": {
+          "name": "operator_invites_created_at_ms",
+          "value": "\"operator_invites\".\"created_at\" = date_trunc('milliseconds', \"operator_invites\".\"created_at\")"
+        },
+        "operator_invites_expires_at_ms": {
+          "name": "operator_invites_expires_at_ms",
+          "value": "\"operator_invites\".\"expires_at\" = date_trunc('milliseconds', \"operator_invites\".\"expires_at\")"
+        },
+        "operator_invites_claimed_at_ms": {
+          "name": "operator_invites_claimed_at_ms",
+          "value": "\"operator_invites\".\"claimed_at\" = date_trunc('milliseconds', \"operator_invites\".\"claimed_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "organizations_slug_unique": {
+          "name": "organizations_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.outbox": {
+      "name": "outbox",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idem_key": {
+          "name": "idem_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "outbox_workspace_id_workspaces_id_fk": {
+          "name": "outbox_workspace_id_workspaces_id_fk",
+          "tableFrom": "outbox",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "outbox_conversation_fk": {
+          "name": "outbox_conversation_fk",
+          "tableFrom": "outbox",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "workspace_id",
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "outbox_workspace_idem_key": {
+          "name": "outbox_workspace_idem_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "idem_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "outbox_id_shape": {
+          "name": "outbox_id_shape",
+          "value": "\"outbox\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "outbox_conversation_id_shape": {
+          "name": "outbox_conversation_id_shape",
+          "value": "\"outbox\".\"conversation_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "outbox_idem_key_shape": {
+          "name": "outbox_idem_key_shape",
+          "value": "length(\"outbox\".\"idem_key\") between 1 and 256\n      and \"outbox\".\"idem_key\" !~ '[[:cntrl:]]'\n      and \"outbox\".\"idem_key\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "outbox_state_known": {
+          "name": "outbox_state_known",
+          "value": "\"outbox\".\"state\" in ('pending', 'sent', 'failed', 'dead')"
+        },
+        "outbox_attempts_non_negative": {
+          "name": "outbox_attempts_non_negative",
+          "value": "\"outbox\".\"attempts\" >= 0"
+        },
+        "outbox_created_at_ms": {
+          "name": "outbox_created_at_ms",
+          "value": "\"outbox\".\"created_at\" = date_trunc('milliseconds', \"outbox\".\"created_at\")"
+        },
+        "outbox_updated_at_ms": {
+          "name": "outbox_updated_at_ms",
+          "value": "\"outbox\".\"updated_at\" = date_trunc('milliseconds', \"outbox\".\"updated_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.policy_versions": {
+      "name": "policy_versions",
+      "schema": "",
+      "columns": {
+        "version_number": {
+          "name": "version_number",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "requirement_text": {
+          "name": "requirement_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ir_hash": {
+          "name": "ir_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle_digest": {
+          "name": "bundle_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author_sub": {
+          "name": "author_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approver_sub": {
+          "name": "approver_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature_key_id": {
+          "name": "signature_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature_value": {
+          "name": "signature_value",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "policy_versions_author_sub_operator_accounts_sub_fk": {
+          "name": "policy_versions_author_sub_operator_accounts_sub_fk",
+          "tableFrom": "policy_versions",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "author_sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "policy_versions_approver_sub_operator_accounts_sub_fk": {
+          "name": "policy_versions_approver_sub_operator_accounts_sub_fk",
+          "tableFrom": "policy_versions",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "approver_sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "policy_versions_version_number_positive": {
+          "name": "policy_versions_version_number_positive",
+          "value": "\"policy_versions\".\"version_number\" >= 1"
+        },
+        "policy_versions_requirement_length": {
+          "name": "policy_versions_requirement_length",
+          "value": "length(\"policy_versions\".\"requirement_text\") between 1 and 2000"
+        },
+        "policy_versions_ir_hash_hex": {
+          "name": "policy_versions_ir_hash_hex",
+          "value": "\"policy_versions\".\"ir_hash\" ~ '^[0-9a-f]{32}$'"
+        },
+        "policy_versions_bundle_digest_hex": {
+          "name": "policy_versions_bundle_digest_hex",
+          "value": "\"policy_versions\".\"bundle_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "policy_versions_four_eyes": {
+          "name": "policy_versions_four_eyes",
+          "value": "\"policy_versions\".\"approver_sub\" is null or \"policy_versions\".\"approver_sub\" <> \"policy_versions\".\"author_sub\""
+        },
+        "policy_versions_approval_complete": {
+          "name": "policy_versions_approval_complete",
+          "value": "(\"policy_versions\".\"approver_sub\" is null and \"policy_versions\".\"approved_at\" is null\n            and \"policy_versions\".\"signature_key_id\" is null and \"policy_versions\".\"signature_value\" is null)\n        or (\"policy_versions\".\"approver_sub\" is not null and \"policy_versions\".\"approved_at\" is not null\n            and \"policy_versions\".\"signature_key_id\" is not null and \"policy_versions\".\"signature_value\" is not null)"
+        },
+        "policy_versions_signature_value_length": {
+          "name": "policy_versions_signature_value_length",
+          "value": "\"policy_versions\".\"signature_value\" is null or octet_length(\"policy_versions\".\"signature_value\") = 64"
+        },
+        "policy_versions_key_id_hex": {
+          "name": "policy_versions_key_id_hex",
+          "value": "\"policy_versions\".\"signature_key_id\" is null or \"policy_versions\".\"signature_key_id\" ~ '^[0-9a-f]{32}$'"
+        },
+        "policy_versions_approved_at_ms": {
+          "name": "policy_versions_approved_at_ms",
+          "value": "\"policy_versions\".\"approved_at\" is null\n        or \"policy_versions\".\"approved_at\" = date_trunc('milliseconds', \"policy_versions\".\"approved_at\")"
+        },
+        "policy_versions_created_at_ms": {
+          "name": "policy_versions_created_at_ms",
+          "value": "\"policy_versions\".\"created_at\" = date_trunc('milliseconds', \"policy_versions\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.role_change_proposals": {
+      "name": "role_change_proposals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "proposer_sub": {
+          "name": "proposer_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_sub": {
+          "name": "subject_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_roles": {
+          "name": "from_roles",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_roles": {
+          "name": "to_roles",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "approver_sub": {
+          "name": "approver_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_by": {
+          "name": "cancelled_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "role_change_proposals_pending_subject_key": {
+          "name": "role_change_proposals_pending_subject_key",
+          "columns": [
+            {
+              "expression": "subject_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"role_change_proposals\".\"state\" = 'pending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "role_change_proposals_proposer_sub_operator_accounts_sub_fk": {
+          "name": "role_change_proposals_proposer_sub_operator_accounts_sub_fk",
+          "tableFrom": "role_change_proposals",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "proposer_sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "role_change_proposals_subject_sub_operator_accounts_sub_fk": {
+          "name": "role_change_proposals_subject_sub_operator_accounts_sub_fk",
+          "tableFrom": "role_change_proposals",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "subject_sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "role_change_proposals_approver_sub_operator_accounts_sub_fk": {
+          "name": "role_change_proposals_approver_sub_operator_accounts_sub_fk",
+          "tableFrom": "role_change_proposals",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "approver_sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "role_change_proposals_cancelled_by_operator_accounts_sub_fk": {
+          "name": "role_change_proposals_cancelled_by_operator_accounts_sub_fk",
+          "tableFrom": "role_change_proposals",
+          "tableTo": "operator_accounts",
+          "columnsFrom": [
+            "cancelled_by"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "role_change_proposals_id_shape": {
+          "name": "role_change_proposals_id_shape",
+          "value": "\"role_change_proposals\".\"id\" ~ '^rc_[A-Za-z0-9_-]{22}$'"
+        },
+        "role_change_proposals_proposer_canonical": {
+          "name": "role_change_proposals_proposer_canonical",
+          "value": "length(\"role_change_proposals\".\"proposer_sub\") between 1 and 256\n        and \"role_change_proposals\".\"proposer_sub\" = lower(\"role_change_proposals\".\"proposer_sub\")\n        and \"role_change_proposals\".\"proposer_sub\" = normalize(\"role_change_proposals\".\"proposer_sub\", NFC)\n        and \"role_change_proposals\".\"proposer_sub\" !~ '[[:space:]]'"
+        },
+        "role_change_proposals_subject_canonical": {
+          "name": "role_change_proposals_subject_canonical",
+          "value": "length(\"role_change_proposals\".\"subject_sub\") between 1 and 256\n        and \"role_change_proposals\".\"subject_sub\" = lower(\"role_change_proposals\".\"subject_sub\")\n        and \"role_change_proposals\".\"subject_sub\" = normalize(\"role_change_proposals\".\"subject_sub\", NFC)\n        and \"role_change_proposals\".\"subject_sub\" !~ '[[:space:]]'"
+        },
+        "role_change_proposals_from_roles_known": {
+          "name": "role_change_proposals_from_roles_known",
+          "value": "jsonb_typeof(\"role_change_proposals\".\"from_roles\") = 'array'\n        and jsonb_array_length(\"role_change_proposals\".\"from_roles\") between 1 and 3\n        and \"role_change_proposals\".\"from_roles\" <@ '[\"reviewer\", \"operator\", \"admin\"]'::jsonb"
+        },
+        "role_change_proposals_to_roles_known": {
+          "name": "role_change_proposals_to_roles_known",
+          "value": "jsonb_typeof(\"role_change_proposals\".\"to_roles\") = 'array'\n        and jsonb_array_length(\"role_change_proposals\".\"to_roles\") between 1 and 3\n        and \"role_change_proposals\".\"to_roles\" <@ '[\"reviewer\", \"operator\", \"admin\"]'::jsonb"
+        },
+        "role_change_proposals_roles_differ": {
+          "name": "role_change_proposals_roles_differ",
+          "value": "\"role_change_proposals\".\"from_roles\" <> \"role_change_proposals\".\"to_roles\""
+        },
+        "role_change_proposals_state_known": {
+          "name": "role_change_proposals_state_known",
+          "value": "\"role_change_proposals\".\"state\" in ('pending', 'approved', 'cancelled')"
+        },
+        "role_change_proposals_four_eyes": {
+          "name": "role_change_proposals_four_eyes",
+          "value": "\"role_change_proposals\".\"approver_sub\" is null or \"role_change_proposals\".\"approver_sub\" <> \"role_change_proposals\".\"proposer_sub\""
+        },
+        "role_change_proposals_approver_matches_state": {
+          "name": "role_change_proposals_approver_matches_state",
+          "value": "(\"role_change_proposals\".\"state\" = 'approved') = (\"role_change_proposals\".\"approver_sub\" is not null)"
+        },
+        "role_change_proposals_cancelled_by_matches_state": {
+          "name": "role_change_proposals_cancelled_by_matches_state",
+          "value": "(\"role_change_proposals\".\"state\" = 'cancelled') = (\"role_change_proposals\".\"cancelled_by\" is not null)"
+        },
+        "role_change_proposals_decided_at_matches_state": {
+          "name": "role_change_proposals_decided_at_matches_state",
+          "value": "(\"role_change_proposals\".\"state\" = 'pending') = (\"role_change_proposals\".\"decided_at\" is null)"
+        },
+        "role_change_proposals_created_at_ms": {
+          "name": "role_change_proposals_created_at_ms",
+          "value": "\"role_change_proposals\".\"created_at\" = date_trunc('milliseconds', \"role_change_proposals\".\"created_at\")"
+        },
+        "role_change_proposals_decided_at_ms": {
+          "name": "role_change_proposals_decided_at_ms",
+          "value": "\"role_change_proposals\".\"decided_at\" = date_trunc('milliseconds', \"role_change_proposals\".\"decided_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tool_runs": {
+      "name": "tool_runs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trace_id": {
+          "name": "trace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "policy_version_number": {
+          "name": "policy_version_number",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tool_runs_workspace_id_workspaces_id_fk": {
+          "name": "tool_runs_workspace_id_workspaces_id_fk",
+          "tableFrom": "tool_runs",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tool_runs_policy_version_number_policy_versions_version_number_fk": {
+          "name": "tool_runs_policy_version_number_policy_versions_version_number_fk",
+          "tableFrom": "tool_runs",
+          "tableTo": "policy_versions",
+          "columnsFrom": [
+            "policy_version_number"
+          ],
+          "columnsTo": [
+            "version_number"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tool_runs_conversation_fk": {
+          "name": "tool_runs_conversation_fk",
+          "tableFrom": "tool_runs",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "workspace_id",
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "tool_runs_id_shape": {
+          "name": "tool_runs_id_shape",
+          "value": "\"tool_runs\".\"id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "tool_runs_conversation_id_shape": {
+          "name": "tool_runs_conversation_id_shape",
+          "value": "\"tool_runs\".\"conversation_id\" is null\n        or \"tool_runs\".\"conversation_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "tool_runs_trace_id_shape": {
+          "name": "tool_runs_trace_id_shape",
+          "value": "\"tool_runs\".\"trace_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "tool_runs_tool_name_shape": {
+          "name": "tool_runs_tool_name_shape",
+          "value": "\"tool_runs\".\"tool_name\" ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'"
+        },
+        "tool_runs_decision_known": {
+          "name": "tool_runs_decision_known",
+          "value": "\"tool_runs\".\"decision\" in ('allow', 'deny')"
+        },
+        "tool_runs_outcome_known": {
+          "name": "tool_runs_outcome_known",
+          "value": "\"tool_runs\".\"outcome\" in ('ok', 'denied', 'upstream_error', 'resolver_error')"
+        },
+        "tool_runs_allow_not_denied": {
+          "name": "tool_runs_allow_not_denied",
+          "value": "\"tool_runs\".\"decision\" <> 'allow' or \"tool_runs\".\"outcome\" <> 'denied'"
+        },
+        "tool_runs_upstream_implies_allow": {
+          "name": "tool_runs_upstream_implies_allow",
+          "value": "\"tool_runs\".\"outcome\" <> 'upstream_error' or \"tool_runs\".\"decision\" = 'allow'"
+        },
+        "tool_runs_trace_id_length": {
+          "name": "tool_runs_trace_id_length",
+          "value": "length(\"tool_runs\".\"trace_id\") between 1 and 256\n      and \"tool_runs\".\"trace_id\" !~ '[[:cntrl:]]'\n      and \"tool_runs\".\"trace_id\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "tool_runs_created_at_ms": {
+          "name": "tool_runs_created_at_ms",
+          "value": "\"tool_runs\".\"created_at\" = date_trunc('milliseconds', \"tool_runs\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.workspaces": {
+      "name": "workspaces",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "workspaces_id_slug": {
+          "name": "workspaces_id_slug",
+          "value": "\"workspaces\".\"id\" ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(\"workspaces\".\"id\") <= 63"
+        },
+        "workspaces_name_shape": {
+          "name": "workspaces_name_shape",
+          "value": "length(\"workspaces\".\"name\") between 1 and 256\n      and \"workspaces\".\"name\" !~ '[[:cntrl:]]'\n      and \"workspaces\".\"name\" !~ '[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]'"
+        },
+        "workspaces_status_known": {
+          "name": "workspaces_status_known",
+          "value": "\"workspaces\".\"status\" in ('active', 'suspended')"
+        },
+        "workspaces_created_at_ms": {
+          "name": "workspaces_created_at_ms",
+          "value": "\"workspaces\".\"created_at\" = date_trunc('milliseconds', \"workspaces\".\"created_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

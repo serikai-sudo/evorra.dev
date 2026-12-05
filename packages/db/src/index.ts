@@ -19,6 +19,7 @@ export {
   organizations,
   outbox,
   policyVersions,
+  roleChangeProposals,
   toolRuns,
   workspaces,
   type AgentRow,
@@ -40,6 +41,7 @@ export {
   type NewOrganization,
   type NewOutboxRow,
   type NewPolicyVersionRow,
+  type NewRoleChangeProposalRow,
   type NewToolRunRow,
   type NewWorkspaceRow,
   type OperatorAccountRow,
@@ -47,6 +49,7 @@ export {
   type Organization,
   type OutboxRow,
   type PolicyVersionRow,
+  type RoleChangeProposalRow,
   type ToolRunRow,
   type WorkspaceRow,
 } from "./schema";

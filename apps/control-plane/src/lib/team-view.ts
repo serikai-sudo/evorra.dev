@@ -4,7 +4,12 @@ import type { StatusTone } from "@mcpshield/ui/components/status-pill";
 
 import type { RevokeInviteResult } from "./invite-link";
 import type { AccountProvider } from "./operator-accounts";
-import type { OperatorsRead, OperatorSummary } from "./operators";
+import { operatorDisplayName, type OperatorsRead, type OperatorSummary } from "./operators";
+import type {
+  ApproveRoleChangeResult,
+  CancelRoleChangeResult,
+  ProposeRoleChangeResult,
+} from "./role-change-register";
 import type { DeactivateMemberResult } from "./team-register";
 
 /**
@@ -383,6 +388,146 @@ function sequenceOf(value: bigint): number | undefined {
   return Number.isSafeInteger(asNumber) && asNumber >= 1 ? asNumber : undefined;
 }
 
+/* ------------------------------------------------------- role proposals */
+
+/**
+ * One row of `role_change_proposals`, as the pending list reads it.
+ *
+ * `createdAt` admits null for the reason `PendingInviteRow` gives: `msTimestamp` erases the
+ * `.notNull()` it applies, and asserting that away here would be worse than carrying the absence.
+ */
+export type ProposalRow = {
+  readonly id: string;
+  readonly proposerSub: string;
+  readonly subjectSub: string;
+  readonly fromRoles: unknown;
+  readonly toRoles: unknown;
+  readonly createdAt: Date | null;
+};
+
+/** Why a proposal's row offers no button. The screen says which, in words. */
+export type ProposalBlock = "proposer" | "subject";
+
+export type ProposalView = {
+  readonly id: string;
+  readonly subjectSub: string;
+  readonly subjectName: string;
+  readonly proposerSub: string;
+  readonly fromRoles: readonly OperatorRoleName[];
+  readonly toRoles: readonly OperatorRoleName[];
+  /** Whether this proposal would give `admin` rather than take it. */
+  readonly grantsAdmin: boolean;
+  /** Absent only if the column could be null; see `ProposalRow`. */
+  readonly createdAt?: string;
+  readonly mayApprove: boolean;
+  readonly mayCancel: boolean;
+  readonly blockedReason?: ProposalBlock;
+};
+
+export type ProposalsRead = {
+  readonly proposals: readonly ProposalView[];
+  /** Rows naming a role this build does not know; named rather than dropped in silence. */
+  readonly unreadable: number;
+};
+
+/**
+ * The proposals waiting for a second admin.
+ *
+ * `mayApprove` and `mayCancel` are false wherever the writer would refuse, so a control that
+ * cannot succeed is absent from that viewer's HTML rather than offered and then declined. They are
+ * not a check: `approveRoleChange` asks again, under the row lock, and the register's four-eyes
+ * CHECK holds even if both were wrong.
+ *
+ * Nobody approves a proposal they made, and nobody decides one about themselves in either
+ * direction — the second is why `blockedReason` exists at all: an admin reading a proposal to
+ * demote them should be told that it is not theirs to act on, not left wondering where the buttons
+ * went.
+ */
+export function roleChangeProposals(rows: readonly ProposalRow[], viewer: string): ProposalsRead {
+  // By id, in code points. The loader reads them oldest first, which is right for a register and
+  // not total: `created_at` is truncated to the millisecond, and `ORDER BY id` in SQL would be
+  // ordered by the database's collation, so two deployments could show one admin's list in two
+  // orders. `id` is the primary key, so this order is total and is a function of the data alone.
+  const sorted = [...rows].sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
+  const proposals: ProposalView[] = [];
+  let unreadable = 0;
+  for (const row of sorted) {
+    const view = proposalView(row, viewer);
+    if (view === undefined) {
+      unreadable += 1;
+    } else {
+      proposals.push(view);
+    }
+  }
+  return Object.freeze({ proposals: Object.freeze(proposals), unreadable });
+}
+
+function proposalView(row: ProposalRow, viewer: string): ProposalView | undefined {
+  const fromRoles = knownRoleList(row.fromRoles);
+  const toRoles = knownRoleList(row.toRoles);
+  if (fromRoles === undefined || toRoles === undefined) {
+    return undefined;
+  }
+  const blocked = proposalBlockOf(row, viewer);
+  return Object.freeze({
+    id: row.id,
+    subjectSub: row.subjectSub,
+    subjectName: operatorDisplayName(row.subjectSub),
+    proposerSub: row.proposerSub,
+    fromRoles,
+    toRoles,
+    grantsAdmin: !fromRoles.includes("admin") && toRoles.includes("admin"),
+    ...(row.createdAt === null ? {} : { createdAt: row.createdAt.toISOString() }),
+    // The subject may do neither; the proposer may withdraw their own but not approve it.
+    mayApprove: blocked === undefined,
+    mayCancel: blocked !== "subject",
+    ...(blocked === undefined ? {} : { blockedReason: blocked }),
+  });
+}
+
+function proposalBlockOf(row: ProposalRow, viewer: string): ProposalBlock | undefined {
+  if (row.subjectSub === viewer) {
+    return "subject";
+  }
+  return row.proposerSub === viewer ? "proposer" : undefined;
+}
+
+/** A jsonb role column as the sorted list of known roles, or nothing. */
+function knownRoleList(value: unknown): readonly OperatorRoleName[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const names = new Set<OperatorRoleName>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || !(ROLE_ORDER as readonly string[]).includes(entry)) {
+      return undefined;
+    }
+    names.add(entry as OperatorRoleName);
+  }
+  if (names.size === 0) {
+    return undefined;
+  }
+  // Strongest first, which is the order `ROLE_ORDER` already states and the one a reader of
+  // "operator -> admin, operator" expects. Not the order the column happened to hold: both sides
+  // of a transition are printed next to each other, and a row that listed one of them the other
+  // way round would read as a change that is not there.
+  return Object.freeze(ROLE_ORDER.filter((role) => names.has(role)));
+}
+
+/**
+ * Who a proposal can be about: the active members, minus the viewer for a grant they could not
+ * receive.
+ *
+ * Derived from the members read the screen already loaded, so the dropdown costs no extra query.
+ * Deactivated accounts are left out because the writer refuses them, and a row whose roles this
+ * build cannot read is left out because it cannot compute a transition from one.
+ */
+export function promotionCandidates(read: MembersRead): readonly MemberView[] {
+  return Object.freeze(read.members.filter((member) => member.active));
+}
+
 /* ------------------------------------------------------------- the two acts */
 
 export type RevokeRefusal = Extract<RevokeInviteResult, { readonly ok: false }>["code"];
@@ -441,6 +586,117 @@ export const DEACTIVATE_TONE: Readonly<Record<DeactivateRefusal, "warn" | "err">
   unavailable: "err",
 };
 
+/* ----------------------------------------------------------- the three acts */
+
+export type ProposeRoleRefusal = Extract<ProposeRoleChangeResult, { readonly ok: false }>["code"];
+export type ApproveRoleRefusal = Extract<ApproveRoleChangeResult, { readonly ok: false }>["code"];
+export type CancelRoleRefusal = Extract<CancelRoleChangeResult, { readonly ok: false }>["code"];
+
+export type ProposeRoleState =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "proposed";
+      readonly subjectSub: string;
+      readonly toRoles: readonly OperatorRoleName[];
+    }
+  | { readonly status: "refused"; readonly code: ProposeRoleRefusal };
+
+export type ApproveRoleState =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "approved";
+      readonly subjectSub: string;
+      readonly toRoles: readonly OperatorRoleName[];
+    }
+  | { readonly status: "refused"; readonly code: ApproveRoleRefusal };
+
+export type CancelRoleState =
+  | { readonly status: "idle" }
+  | { readonly status: "cancelled"; readonly subjectSub: string }
+  | { readonly status: "refused"; readonly code: CancelRoleRefusal };
+
+/**
+ * One sentence per refusal of the three role-change acts, keyed by the closed unions the writer
+ * exports, so a new code there is a type error here until it has words. None repeats an address or
+ * an id back, and each says whether anything changed.
+ */
+export const PROPOSE_ROLE_TEXT: Readonly<Record<ProposeRoleRefusal, string>> = {
+  forbidden: "Only an admin may propose a role change. Nothing changed.",
+  invalid_sub: "That is not an address this register can hold. Nothing changed.",
+  invalid_change: "Say whether admin is being granted or revoked, and what is kept if revoked.",
+  not_found: "The register holds no account for that address.",
+  subject_inactive: "That account is deactivated, so there are no rights to move.",
+  already_admin: "They are already an admin, so there is nothing to grant.",
+  not_admin: "They are not an admin, so there is nothing to revoke.",
+  unchanged: "That is the role they already hold. Nothing changed.",
+  last_admin:
+    "That is the last active admin, and the register would be left with nobody who can administer it.",
+  pending_exists: "A proposal about this person is already waiting for a second admin.",
+  unavailable: "The register is unavailable. Nothing changed.",
+};
+
+export const APPROVE_ROLE_TEXT: Readonly<Record<ApproveRoleRefusal, string>> = {
+  forbidden: "Only an admin may approve a role change. Nothing changed.",
+  not_found: "This register holds no such proposal. Nothing changed.",
+  already_decided: "Somebody has already decided this proposal, and a decision is final.",
+  self_approval: "Four eyes means two people: a second admin has to approve what you proposed.",
+  subject: "This proposal is about your own account, so it is not yours to decide.",
+  subject_inactive: "That account has since been deactivated, so there are no rights to move.",
+  stale:
+    "Their roles have changed since this was proposed, so approving it would record a change nobody agreed to. Propose it again from where they are now.",
+  last_admin:
+    "That is the last active admin, and the register would be left with nobody who can administer it.",
+  unavailable: "The register is unavailable. Nothing changed.",
+};
+
+export const CANCEL_ROLE_TEXT: Readonly<Record<CancelRoleRefusal, string>> = {
+  forbidden: "Only an admin may withdraw a proposal. Nothing changed.",
+  not_found: "This register holds no such proposal. Nothing changed.",
+  already_decided: "Somebody has already decided this proposal, and a decision is final.",
+  subject: "This proposal is about your own account, so it is not yours to withdraw.",
+  unavailable: "The register is unavailable. Nothing changed.",
+};
+
+export const PROPOSE_ROLE_TONE: Readonly<Record<ProposeRoleRefusal, "warn" | "err">> = {
+  forbidden: "err",
+  invalid_sub: "err",
+  invalid_change: "err",
+  not_found: "warn",
+  subject_inactive: "warn",
+  already_admin: "warn",
+  not_admin: "warn",
+  unchanged: "warn",
+  last_admin: "warn",
+  pending_exists: "warn",
+  unavailable: "err",
+};
+
+export const APPROVE_ROLE_TONE: Readonly<Record<ApproveRoleRefusal, "warn" | "err">> = {
+  forbidden: "err",
+  not_found: "warn",
+  already_decided: "warn",
+  self_approval: "err",
+  subject: "err",
+  subject_inactive: "warn",
+  stale: "warn",
+  last_admin: "warn",
+  unavailable: "err",
+};
+
+export const CANCEL_ROLE_TONE: Readonly<Record<CancelRoleRefusal, "warn" | "err">> = {
+  forbidden: "err",
+  not_found: "warn",
+  already_decided: "warn",
+  subject: "err",
+  unavailable: "err",
+};
+
+/** Why a row offers no button, said rather than left as a gap. */
+export const PROPOSAL_BLOCK_TEXT: Readonly<Record<ProposalBlock, string>> = {
+  proposer: "you proposed this — a second admin approves it",
+  subject: "this is about your own account",
+};
+
 /* --------------------------------------------------------------------- copy */
 
 export const TEAM_SUBTITLE =
@@ -478,11 +734,68 @@ export const INVITES_EXPIRED_NOTE =
 export const PROMOTION_HEADING = "Granting admin needs two admins";
 
 export const PROMOTION_LEAD =
-  "An invitation can only ever carry reviewer or operator — the register's own CHECK refuses admin — because a link is claimed by somebody nobody is watching. Admin is meant to be granted by one admin proposing it and a second approving, with the promotion signed into the chain.";
+  "An invitation can only ever carry reviewer or operator — the register's own CHECK refuses admin — because a link is claimed by somebody nobody is watching. So admin is granted here instead: one admin proposes it, a second approves, and the change is written to the audit chain as role_changed.";
 
-/** Said plainly rather than offered: there is no route behind it yet. */
-export const PROMOTION_PENDING =
-  "That proposal flow is not built yet, so apart from the admin seeded by whoever installed this deployment, no admin can be created from the console at all.";
+/**
+ * What the proposer is told they are not doing. The second admin is the whole mechanism, so the
+ * card says so where the button is rather than only in a heading.
+ */
+export const PROMOTION_NOTE =
+  "Your own proposal is not yours to approve, and a proposal about your own account is not yours to decide either.";
+
+export const PROPOSALS_HEADING = "Waiting for a second admin";
+
+export const PROPOSALS_EMPTY = "No role change is waiting for a decision.";
+
+/**
+ * Why there is no form when the operator register did not answer. Said as a sentence and not as
+ * another `Unavailable` block: the members panel above already carries that heading, and a second
+ * copy of it would be the same sentence twice under two headings with the same words.
+ */
+export const PROMOTION_NO_REGISTER =
+  "Nobody can be proposed while the operator register is unavailable — see above.";
+
+/** Said on the subject picker: a deactivated account has no rights worth moving. */
+export const PROMOTION_SUBJECT_NOTE = "Active members only.";
+
+/**
+ * Why revoking admin asks what is kept. `operator_accounts.roles` must hold at least one role, so
+ * somebody who holds only `admin` has to land somewhere, and choosing for them here would be the
+ * console deciding what they may still do.
+ */
+export const PROMOTION_REMAINING_NOTE = "What they keep instead. Everyone holds at least one role.";
+
+/**
+ * The two directions a proposal can go, as the form offers them. Written here rather than derived
+ * from `ROLE_CHANGE_KINDS` so that each one carries its own sentence, and so the client component
+ * takes its words from this module like every other control on the screen.
+ */
+export const ROLE_CHANGE_CHOICES = Object.freeze([
+  Object.freeze({
+    kind: "grant",
+    title: "Grant admin",
+    summary: "They keep what they hold and gain admin.",
+  }),
+  Object.freeze({
+    kind: "revoke",
+    title: "Revoke admin",
+    summary: "They lose admin and keep the one role you choose.",
+  }),
+] as const);
+
+/** What a demoted admin can be left with. `admin` is absent: that is what is being taken away. */
+export const REMAINING_CHOICES = Object.freeze([
+  Object.freeze({ role: "operator", title: "Operator" }),
+  Object.freeze({ role: "reviewer", title: "Reviewer" }),
+] as const);
+
+/** The arrow a row draws between the two role sets, as one string the screen can print. */
+export function roleTransition(
+  fromRoles: readonly OperatorRoleName[],
+  toRoles: readonly OperatorRoleName[],
+): string {
+  return `${fromRoles.join(", ")} → ${toRoles.join(", ")}`;
+}
 
 export const PROVIDER_LABEL: Readonly<Record<AccountProvider, string>> = {
   password: "password + code",

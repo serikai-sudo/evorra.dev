@@ -382,10 +382,12 @@ describe("deactivating a member", () => {
     // The lock is the first statement of the transaction, and the ordered log above proves three
     // statements precede the first read — but not that the third of them is the lock.
     expect(body).toMatch(/transaction\(\s*async \(tx\)[^{]*\{\s*await beginChainWrite\(tx\)/u);
-    // Serializable, and the count excludes the row about to change: with the target counted, the
-    // question "would any admin remain" would be answered by the admin being removed.
     expect(body).toMatch(/isolationLevel: "serializable"/u);
-    expect(body).toMatch(/ne\(operatorAccounts\.sub, sub\)/u);
+    // The count is asked of the shared function, with the target as the excluded row: counting the
+    // target would answer "would any admin remain" with the admin being removed. The exclusion
+    // itself is pinned on `otherActiveAdmins` below, which is where it now lives — the demotion
+    // writer in `./role-change-register` asks the same question, and two copies of it could drift.
+    expect(body).toMatch(/await otherActiveAdmins\(tx, sub\)/u);
     // Canonicalised before the transaction opens: holding the lock that serialises every audit
     // write in the deployment while refusing input would be the wrong thing to do with it.
     expect(body.indexOf("canonicalSubject(")).toBeLessThan(body.indexOf("db.transaction("));
@@ -393,5 +395,20 @@ describe("deactivating a member", () => {
     // then wait on the lock this transaction holds.
     expect(SOURCE).toMatch(/createTransactionalAuditAppender\("operator"\)/u);
     expect(SOURCE).not.toMatch(/createOperatorAuditWriter/u);
+  });
+
+  it("counts other active admins against the column, excluding the named row", () => {
+    const body = SOURCE.slice(SOURCE.indexOf("export async function otherActiveAdmins"));
+    // Exported and taking a transaction, not a database: the question is only worth asking under
+    // the caller's lock, between the read that found the target and the write that changes it.
+    expect(body).toMatch(/tx: DatabaseTransaction/u);
+    expect(body).toMatch(/ne\(operatorAccounts\.sub, excluding\)/u);
+    expect(body).toMatch(/eq\(operatorAccounts\.active, true\)/u);
+    // Against the jsonb column itself, so a row whose roles this build cannot read still counts as
+    // the admin the database says it is.
+    expect(body).toMatch(/roles\} @> '\["admin"\]'::jsonb/u);
+    // A count that cannot be read is `undefined`, never zero: zero is a licence to remove the last
+    // admin, and the two callers both treat `undefined` as "the register did not answer".
+    expect(body).toMatch(/Number\.isSafeInteger\(others\) \? others : undefined/u);
   });
 });

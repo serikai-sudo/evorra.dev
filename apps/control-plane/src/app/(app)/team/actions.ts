@@ -1,5 +1,6 @@
 "use server";
 
+import { ROLE_ORDER, type OperatorRoleName } from "@mcpshield/ui/components/role-chip";
 import { randomBytes } from "node:crypto";
 
 import { revalidatePath } from "next/cache";
@@ -10,18 +11,26 @@ import { sharedDatabase } from "@/lib/backend";
 import { operatorAdmin } from "@/lib/governance";
 import { createInvite, revokeInvite } from "@/lib/invite-link";
 import { inviteLinkFor, type InviteRefusal, type InviteState } from "@/lib/invite-view";
+import { approveRoleChange, cancelRoleChange, proposeRoleChange } from "@/lib/role-change-register";
 import { readSession } from "@/lib/session";
 import { deactivateMember } from "@/lib/team-register";
 import {
+  type ApproveRoleRefusal,
+  type ApproveRoleState,
+  type CancelRoleRefusal,
+  type CancelRoleState,
   type DeactivateRefusal,
   type DeactivateState,
+  type ProposeRoleRefusal,
+  type ProposeRoleState,
   type RevokeRefusal,
   type RevokeState,
 } from "@/lib/team-view";
 
 /**
- * The three Server Actions of the team screen: invite somebody, withdraw an invitation, and take a
- * member's access away.
+ * The six Server Actions of the team screen: invite somebody, withdraw an invitation, take a
+ * member's access away, and the three halves of a four-eyes role change — propose it, approve
+ * somebody else's, withdraw one.
  *
  * Each is a POST endpoint, and this build of Next has no middleware in front of one, so every one
  * of them asks `operatorAdmin` itself. The page hiding a control is not a check — an admin-only
@@ -29,9 +38,9 @@ import {
  * statement than "the server refuses them". And the address each one acts as comes from the same
  * verified read that allowed the press, never from the form.
  *
- * The thinking is in `@/lib/invite-link` and `@/lib/team-register`, both of which can be tested
- * without a request. These three wire them to a form and tell the screen to read the register
- * again afterwards.
+ * The thinking is in `@/lib/invite-link`, `@/lib/team-register` and
+ * `@/lib/role-change-register`, all of which can be tested without a request. These six wire them
+ * to a form and tell the screen to read the register again afterwards.
  */
 
 function refusedInvite(code: InviteRefusal): InviteState {
@@ -43,6 +52,18 @@ function refusedRevoke(code: RevokeRefusal): RevokeState {
 }
 
 function refusedDeactivate(code: DeactivateRefusal): DeactivateState {
+  return Object.freeze({ status: "refused", code });
+}
+
+function refusedPropose(code: ProposeRoleRefusal): ProposeRoleState {
+  return Object.freeze({ status: "refused", code });
+}
+
+function refusedApprove(code: ApproveRoleRefusal): ApproveRoleState {
+  return Object.freeze({ status: "refused", code });
+}
+
+function refusedCancel(code: CancelRoleRefusal): CancelRoleState {
   return Object.freeze({ status: "refused", code });
 }
 
@@ -162,4 +183,137 @@ export async function deactivateMemberAction(
   // The members list and the account tail both changed.
   revalidatePath("/team");
   return Object.freeze({ status: "deactivated", sub: outcome.sub });
+}
+
+/**
+ * Proposing a role change that touches `admin`: this admin names a person and a direction, and a
+ * second admin has to approve before anybody's rights move.
+ *
+ * Three gates, as everywhere on this screen. The screen is admin-only, so a weaker role never
+ * renders the form; this action asks again, because a control's absence is not a check; and
+ * `proposeRoleChange` re-reads the register under its lock, because a session says `admin` for
+ * fifteen minutes whatever the register has since decided.
+ *
+ * The form carries a direction, never a set of roles: the writer computes both sides from the
+ * subject's row under its lock, so what the second admin approves is a transition from what the
+ * register actually held.
+ */
+export async function proposeRoleChangeAction(
+  _previous: ProposeRoleState,
+  formData: FormData,
+): Promise<ProposeRoleState> {
+  const admin = await operatorAdmin(readSession);
+  if (admin === undefined) {
+    return refusedPropose("forbidden");
+  }
+  const database = readDatabaseConfig(process.env);
+  if (database.kind !== "present") {
+    return refusedPropose("unavailable");
+  }
+  const outcome = await proposeRoleChange(
+    { db: sharedDatabase(database.value), clock: Date.now, random: randomBytes },
+    {
+      actorSub: admin.sub,
+      actorRoles: [admin.role],
+      subjectSub: formData.get("subjectSub"),
+      change: formData.get("change"),
+      remaining: formData.get("remaining"),
+    },
+  );
+  if (!outcome.ok) {
+    return refusedPropose(outcome.code);
+  }
+  // A proposal is waiting now, so the list beside the form is out of date.
+  revalidatePath("/team");
+  return Object.freeze({
+    status: "proposed",
+    subjectSub: outcome.subjectSub,
+    toRoles: roleNamesOf(outcome.toRoles),
+  });
+}
+
+/**
+ * Approving somebody else's proposal. One transaction moves the subject's roles and writes the
+ * `role_changed` entry, or neither of them happens; the address acting is the session's, so a form
+ * cannot name a different approver than the one this gate verified — which is the whole of four
+ * eyes on this path.
+ */
+export async function approveRoleChangeAction(
+  _previous: ApproveRoleState,
+  formData: FormData,
+): Promise<ApproveRoleState> {
+  const admin = await operatorAdmin(readSession);
+  if (admin === undefined) {
+    return refusedApprove("forbidden");
+  }
+  const database = readDatabaseConfig(process.env);
+  if (database.kind !== "present") {
+    return refusedApprove("unavailable");
+  }
+  const outcome = await approveRoleChange(
+    { db: sharedDatabase(database.value), clock: Date.now },
+    {
+      actorSub: admin.sub,
+      actorRoles: [admin.role],
+      proposalId: formData.get("proposalId"),
+    },
+  );
+  if (!outcome.ok) {
+    return refusedApprove(outcome.code);
+  }
+  // The members list, the proposal list and the account tail all changed.
+  revalidatePath("/team");
+  return Object.freeze({
+    status: "approved",
+    subjectSub: outcome.subjectSub,
+    toRoles: roleNamesOf(outcome.toRoles),
+  });
+}
+
+/**
+ * Withdrawing a pending proposal. It writes no audit entry, because no event kind for one exists;
+ * `cancelRoleChange` says why, and why the subject of a proposal may not be the one to withdraw it.
+ */
+export async function cancelRoleChangeAction(
+  _previous: CancelRoleState,
+  formData: FormData,
+): Promise<CancelRoleState> {
+  const admin = await operatorAdmin(readSession);
+  if (admin === undefined) {
+    return refusedCancel("forbidden");
+  }
+  const database = readDatabaseConfig(process.env);
+  if (database.kind !== "present") {
+    return refusedCancel("unavailable");
+  }
+  const outcome = await cancelRoleChange(
+    { db: sharedDatabase(database.value), clock: Date.now },
+    {
+      actorSub: admin.sub,
+      actorRoles: [admin.role],
+      proposalId: formData.get("proposalId"),
+    },
+  );
+  if (!outcome.ok) {
+    return refusedCancel(outcome.code);
+  }
+  revalidatePath("/team");
+  return Object.freeze({ status: "cancelled", subjectSub: outcome.subjectSub });
+}
+
+/**
+ * The writer's role list as the names the view model prints.
+ *
+ * The writer returns `readonly string[]`, because it reasons about the jsonb column and the three
+ * role names are the database's vocabulary, not this screen's. Everything it can return is one of
+ * them — `knownRoles` refuses anything else before a transition is computed — so this narrows
+ * rather than converts, and a value that somehow was not a role name is dropped rather than
+ * printed as one.
+ */
+function roleNamesOf(roles: readonly string[]): readonly OperatorRoleName[] {
+  return Object.freeze(
+    roles.filter((role): role is OperatorRoleName =>
+      (ROLE_ORDER as readonly string[]).includes(role),
+    ),
+  );
 }

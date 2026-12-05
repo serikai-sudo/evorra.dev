@@ -24,6 +24,12 @@ const MIGRATION = readFileSync(
 /** The migration with its `--` comments removed: claims about statements, not about prose. */
 const STATEMENTS = MIGRATION.replaceAll(/^\s*--.*$/gm, "");
 
+/** Migration 0009, which replaces that guard for the third time. The live one. */
+const GUARD_NOW = readFileSync(
+  fileURLToPath(new URL("../../migrations/0009_role_change_proposals.sql", import.meta.url)),
+  "utf8",
+).replaceAll(/^\s*--.*$/gm, "");
+
 describe("operator_accounts after migration 0006", () => {
   it("names the provider, requires the factor by default, and lets the seed be NULL", () => {
     const columns = new Map(getTableConfig(operatorAccounts).columns.map((c) => [c.name, c]));
@@ -79,7 +85,9 @@ describe("migration 0006", () => {
     ]) {
       expect(MIGRATION, column).toContain(`NEW.${column} IS DISTINCT FROM OLD.${column}`);
     }
-    // The one column an UPDATE may change is the one the guard does not name.
+    // The one column an UPDATE may change is the one the guard does not name. This is a claim
+    // about the 0006 file, which is history and does not change; migration 0009 replaces the
+    // function and lets `roles` through as well, which the next block holds.
     expect(MIGRATION).not.toContain("NEW.active");
     expect(STATEMENTS).toContain("operator_accounts allows a change to active only");
     // The trigger of 0003 is kept, not recreated: nothing here drops or creates a trigger.
@@ -122,5 +130,41 @@ describe("migration 0006", () => {
       }
     }
     expect(offending).toEqual([]);
+  });
+});
+
+describe("the operator_accounts update guard after migration 0009", () => {
+  it("lets `roles` through, and nothing else joins it", () => {
+    // 0009 is the migration that gives the console a way to change somebody's roles at all: until
+    // then the guard raised on any UPDATE naming the column, so apart from the admin seeded by
+    // whoever installed the deployment there was no admin and no way to make one. What that costs
+    // is stated in the migration and in CLAUDE.md: four eyes on a role change now rests on
+    // `role_change_proposals_four_eyes` plus the one writer, not on this guard alone.
+    expect(GUARD_NOW).toContain("CREATE OR REPLACE FUNCTION operator_accounts_guard_update()");
+    expect(GUARD_NOW).toContain("operator_accounts allows a change to active and roles only");
+    expect(GUARD_NOW).not.toContain("NEW.roles");
+    expect(GUARD_NOW).not.toContain("NEW.active");
+    // The other seven still raise, and still through a NULL-safe comparison: `totp_secret` is
+    // nullable and `NULL <> NULL` is NULL, which would leave the guard silently passing.
+    expect(GUARD_NOW).not.toMatch(/NEW\.[a-z_]+ <> OLD\./);
+    for (const column of [
+      "sub",
+      "email",
+      "password_hash",
+      "totp_secret",
+      "provider",
+      "mfa_required",
+      "created_at",
+    ]) {
+      expect(GUARD_NOW, column).toContain(`NEW.${column} IS DISTINCT FROM OLD.${column}`);
+    }
+  });
+
+  it("keeps the trigger of 0003 bound, and replaces only the function it points at", () => {
+    // Widening what a guard permits cannot break a narrower UPDATE, so `deactivateMember`'s
+    // `SET active = false` is untouched — but a dropped and recreated trigger could lose its
+    // timing or its table, so nothing here creates or drops one on this table.
+    expect(GUARD_NOW).not.toMatch(/\b(DROP|CREATE) TRIGGER "?operator_accounts/);
+    expect(GUARD_NOW).not.toMatch(/\bALTER TABLE "operator_accounts"/);
   });
 });

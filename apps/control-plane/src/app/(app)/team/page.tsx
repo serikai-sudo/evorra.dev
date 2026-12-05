@@ -12,6 +12,8 @@ import type { JSX } from "react";
 
 import { ScreenHeader } from "@/components/app-shell";
 import { DeactivateMember } from "@/components/deactivate-member";
+import { DecideRoleChange } from "@/components/decide-role-change";
+import { ProposeRoleChange } from "@/components/propose-role-change";
 import { InviteMember } from "@/components/invite-member";
 import { RevokeInvite } from "@/components/revoke-invite";
 import { Unavailable } from "@/components/unavailable";
@@ -38,24 +40,31 @@ import {
   MEMBER_BLOCK_TEXT,
   PROMOTION_HEADING,
   PROMOTION_LEAD,
-  PROMOTION_PENDING,
+  PROMOTION_NO_REGISTER,
+  PROPOSALS_EMPTY,
+  PROPOSALS_HEADING,
   PROVIDER_LABEL,
+  promotionCandidates,
+  roleTransition,
   TEAM_SUBTITLE,
   teamMembers,
   type AccountActivityRead,
   type AccountEventView,
   type InvitesRead,
   type InviteView,
+  type MembersRead,
   type MemberView,
+  type ProposalsRead,
+  type ProposalView,
 } from "@/lib/team-view";
 
 export const metadata: Metadata = { title: "Team" };
 
-/** Three live reads and one session; nothing here may be built ahead of a request. */
+/** Four live reads and one session; nothing here may be built ahead of a request. */
 export const dynamic = "force-dynamic";
 
 /**
- * Who can sign in to this deployment, and the two ways that changes.
+ * Who can sign in to this deployment, and the three ways that changes.
  *
  * Admin-only as a whole, which is why there is no in-page role branch anywhere on it: every
  * control here changes who has access, so a weaker role gets the screen's 403 rather than a page
@@ -79,11 +88,17 @@ export default async function TeamPage({
   }
   const before = beforeOf((await searchParams).before);
   const backend = getBackend();
-  const [members, invites, activity] = await Promise.all([
+  const [members, invites, proposals, activity] = await Promise.all([
     backend.operators(),
     backend.pendingInvites(),
+    // The viewer decides which controls a row offers, so the shaping needs them: nobody approves
+    // their own proposal, and nobody decides one about themselves.
+    backend.pendingRoleChanges(session.sub),
     backend.accountEvents(before),
   ]);
+  // Shaped once, here, because two panels need it: the table draws it, and the proposal form's
+  // subject list is derived from it rather than from a second query.
+  const shaped = members.source === "live" ? teamMembers(members.data, session.sub) : undefined;
 
   return (
     <>
@@ -104,11 +119,11 @@ export default async function TeamPage({
       />
 
       <div className="flex flex-col gap-8 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
-        <Members read={members} viewer={session.sub} />
+        <Members read={members} shaped={shaped} />
 
         <div className="grid items-start gap-6 xl:grid-cols-2">
           <Invitations read={invites} />
-          <Promotion />
+          <Promotion read={proposals} members={shaped} />
         </div>
 
         {/* The anchor the header's button moves focus to; `tabIndex` so focus actually lands. */}
@@ -148,12 +163,13 @@ function beforeOf(value: string | undefined): number | undefined {
 
 function Members({
   read,
-  viewer,
+  shaped,
 }: {
   readonly read: Sourced<OperatorsRead>;
-  readonly viewer: string;
+  /** Present exactly when `read` is live; the page shapes it once for this panel and the next. */
+  readonly shaped: MembersRead | undefined;
 }): JSX.Element {
-  if (read.source !== "live") {
+  if (read.source !== "live" || shaped === undefined) {
     return (
       <Unavailable
         title="The operator register is unavailable"
@@ -164,7 +180,6 @@ function Members({
       </Unavailable>
     );
   }
-  const shaped = teamMembers(read.data, viewer);
   if (shaped.members.length === 0) {
     return (
       <Card>
@@ -337,26 +352,109 @@ function InviteRow({ invite }: { readonly invite: InviteView }): JSX.Element {
 }
 
 /**
- * The four-eyes promotion the register is built for, and the fact that it does not exist yet.
+ * The four-eyes role change: one admin proposes, a second approves.
  *
- * No link and no control: a link to a route that is not there is a 404, and a disabled control
- * would still say a screen exists. `PlannedView` is not reused — it is a whole-page block for a
- * version-hub tab — but its rule is: the honest content of something unbuilt is its contract.
+ * This is the only way `admin` is granted or taken away anywhere in the product. An invitation's
+ * `roles` CHECK refuses `admin` because a link is claimed unwatched, and before migration 0009 the
+ * register's guard refused any UPDATE naming `roles` at all — so apart from the admin seeded at
+ * install there were no admins, and the four-eyes rule on policy versions rested on a second admin
+ * that could not come into existence.
+ *
+ * The form is rendered for every admin, because every viewer of this screen is one. Which rows
+ * offer which control is a function of the viewer: the approve control is **absent** from the HTML
+ * of the admin who proposed it and of the person it is about, and the reason is printed in its
+ * place.
  */
-function Promotion(): JSX.Element {
+function Promotion({
+  read,
+  members,
+}: {
+  readonly read: Sourced<ProposalsRead>;
+  /** Present exactly when the operator register answered; the subject list comes from it. */
+  readonly members: MembersRead | undefined;
+}): JSX.Element {
   return (
-    <Card className="bg-surface-2">
-      <div data-testid="promotion-planned" className="flex flex-col gap-3">
+    // The name lives on the section rather than on the `Card`, which takes three props and would
+    // swallow a `data-testid` without a word: a hyphenated JSX attribute is not checked against a
+    // component's props, so the mistake is invisible to `tsc` and only `team.spec.ts` catches it.
+    // `invite-panel` is named the same way for the same reason.
+    <section data-testid="promotion-panel">
+      <Card className="flex flex-col gap-4">
         <div>
           <MonoLabel>four eyes</MonoLabel>
           <h2 className="mt-2 font-display text-h3 font-semibold text-ink-strong">
             {PROMOTION_HEADING}
           </h2>
+          <p className="mt-1.5 max-w-[62ch] text-sm text-ink-muted">{PROMOTION_LEAD}</p>
         </div>
-        <p className="max-w-[62ch] text-sm text-ink-muted">{PROMOTION_LEAD}</p>
-        <p className="max-w-[62ch] text-sm font-medium text-warn-fg">{PROMOTION_PENDING}</p>
+
+        {members === undefined ? (
+          // No register, no form: a subject picker with nobody in it would invite a press that
+          // cannot succeed. A sentence rather than another `Unavailable`, because the members panel
+          // above already carries that heading and two of it would be one fact said twice.
+          <p data-testid="promotion-no-register" className="max-w-[62ch] text-sm text-warn-fg">
+            {PROMOTION_NO_REGISTER}
+          </p>
+        ) : (
+          <ProposeRoleChange candidates={promotionCandidates(members)} />
+        )}
+
+        <div className="flex flex-col gap-3 border-t border-line pt-4">
+          <h3 className="text-sm font-semibold text-ink-strong">{PROPOSALS_HEADING}</h3>
+          {read.source !== "live" ? (
+            <Unavailable
+              title="The proposal list is unavailable"
+              reason={read.source === "unavailable" ? read.reason : "not_configured"}
+              level={3}
+              card={false}
+            />
+          ) : read.data.proposals.length === 0 ? (
+            <p className="text-sm text-ink-muted">{PROPOSALS_EMPTY}</p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {read.data.proposals.map((proposal) => (
+                <ProposalRow key={proposal.id} proposal={proposal} />
+              ))}
+            </ul>
+          )}
+          {read.source === "live" && read.data.unreadable > 0 ? (
+            <p data-testid="unreadable-proposals" className="text-sm text-warn-fg">
+              {read.data.unreadable} proposal{read.data.unreadable === 1 ? "" : "s"} name a role
+              this build does not know, so they are left out rather than shown as a change nobody
+              can read.
+            </p>
+          ) : null}
+        </div>
+      </Card>
+    </section>
+  );
+}
+
+function ProposalRow({ proposal }: { readonly proposal: ProposalView }): JSX.Element {
+  return (
+    <li
+      data-testid="role-change-row"
+      data-grants-admin={proposal.grantsAdmin}
+      className="flex flex-col gap-2 rounded-xl border border-line px-3.5 py-3"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="font-medium text-ink-strong">{proposal.subjectName}</span>
+        <span className="font-mono text-sm break-all text-ink-dim">{proposal.subjectSub}</span>
       </div>
-    </Card>
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusPill tone={proposal.grantsAdmin ? "accent" : "warn"}>
+          {proposal.grantsAdmin ? "grant admin" : "revoke admin"}
+        </StatusPill>
+        <span className="font-mono text-sm text-ink-muted">
+          {roleTransition(proposal.fromRoles, proposal.toRoles)}
+        </span>
+      </div>
+      <p className="text-sm text-ink-soft">
+        proposed by <span className="font-mono break-all">{proposal.proposerSub}</span>
+        {proposal.createdAt === undefined ? null : <> · {utcInstant(proposal.createdAt)}</>}
+      </p>
+      <DecideRoleChange proposal={proposal} />
+    </li>
   );
 }
 

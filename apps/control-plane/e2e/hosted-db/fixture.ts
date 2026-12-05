@@ -1,5 +1,11 @@
 import { verifyAuditChain } from "@mcpshield/audit";
-import { auditEvents, createDatabase, operatorAccounts, type Database } from "@mcpshield/db";
+import {
+  auditEvents,
+  createDatabase,
+  operatorAccounts,
+  roleChangeProposals,
+  type Database,
+} from "@mcpshield/db";
 import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
 import { asc, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -29,6 +35,18 @@ export const ADMIN_SEED = "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U";
 
 export const INVITED_SUB = "invited.joiner@bank.example";
 export const INVITED_PASSWORD = "the joiner picks this one";
+
+/**
+ * The second admin of the role-change journey, seeded on demand rather than with the other two.
+ *
+ * Granting `admin` takes two admins, so that journey needs a register with two — and the files
+ * that assert a row byte for byte must keep getting the register they were written against. One
+ * call from one spec is the smallest way to say both.
+ */
+export const SECOND_ADMIN_SUB = "e2e.second@bank.example";
+export const SECOND_ADMIN_PASSWORD = "second admin passphrase for e2e";
+/** `tsrqponmlkjihgfedcba` in base32. Deliberately neither of the other two seeds. */
+export const SECOND_ADMIN_SEED = "ORZXQ6LPOBZG6ZDFMZTWQ2LKNNWG233Q";
 
 export const NEWCOMER_SUB = "newcomer@demo.example";
 export const NEWCOMER_PASSWORD = "twelve characters at least";
@@ -108,6 +126,42 @@ export async function createRegister(): Promise<void> {
         seedRow(OPERATOR_SUB, OPERATOR_PASSWORD, OPERATOR_SEED, "operator"),
         seedRow(ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED, "admin"),
       ]);
+  });
+}
+
+/** A second admin in the register this run created. Only the role-change journey needs one. */
+export async function seedSecondAdmin(): Promise<void> {
+  await withRegister(async (db) => {
+    await db
+      .insert(operatorAccounts)
+      .values(seedRow(SECOND_ADMIN_SUB, SECOND_ADMIN_PASSWORD, SECOND_ADMIN_SEED, "admin"));
+  });
+}
+
+export type ProposalRecord = {
+  readonly subjectSub: string;
+  readonly proposerSub: string;
+  readonly state: string;
+  readonly approverSub: string | null;
+  readonly fromRoles: unknown;
+  readonly toRoles: unknown;
+};
+
+/** Every proposal the register holds, oldest first, as a reader of the register sees them. */
+export async function proposals(): Promise<readonly ProposalRecord[]> {
+  return withRegister(async (db) => {
+    const rows = await db
+      .select({
+        subjectSub: roleChangeProposals.subjectSub,
+        proposerSub: roleChangeProposals.proposerSub,
+        state: roleChangeProposals.state,
+        approverSub: roleChangeProposals.approverSub,
+        fromRoles: roleChangeProposals.fromRoles,
+        toRoles: roleChangeProposals.toRoles,
+      })
+      .from(roleChangeProposals)
+      .orderBy(asc(roleChangeProposals.createdAt), asc(roleChangeProposals.id));
+    return rows;
   });
 }
 

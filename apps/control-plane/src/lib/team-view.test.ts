@@ -6,18 +6,31 @@ import { readOperators, type OperatorAccountRow } from "./operators";
 import {
   ACCOUNT_EVENT_LABEL,
   ACCOUNT_EVENT_TONE,
+  APPROVE_ROLE_TEXT,
+  APPROVE_ROLE_TONE,
+  CANCEL_ROLE_TEXT,
+  CANCEL_ROLE_TONE,
   DEACTIVATE_TEXT,
   DEACTIVATE_TONE,
   MEMBER_BLOCK_TEXT,
+  PROPOSAL_BLOCK_TEXT,
+  PROPOSE_ROLE_TEXT,
+  PROPOSE_ROLE_TONE,
   PROVIDER_LABEL,
+  REMAINING_CHOICES,
   REVOKE_TEXT,
   REVOKE_TONE,
+  ROLE_CHANGE_CHOICES,
   accountActivity,
   expiresInCopy,
+  promotionCandidates,
+  roleChangeProposals,
+  roleTransition,
   teamInvites,
   teamMembers,
   type AccountEventRow,
   type PendingInviteRow,
+  type ProposalRow,
 } from "./team-view";
 
 /**
@@ -338,13 +351,57 @@ describe("what the screen says", () => {
       "unavailable",
     ]);
     expect(Object.keys(DEACTIVATE_TONE).sort()).toEqual(Object.keys(DEACTIVATE_TEXT).sort());
+    // The three role-change acts. Keyed off the unions the writer exports, so a new code there is
+    // a type error here until it has words; these pin the runtime side of the same claim.
+    expect(Object.keys(PROPOSE_ROLE_TEXT).sort()).toEqual([
+      "already_admin",
+      "forbidden",
+      "invalid_change",
+      "invalid_sub",
+      "last_admin",
+      "not_admin",
+      "not_found",
+      "pending_exists",
+      "subject_inactive",
+      "unavailable",
+      "unchanged",
+    ]);
+    expect(Object.keys(APPROVE_ROLE_TEXT).sort()).toEqual([
+      "already_decided",
+      "forbidden",
+      "last_admin",
+      "not_found",
+      "self_approval",
+      "stale",
+      "subject",
+      "subject_inactive",
+      "unavailable",
+    ]);
+    expect(Object.keys(CANCEL_ROLE_TEXT).sort()).toEqual([
+      "already_decided",
+      "forbidden",
+      "not_found",
+      "subject",
+      "unavailable",
+    ]);
+    expect(Object.keys(PROPOSE_ROLE_TONE).sort()).toEqual(Object.keys(PROPOSE_ROLE_TEXT).sort());
+    expect(Object.keys(APPROVE_ROLE_TONE).sort()).toEqual(Object.keys(APPROVE_ROLE_TEXT).sort());
+    expect(Object.keys(CANCEL_ROLE_TONE).sort()).toEqual(Object.keys(CANCEL_ROLE_TEXT).sort());
+    expect(Object.keys(PROPOSAL_BLOCK_TEXT).sort()).toEqual(["proposer", "subject"]);
   });
 
   it("says plainly when nothing changed", () => {
     for (const code of ["forbidden", "unavailable"] as const) {
       expect(REVOKE_TEXT[code]).toContain("Nothing changed");
       expect(DEACTIVATE_TEXT[code]).toContain("Nothing changed");
+      expect(PROPOSE_ROLE_TEXT[code]).toContain("Nothing changed");
+      expect(APPROVE_ROLE_TEXT[code]).toContain("Nothing changed");
+      expect(CANCEL_ROLE_TEXT[code]).toContain("Nothing changed");
     }
+    // A refusal that stopped a role from moving says so where a reader could otherwise wonder
+    // whether half of it happened: `role_changed` and the role are one transaction or neither.
+    expect(APPROVE_ROLE_TEXT.stale).toContain("Propose it again");
+    expect(APPROVE_ROLE_TEXT.self_approval).toContain("second admin");
   });
 
   it("repeats nothing a caller or a payload supplied", () => {
@@ -353,6 +410,12 @@ describe("what the screen says", () => {
       ...Object.values(DEACTIVATE_TEXT),
       ...Object.values(MEMBER_BLOCK_TEXT),
       ...Object.values(ACCOUNT_EVENT_LABEL),
+      ...Object.values(PROPOSE_ROLE_TEXT),
+      ...Object.values(APPROVE_ROLE_TEXT),
+      ...Object.values(CANCEL_ROLE_TEXT),
+      ...Object.values(PROPOSAL_BLOCK_TEXT),
+      ...ROLE_CHANGE_CHOICES.map((choice) => `${choice.title} ${choice.summary}`),
+      ...REMAINING_CHOICES.map((choice) => choice.title),
     ];
     for (const sentence of sentences) {
       expect(sentence, sentence).not.toMatch(/@|inv_|token|password|secret|seed|SELECT|UPDATE/iu);
@@ -407,5 +470,167 @@ describe("what the screen says", () => {
     expect(serialised).not.toContain("hunter2");
     expect(serialised).not.toContain("surprise");
     expect(view.members.members[0]?.provider).toBe("password");
+  });
+});
+
+describe("the proposals waiting for a second admin", () => {
+  function proposal(overrides: Partial<ProposalRow> = {}): ProposalRow {
+    return {
+      id: "rc_AAAAAAAAAAAAAAAAAAAAAA",
+      proposerSub: VIEWER,
+      subjectSub: "member@bank.example",
+      fromRoles: ["operator"],
+      toRoles: ["admin", "operator"],
+      createdAt: new Date(NOW),
+      ...overrides,
+    };
+  }
+
+  it("offers no control where the writer would refuse one, and says which", () => {
+    // Absent from that viewer's HTML, not offered and then declined. It is not a check: the
+    // action asks again and the register's four-eyes CHECK holds even if both were wrong.
+    const mine = roleChangeProposals([proposal()], VIEWER).proposals[0];
+    expect(mine?.mayApprove).toBe(false);
+    expect(mine?.mayCancel).toBe(true);
+    expect(mine?.blockedReason).toBe("proposer");
+
+    // The subject may do neither — a demotion its subject could withdraw is a veto, and four eyes
+    // would be defeated by the simpler of the two buttons.
+    const about = roleChangeProposals([proposal({ subjectSub: VIEWER })], VIEWER).proposals[0];
+    expect(about?.mayApprove).toBe(false);
+    expect(about?.mayCancel).toBe(false);
+    expect(about?.blockedReason).toBe("subject");
+
+    const other = roleChangeProposals([proposal()], "third@bank.example").proposals[0];
+    expect(other?.mayApprove).toBe(true);
+    expect(other?.mayCancel).toBe(true);
+    expect(other?.blockedReason).toBeUndefined();
+  });
+
+  it("prefers the stronger reason when the viewer is both proposer and subject", () => {
+    // One admin proposing to stand down. `subject` is the stronger of the two, because it blocks
+    // withdrawal as well, and showing them `proposer` would offer a button the writer refuses.
+    const view = roleChangeProposals([proposal({ subjectSub: VIEWER })], VIEWER).proposals[0];
+    expect(view?.blockedReason).toBe("subject");
+    expect(view?.mayCancel).toBe(false);
+  });
+
+  it("says which direction a proposal goes in, strongest role first", () => {
+    const grant = roleChangeProposals([proposal()], "third@bank.example").proposals[0];
+    expect(grant?.grantsAdmin).toBe(true);
+    expect(grant?.fromRoles).toEqual(["operator"]);
+    expect(grant?.toRoles).toEqual(["admin", "operator"]);
+    expect(roleTransition(grant?.fromRoles ?? [], grant?.toRoles ?? [])).toBe(
+      "operator → admin, operator",
+    );
+
+    const revoke = roleChangeProposals(
+      [proposal({ fromRoles: ["admin"], toRoles: ["reviewer"] })],
+      "third@bank.example",
+    ).proposals[0];
+    expect(revoke?.grantsAdmin).toBe(false);
+    expect(roleTransition(revoke?.fromRoles ?? [], revoke?.toRoles ?? [])).toBe("admin → reviewer");
+    // A proposal between two sets that both hold admin grants nothing, whatever else it moves.
+    const neither = roleChangeProposals(
+      [proposal({ fromRoles: ["admin", "reviewer"], toRoles: ["admin", "operator"] })],
+      "third@bank.example",
+    ).proposals[0];
+    expect(neither?.grantsAdmin).toBe(false);
+  });
+
+  it("is ordered by id in code points, and says so in its source", () => {
+    const read = roleChangeProposals(
+      [
+        proposal({ id: "rc_CCCCCCCCCCCCCCCCCCCCCC" }),
+        proposal({ id: "rc_AAAAAAAAAAAAAAAAAAAAAA" }),
+        proposal({ id: "rc_BBBBBBBBBBBBBBBBBBBBBB" }),
+      ],
+      "third@bank.example",
+    );
+    expect(read.proposals.map((one) => one.id)).toEqual([
+      "rc_AAAAAAAAAAAAAAAAAAAAAA",
+      "rc_BBBBBBBBBBBBBBBBBBBBBB",
+      "rc_CCCCCCCCCCCCCCCCCCCCCC",
+    ]);
+    // `created_at` is truncated to the millisecond and is not a total order, and `ORDER BY id` in
+    // SQL would follow the database's collation. A locale must not decide what an admin reads.
+    expect(SOURCE).not.toContain(".localeCompare(");
+  });
+
+  it("counts a row it cannot describe rather than drawing it with blanks", () => {
+    for (const roles of [["wizard"], [], "admin", null, 7, [null]]) {
+      const read = roleChangeProposals(
+        [proposal({ fromRoles: roles }), proposal({ toRoles: roles })],
+        VIEWER,
+      );
+      expect(read.proposals, JSON.stringify(roles)).toEqual([]);
+      expect(read.unreadable, JSON.stringify(roles)).toBe(2);
+    }
+    // A repeat is read and normalised: `roles <@ '[...]'::jsonb` is containment and admits one.
+    const repeated = roleChangeProposals(
+      [proposal({ fromRoles: ["operator", "operator"] })],
+      VIEWER,
+    );
+    expect(repeated.unreadable).toBe(0);
+    expect(repeated.proposals[0]?.fromRoles).toEqual(["operator"]);
+  });
+
+  it("carries an absent creation instant through rather than inventing one", () => {
+    const view = roleChangeProposals([proposal({ createdAt: null })], VIEWER).proposals[0];
+    expect(view).not.toHaveProperty("createdAt");
+    expect(roleChangeProposals([proposal()], VIEWER).proposals[0]?.createdAt).toBe(
+      new Date(NOW).toISOString(),
+    );
+  });
+
+  it("offers the active members as subjects, and nobody else", () => {
+    // Derived from the members read the screen has already loaded, so the dropdown costs no extra
+    // query. A deactivated account is left out because the writer refuses it.
+    const read = teamMembers(
+      readOperators([
+        account({ sub: "a@bank.example", email: "a@bank.example" }),
+        account({ sub: "b@bank.example", email: "b@bank.example", active: false }),
+        account({ sub: VIEWER, email: VIEWER, roles: ["admin"] }),
+      ]),
+      VIEWER,
+    );
+    expect(promotionCandidates(read).map((one) => one.sub)).toEqual(["a@bank.example", VIEWER]);
+    // The viewer is a candidate: an admin may propose standing down, and a second admin still
+    // has to approve it. Granting to oneself cannot arise — they are an admin already.
+    expect(Object.isFrozen(promotionCandidates(read))).toBe(true);
+  });
+
+  it("is frozen and deterministic", () => {
+    const first = roleChangeProposals([proposal()], VIEWER);
+    const second = roleChangeProposals([proposal()], VIEWER);
+    expect(first).toEqual(second);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first.proposals)).toBe(true);
+    expect(Object.isFrozen(first.proposals[0])).toBe(true);
+  });
+
+  it("lets nothing a row supplied into a value of the view", () => {
+    const view = roleChangeProposals(
+      [
+        proposal({
+          id: "rc_SECRETSECRETSECRETSEC",
+          subjectSub: "secret-seed@bank.example",
+          proposerSub: "token@bank.example",
+        }),
+      ],
+      VIEWER,
+    );
+    // The id and the two addresses are the view's own fields and belong there; what must not
+    // happen is a row's text reaching a sentence or a tone.
+    const texts = [
+      ...Object.values(PROPOSE_ROLE_TEXT),
+      ...Object.values(APPROVE_ROLE_TEXT),
+      ...Object.values(CANCEL_ROLE_TEXT),
+      ...Object.values(PROPOSAL_BLOCK_TEXT),
+    ].join(" ");
+    for (const secret of ["rc_SECRET", "secret-seed", "token@bank"]) {
+      expect(texts, secret).not.toContain(secret);
+    }
+    expect(view.proposals[0]?.subjectName).not.toContain("@");
   });
 });

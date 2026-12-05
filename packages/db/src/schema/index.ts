@@ -27,5 +27,10 @@ export {
 export { organizations, type NewOrganization, type Organization } from "./organizations";
 export { outbox, type NewOutboxRow, type OutboxRow } from "./outbox";
 export { policyVersions, type NewPolicyVersionRow, type PolicyVersionRow } from "./policy-versions";
+export {
+  roleChangeProposals,
+  type NewRoleChangeProposalRow,
+  type RoleChangeProposalRow,
+} from "./role-change-proposals";
 export { toolRuns, type NewToolRunRow, type ToolRunRow } from "./tool-runs";
 export { workspaces, type NewWorkspaceRow, type WorkspaceRow } from "./workspaces";

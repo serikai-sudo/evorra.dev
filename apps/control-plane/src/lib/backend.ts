@@ -10,6 +10,7 @@ import {
   operatorAccounts,
   operatorInvites,
   policyVersions,
+  roleChangeProposals,
   slugSchema,
   type Database,
 } from "@mcpshield/db";
@@ -26,11 +27,14 @@ import { formatCount } from "./format";
 import { readOperators, type OperatorAccountRow, type OperatorsRead } from "./operators";
 import {
   accountActivity,
+  roleChangeProposals as shapeProposals,
   teamInvites,
   type AccountActivityRead,
   type AccountEventRow,
   type InvitesRead,
   type PendingInviteRow,
+  type ProposalRow,
+  type ProposalsRead,
 } from "./team-view";
 import {
   toPolicyDetail,
@@ -126,6 +130,12 @@ const ACTIVITY_LIMIT = 100;
 const INVITES_LIMIT = 100;
 /** Account entries per page of the team tail; it pages back by sequence number. */
 const ACCOUNT_EVENTS_LIMIT = 25;
+
+/**
+ * How many pending role-change proposals the screen reads. The partial unique index admits one per
+ * subject, so this is a ceiling on living admins-in-waiting, not on history.
+ */
+const PROPOSALS_LIMIT = 100;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -445,6 +455,42 @@ async function readPendingInvites(db: Database): Promise<readonly PendingInviteR
 }
 
 /**
+ * The role changes waiting for a second admin, oldest first.
+ *
+ * Only `pending` rows: a decided proposal is history, and the thing an admin can act on is the one
+ * still waiting. Both role sets are selected, because the list has to show what would change, and
+ * `proposer_sub` because the viewer may not approve their own.
+ */
+async function readPendingRoleChanges(db: Database): Promise<readonly ProposalRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return (
+        tx
+          .select({
+            id: roleChangeProposals.id,
+            proposerSub: roleChangeProposals.proposerSub,
+            subjectSub: roleChangeProposals.subjectSub,
+            fromRoles: roleChangeProposals.fromRoles,
+            toRoles: roleChangeProposals.toRoles,
+            createdAt: roleChangeProposals.createdAt,
+          })
+          .from(roleChangeProposals)
+          .where(eq(roleChangeProposals.state, "pending"))
+          // Oldest first: the one that has waited longest is the one to decide. `id` breaks the
+          // tie, because `created_at` is truncated to the millisecond.
+          .orderBy(roleChangeProposals.createdAt, roleChangeProposals.id)
+          .limit(PROPOSALS_LIMIT)
+      );
+    },
+    { accessMode: "read only" },
+  );
+}
+
+/**
  * The account half of the chain, newest first: the four entries that say who can sign in.
  *
  * Filtered by `event_type`, which `audit_events_event_type_idx` serves, and never by `tool_name`
@@ -594,6 +640,7 @@ export type BackendDeps = {
   readonly readDecisions?: (databaseUrl: string, limit: number) => Promise<readonly AuditRow[]>;
   readonly readOperators?: (databaseUrl: string) => Promise<readonly OperatorAccountRow[]>;
   readonly readPendingInvites?: (databaseUrl: string) => Promise<readonly PendingInviteRow[]>;
+  readonly readPendingRoleChanges?: (databaseUrl: string) => Promise<readonly ProposalRow[]>;
   readonly readAccountEvents?: (
     databaseUrl: string,
     limit: number,
@@ -651,6 +698,11 @@ export type Backend = {
    * invitation is a sample way into a bank's console.
    */
   pendingInvites(): Promise<Sourced<InvitesRead>>;
+  /**
+   * The role changes waiting for a second admin. No fixture, for the reason `operators` gives: a
+   * sample proposal would be an invitation to press Approve on nothing.
+   */
+  pendingRoleChanges(viewer: string): Promise<Sourced<ProposalsRead>>;
   /** The account half of the chain, newest first; the tail on the team screen. */
   accountEvents(before?: number): Promise<Sourced<AccountActivityRead>>;
   /** The newest signed checkpoint, for the chain-state metric tile. */
@@ -815,6 +867,20 @@ export function createBackend(deps: BackendDeps): Backend {
           deps.readPendingInvites ?? ((url: string) => readPendingInvites(sharedDatabase(url)));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: teamInvites(rows, (deps.now ?? Date.now)()) };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    pendingRoleChanges: async (viewer) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readPendingRoleChanges ??
+          ((url: string) => readPendingRoleChanges(sharedDatabase(url)));
+        const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
+        return { source: "live", data: shapeProposals(rows, viewer) };
       } catch {
         return DID_NOT_ANSWER;
       }

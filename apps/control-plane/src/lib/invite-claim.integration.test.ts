@@ -9,6 +9,7 @@ import {
   operatorAccounts,
   operatorInvites,
   readDatabaseEnv,
+  roleChangeProposals,
   type Database,
 } from "@mcpshield/db";
 import {
@@ -33,6 +34,7 @@ import {
   readPendingInvite,
   revokeInvite,
 } from "./invite-link";
+import { approveRoleChange, cancelRoleChange, proposeRoleChange } from "./role-change-register";
 import { deactivateMember } from "./team-register";
 import { accountActivity } from "./team-view";
 
@@ -48,6 +50,10 @@ import { accountActivity } from "./team-view";
  * refused by the schema and not only by the action; that the append-only guards hold; and — the
  * point of the whole feature — that the account the invitee created can be signed into with the
  * two secrets only they ever saw, neither of which the admin was shown.
+ *
+ * The last block covers feature 4, where `admin` is granted and revoked: that it takes two admins
+ * in the database as well as in the code, that the role and its `role_changed` entry move in one
+ * transaction, and that migration `0009` let exactly one more column through the guard.
  */
 
 const ROOT_ENV_FILE = fileURLToPath(new URL("../../../../.env", import.meta.url));
@@ -933,5 +939,661 @@ describe("withdrawing an invitation and deactivating a member", () => {
       expect(event.subject).toContain("@");
       expect(event.actor).toContain("@");
     }
+  });
+});
+
+/**
+ * Granting and revoking `admin`, on a real register (feature 4).
+ *
+ * This block seeds its own three accounts rather than reusing the file's: the blocks above
+ * deactivate `OTHER_ADMIN` on their way through, and a test that quietly depended on the order it
+ * happened to run in would be proving something about vitest.
+ */
+describe("changing who holds admin, on a real register", () => {
+  const FIRST = "rc.first@bank.example";
+  const SECOND = "rc.second@bank.example";
+  const SUBJECT = "rc.subject@bank.example";
+
+  function proposeDeps(now = NOW): Parameters<typeof proposeRoleChange>[0] {
+    return { db: database(), clock: () => now, random: randomBytes };
+  }
+
+  function decideDeps(now = NOW): Parameters<typeof approveRoleChange>[0] {
+    return { db: database(), clock: () => now };
+  }
+
+  function switchOffDeps(now = NOW): Parameters<typeof deactivateMember>[0] {
+    return { db: database(), clock: () => now };
+  }
+
+  async function seed(sub: string, roles: readonly string[]): Promise<void> {
+    await database()
+      .insert(operatorAccounts)
+      .values({
+        sub,
+        email: sub,
+        passwordHash: "scrypt$16384$8$1$c2FsdA$aGFzaA",
+        totpSecret: new Uint8Array(60).fill(1),
+        roles: [...roles],
+        active: true,
+      });
+  }
+
+  async function rolesOf(sub: string): Promise<unknown> {
+    const rows = await database()
+      .select({ roles: operatorAccounts.roles })
+      .from(operatorAccounts)
+      .where(eq(operatorAccounts.sub, sub));
+    return rows[0]?.roles;
+  }
+
+  async function proposalRow(id: string): Promise<Record<string, unknown> | undefined> {
+    const rows = await database()
+      .select()
+      .from(roleChangeProposals)
+      .where(eq(roleChangeProposals.id, id));
+    return rows[0];
+  }
+
+  async function chainLength(): Promise<number> {
+    const rows = await database()
+      .select({ count: sql<string>`count(*)` })
+      .from(auditEvents);
+    return Number(rows[0]?.count ?? "0");
+  }
+
+  /** Proposes, failing loudly rather than returning a refusal, and answers the proposal's id. */
+  async function propose(
+    subjectSub: string,
+    change: "grant" | "revoke",
+    remaining?: "operator" | "reviewer",
+    actorSub = FIRST,
+  ): Promise<string> {
+    const result = await proposeRoleChange(proposeDeps(), {
+      actorSub,
+      actorRoles: ["admin"],
+      subjectSub,
+      change,
+      remaining,
+    });
+    if (!result.ok) {
+      throw new Error(`propose refused: ${result.code}`);
+    }
+    return result.id;
+  }
+
+  beforeAll(async () => {
+    await seed(FIRST, ["admin"]);
+    await seed(SECOND, ["admin"]);
+    await seed(SUBJECT, ["operator"]);
+  }, 60_000);
+
+  it("takes two admins to grant admin, and writes the change to the one chain", async () => {
+    const id = await propose(SUBJECT, "grant");
+    expect(await rolesOf(SUBJECT)).toEqual(["operator"]);
+    const pending = await proposalRow(id);
+    expect(pending).toMatchObject({
+      proposerSub: FIRST,
+      subjectSub: SUBJECT,
+      fromRoles: ["operator"],
+      toRoles: ["admin", "operator"],
+      state: "pending",
+      approverSub: null,
+      cancelledBy: null,
+      decidedAt: null,
+    });
+
+    // The proposer cannot approve it, and nothing moves when they try.
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: FIRST,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "self_approval" });
+    expect(await rolesOf(SUBJECT)).toEqual(["operator"]);
+    expect((await proposalRow(id))?.["state"]).toBe("pending");
+
+    const before = await chainLength();
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({
+      ok: true,
+      subjectSub: SUBJECT,
+      fromRoles: ["operator"],
+      toRoles: ["admin", "operator"],
+    });
+
+    // The roles the proposal named, installed — and nothing else about the account touched, which
+    // the `0009` guard is what allows and what would otherwise have aborted the transaction.
+    expect(await rolesOf(SUBJECT)).toEqual(["admin", "operator"]);
+    expect(await proposalRow(id)).toMatchObject({
+      state: "approved",
+      approverSub: SECOND,
+      cancelledBy: null,
+      decidedAt: new Date(NOW),
+    });
+
+    // Exactly one entry, naming the approver, the subject and both sides of the change.
+    expect(await chainLength()).toBe(before + 1);
+    const events = await database()
+      .select({
+        eventType: auditEvents.eventType,
+        toolName: auditEvents.toolName,
+        payload: auditEvents.payload,
+      })
+      .from(auditEvents)
+      .where(eq(auditEvents.eventType, "role_changed"))
+      .orderBy(asc(auditEvents.sequenceNumber));
+    expect(events).toHaveLength(1);
+    expect(events[0]?.toolName).toBeNull();
+    expect(events[0]?.payload).toMatchObject({
+      kind: "role_changed",
+      operatorSub: SECOND,
+      subjectSub: SUBJECT,
+      fromRoles: ["operator"],
+      toRoles: ["admin", "operator"],
+      outcome: "success",
+    });
+    // Both sides, because a trail naming only the new roles could not show what was given up.
+    expect(Object.keys(events[0]?.payload as Record<string, unknown>).sort()).toEqual([
+      "fromRoles",
+      "kind",
+      "operatorSub",
+      "outcome",
+      "recordedAt",
+      "requestId",
+      "subjectSub",
+      "timestamp",
+      "toRoles",
+    ]);
+    // One chain for the invitations, the activations, the deactivations and this, in the order
+    // they happened, and the real verifier recomputes every hash in it.
+    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+      valid: true,
+    });
+
+    // The address is proposable again now that the decision is final.
+    const next = await propose(SUBJECT, "revoke", "operator", SECOND);
+    expect(
+      await cancelRoleChange(decideDeps(), {
+        actorSub: FIRST,
+        actorRoles: ["admin"],
+        proposalId: next,
+      }),
+    ).toEqual({ ok: true, subjectSub: SUBJECT });
+  });
+
+  it("refuses an approver equal to the proposer in the schema, not only in the writer", async () => {
+    const id = await propose(SUBJECT, "revoke", "reviewer");
+    // The writer says `self_approval`; this is the same refusal with the writer taken out of the
+    // way, so no amount of error in an action can produce the row.
+    const text = await rejectionText(async () =>
+      database()
+        .update(roleChangeProposals)
+        .set({ state: "approved", approverSub: FIRST, decidedAt: new Date(NOW) })
+        .where(eq(roleChangeProposals.id, id)),
+    );
+    expect(text).toContain("role_change_proposals_four_eyes");
+    expect((await proposalRow(id))?.["state"]).toBe("pending");
+
+    // And a decision is final: approved once, the row cannot be moved again by anybody.
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({
+      ok: true,
+      subjectSub: SUBJECT,
+      fromRoles: ["admin", "operator"],
+      toRoles: ["reviewer"],
+    });
+    expect(await rolesOf(SUBJECT)).toEqual(["reviewer"]);
+    const final = await rejectionText(async () =>
+      database()
+        .update(roleChangeProposals)
+        .set({ state: "cancelled", cancelledBy: FIRST })
+        .where(eq(roleChangeProposals.id, id)),
+    );
+    expect(final).toContain("role_change_proposals decision is final");
+    expect(
+      await cancelRoleChange(decideDeps(), {
+        actorSub: FIRST,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "already_decided" });
+  });
+
+  it("holds one live proposal per person, and frees the address once decided", async () => {
+    const id = await propose(SUBJECT, "grant");
+    expect(
+      await proposeRoleChange(proposeDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        subjectSub: SUBJECT,
+        change: "grant",
+        remaining: undefined,
+      }),
+    ).toEqual({ ok: false, code: "pending_exists" });
+
+    // The index is what holds on a tie, so the same refusal arrives with the writer's own read
+    // taken out of the way.
+    const text = await rejectionText(async () =>
+      database()
+        .insert(roleChangeProposals)
+        .values({
+          id: "rc_BBBBBBBBBBBBBBBBBBBBBB",
+          proposerSub: SECOND,
+          subjectSub: SUBJECT,
+          fromRoles: ["reviewer"],
+          toRoles: ["admin", "reviewer"],
+          state: "pending",
+          createdAt: new Date(NOW),
+        }),
+    );
+    expect(text).toContain("role_change_proposals_pending_subject_key");
+
+    expect(
+      await cancelRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: true, subjectSub: SUBJECT });
+    expect(await proposalRow(id)).toMatchObject({
+      state: "cancelled",
+      cancelledBy: SECOND,
+      approverSub: null,
+      decidedAt: new Date(NOW),
+    });
+    // Withdrawn, so the address is proposable again. And withdrawing adds nothing to the chain:
+    // no event kind exists for it, which is a limit this feature states rather than papers over.
+    const before = await chainLength();
+    const again = await propose(SUBJECT, "grant");
+    expect(again).not.toBe(id);
+    expect(await chainLength()).toBe(before);
+    await cancelRoleChange(decideDeps(), {
+      actorSub: SECOND,
+      actorRoles: ["admin"],
+      proposalId: again,
+    });
+  });
+
+  it("lets nobody decide a change to their own account, in either direction", async () => {
+    const id = await propose(SECOND, "revoke", "operator");
+    // The subject may neither approve nor withdraw: a demotion its subject could withdraw is a
+    // veto, and four eyes would be defeated by the simpler of the two buttons.
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "subject" });
+    expect(
+      await cancelRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "subject" });
+    expect(await rolesOf(SECOND)).toEqual(["admin"]);
+    expect((await proposalRow(id))?.["state"]).toBe("pending");
+
+    // A third admin can, and that is what the register records.
+    await seed("rc.third@bank.example", ["admin"]);
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: "rc.third@bank.example",
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: true, subjectSub: SECOND, fromRoles: ["admin"], toRoles: ["operator"] });
+    expect(await rolesOf(SECOND)).toEqual(["operator"]);
+    // Put it back the long way round, which is the only way round there is.
+    const restore = await propose(SECOND, "grant", undefined, FIRST);
+    await approveRoleChange(decideDeps(), {
+      actorSub: "rc.third@bank.example",
+      actorRoles: ["admin"],
+      proposalId: restore,
+    });
+    expect(await rolesOf(SECOND)).toEqual(["admin", "operator"]);
+  });
+
+  it("refuses a proposal whose subject's roles have moved since it was made", async () => {
+    // `stale` is why `from_roles` is stored at all: approving it would append a `role_changed`
+    // entry describing a change nobody agreed to.
+    const id = await propose(SUBJECT, "grant");
+    await database()
+      .update(operatorAccounts)
+      .set({ roles: ["operator"] })
+      .where(eq(operatorAccounts.sub, SUBJECT));
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "stale" });
+    expect(await rolesOf(SUBJECT)).toEqual(["operator"]);
+    expect((await proposalRow(id))?.["state"]).toBe("pending");
+    await cancelRoleChange(decideDeps(), {
+      actorSub: SECOND,
+      actorRoles: ["admin"],
+      proposalId: id,
+    });
+  });
+
+  it("refuses a reviewer, a deactivated admin and a subject nobody holds", async () => {
+    for (const actorRoles of [["reviewer"], ["operator"], []]) {
+      expect(
+        await proposeRoleChange(proposeDeps(), {
+          actorSub: FIRST,
+          actorRoles,
+          subjectSub: SUBJECT,
+          change: "grant",
+          remaining: undefined,
+        }),
+        JSON.stringify(actorRoles),
+      ).toEqual({ ok: false, code: "forbidden" });
+    }
+    expect(
+      await proposeRoleChange(proposeDeps(), {
+        actorSub: "nobody@bank.example",
+        actorRoles: ["admin"],
+        subjectSub: SUBJECT,
+        change: "grant",
+        remaining: undefined,
+      }),
+    ).toEqual({ ok: false, code: "forbidden" });
+    expect(
+      await proposeRoleChange(proposeDeps(), {
+        actorSub: FIRST,
+        actorRoles: ["admin"],
+        subjectSub: "nobody@bank.example",
+        change: "grant",
+        remaining: undefined,
+      }),
+    ).toEqual({ ok: false, code: "not_found" });
+
+    // A session carries its roles for fifteen minutes, so an admin the register has deactivated
+    // still presents one. Both writers read the register instead.
+    await seed("rc.gone@bank.example", ["admin"]);
+    await deactivateMember(switchOffDeps(), {
+      actorSub: FIRST,
+      actorRoles: ["admin"],
+      sub: "rc.gone@bank.example",
+    });
+    expect(
+      await proposeRoleChange(proposeDeps(), {
+        actorSub: "rc.gone@bank.example",
+        actorRoles: ["admin"],
+        subjectSub: SUBJECT,
+        change: "grant",
+        remaining: undefined,
+      }),
+    ).toEqual({ ok: false, code: "forbidden" });
+    const id = await propose(SUBJECT, "grant");
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: "rc.gone@bank.example",
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: false, code: "forbidden" });
+    await cancelRoleChange(decideDeps(), {
+      actorSub: SECOND,
+      actorRoles: ["admin"],
+      proposalId: id,
+    });
+  });
+
+  it("refuses the lone admin standing down, which is the one way to reach that refusal", async () => {
+    // Every other admin off, so the count this writer takes under its lock is zero. The actor is
+    // the subject here, which is why the propose path can reach it at all: any other subject
+    // leaves the actor behind as an admin.
+    const admins = await database()
+      .select({ sub: operatorAccounts.sub })
+      .from(operatorAccounts)
+      .where(
+        and(
+          eq(operatorAccounts.active, true),
+          sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+        ),
+      );
+    for (const row of admins) {
+      if (row.sub !== FIRST) {
+        await database()
+          .update(operatorAccounts)
+          .set({ active: false })
+          .where(eq(operatorAccounts.sub, row.sub));
+      }
+    }
+    expect(
+      await proposeRoleChange(proposeDeps(), {
+        actorSub: FIRST,
+        actorRoles: ["admin"],
+        subjectSub: FIRST,
+        change: "revoke",
+        remaining: "operator",
+      }),
+    ).toEqual({ ok: false, code: "last_admin" });
+    expect(await rolesOf(FIRST)).toEqual(["admin"]);
+
+    // With a second admin back, the same proposal is accepted — and still needs that second admin
+    // to approve it, which is the whole mechanism.
+    await database()
+      .update(operatorAccounts)
+      .set({ active: true })
+      .where(eq(operatorAccounts.sub, SECOND));
+    const id = await propose(FIRST, "revoke", "operator");
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: SECOND,
+        actorRoles: ["admin"],
+        proposalId: id,
+      }),
+    ).toEqual({ ok: true, subjectSub: FIRST, fromRoles: ["admin"], toRoles: ["operator"] });
+    expect(await rolesOf(FIRST)).toEqual(["operator"]);
+
+    // Back the long way round, because there is no other way round: two admins, a proposal and an
+    // approval by somebody who is neither the proposer nor the subject. Restored here because the
+    // tests after this one propose as `FIRST`, and a register where that no longer works is the
+    // register this one deliberately left behind.
+    await database()
+      .update(operatorAccounts)
+      .set({ active: true })
+      .where(eq(operatorAccounts.sub, "rc.third@bank.example"));
+    const back = await propose(FIRST, "grant", undefined, SECOND);
+    expect(
+      await approveRoleChange(decideDeps(), {
+        actorSub: "rc.third@bank.example",
+        actorRoles: ["admin"],
+        proposalId: back,
+      }),
+    ).toEqual({
+      ok: true,
+      subjectSub: FIRST,
+      fromRoles: ["operator"],
+      toRoles: ["admin", "operator"],
+    });
+    expect(await rolesOf(FIRST)).toEqual(["admin", "operator"]);
+  });
+
+  it("let exactly one more column through the guard, and no others", async () => {
+    // Migration `0009` is why an approval can write `roles` at all. What it must not have done is
+    // widen the allowance any further: these seven still raise, and `active` still passes.
+    for (const [column, update] of [
+      ["email", { email: "renamed@bank.example" }],
+      ["provider", { provider: "google" as const }],
+      ["mfaRequired", { mfaRequired: false }],
+      ["passwordHash", { passwordHash: "scrypt$16384$8$1$b3RoZXI$aGFzaA" }],
+    ] as const) {
+      const text = await rejectionText(async () =>
+        database().update(operatorAccounts).set(update).where(eq(operatorAccounts.sub, SUBJECT)),
+      );
+      expect(text, column).toContain("operator_accounts allows a change to active and roles only");
+    }
+    // Both allowed columns, alone and together.
+    const before = await rolesOf(SUBJECT);
+    await database()
+      .update(operatorAccounts)
+      .set({ roles: ["reviewer"] })
+      .where(eq(operatorAccounts.sub, SUBJECT));
+    expect(await rolesOf(SUBJECT)).toEqual(["reviewer"]);
+    await database()
+      .update(operatorAccounts)
+      .set({ roles: before, active: true })
+      .where(eq(operatorAccounts.sub, SUBJECT));
+    expect(await rolesOf(SUBJECT)).toEqual(before);
+  });
+
+  it("keeps a proposal once it exists, and refuses the parts of a decision on their own", async () => {
+    const id = await propose(SUBJECT, "grant");
+    // DELETE is swallowed by the rule rather than refused, so a caller must not read a successful
+    // statement as a removal — the row is still there.
+    await database().delete(roleChangeProposals).where(eq(roleChangeProposals.id, id));
+    expect(await proposalRow(id)).toBeDefined();
+
+    // TRUNCATE raises. Named with the other tables, because a foreign key would otherwise answer
+    // first and the trigger would go unproved — the trap migration 0005 documents.
+    const truncated = await rejectionText(async () =>
+      database().execute(
+        sql.raw(
+          "TRUNCATE role_change_proposals, audit_events, operator_invites, operator_accounts CASCADE",
+        ),
+      ),
+    );
+    expect(truncated).toContain("role_change_proposals is append-only");
+
+    // Each identifying column raises, including one set to a *different* value only:
+    // `IS DISTINCT FROM` is correctly silent about a column set to what the row already holds.
+    for (const update of [
+      { proposerSub: SECOND },
+      { subjectSub: SECOND },
+      { fromRoles: ["reviewer"] },
+      { toRoles: ["admin"] },
+      { createdAt: new Date(NOW + 1_000) },
+    ]) {
+      const text = await rejectionText(async () =>
+        database().update(roleChangeProposals).set(update).where(eq(roleChangeProposals.id, id)),
+      );
+      expect(text, JSON.stringify(update)).toContain(
+        "role_change_proposals allows a change to state, approver_sub, cancelled_by and decided_at only",
+      );
+    }
+
+    // "Approved by nobody" and "decided at no time" are not states.
+    for (const update of [
+      { state: "approved" },
+      { state: "cancelled" },
+      { approverSub: SECOND },
+      { decidedAt: new Date(NOW) },
+      { state: "approved", approverSub: SECOND },
+    ]) {
+      const text = await rejectionText(async () =>
+        database().update(roleChangeProposals).set(update).where(eq(roleChangeProposals.id, id)),
+      );
+      expect(text, JSON.stringify(update)).toMatch(
+        /role_change_proposals_(approver|cancelled_by|decided_at)_matches_state/u,
+      );
+    }
+    expect((await proposalRow(id))?.["state"]).toBe("pending");
+  });
+
+  it("refuses `admin` by invitation and an empty role set, in the schema", async () => {
+    // A proposal is the only path to `admin`, and this is the other half of that statement: the
+    // role sets a proposal may hold are the ones `operator_accounts.roles` may hold.
+    for (const [roles, constraint] of [
+      [[], "role_change_proposals_to_roles_known"],
+      [["wizard"], "role_change_proposals_to_roles_known"],
+      [["admin", "operator", "reviewer", "admin"], "role_change_proposals_to_roles_known"],
+      ["admin", "role_change_proposals_to_roles_known"],
+    ] as const) {
+      const text = await rejectionText(async () =>
+        database()
+          .insert(roleChangeProposals)
+          .values({
+            id: "rc_CCCCCCCCCCCCCCCCCCCCCC",
+            proposerSub: FIRST,
+            subjectSub: "rc.third@bank.example",
+            fromRoles: ["operator"],
+            toRoles: roles,
+            state: "pending",
+            createdAt: new Date(NOW),
+          }),
+      );
+      expect(text, JSON.stringify(roles)).toContain(constraint);
+    }
+    // A proposal that changes nothing is not a proposal.
+    const same = await rejectionText(async () =>
+      database()
+        .insert(roleChangeProposals)
+        .values({
+          id: "rc_DDDDDDDDDDDDDDDDDDDDDD",
+          proposerSub: FIRST,
+          subjectSub: "rc.third@bank.example",
+          fromRoles: ["operator"],
+          toRoles: ["operator"],
+          state: "pending",
+          createdAt: new Date(NOW),
+        }),
+    );
+    expect(same).toContain("role_change_proposals_roles_differ");
+    // An id this console could not have minted, an uppercase address, and a sub-millisecond
+    // decision.
+    const shape = await rejectionText(async () =>
+      database()
+        .insert(roleChangeProposals)
+        .values({
+          id: "proposal-1",
+          proposerSub: FIRST,
+          subjectSub: "rc.third@bank.example",
+          fromRoles: ["operator"],
+          toRoles: ["admin", "operator"],
+          state: "pending",
+          createdAt: new Date(NOW),
+        }),
+    );
+    expect(shape).toContain("role_change_proposals_id_shape");
+    const spelling = await rejectionText(async () =>
+      database().execute(
+        sql.raw(
+          `INSERT INTO role_change_proposals (id, proposer_sub, subject_sub, from_roles, to_roles, state, created_at)
+           VALUES ('rc_EEEEEEEEEEEEEEEEEEEEEE', '${FIRST}', 'RC.Third@bank.example',
+                   '["operator"]'::jsonb, '["admin","operator"]'::jsonb, 'pending', '2023-11-14 22:13:20+00')`,
+        ),
+      ),
+    );
+    expect(spelling).toContain("role_change_proposals_subject_canonical");
+    const unknown = await rejectionText(async () =>
+      database().execute(
+        sql.raw(
+          `INSERT INTO role_change_proposals (id, proposer_sub, subject_sub, from_roles, to_roles, state, created_at)
+           VALUES ('rc_FFFFFFFFFFFFFFFFFFFFFF', 'nobody@bank.example', 'rc.third@bank.example',
+                   '["operator"]'::jsonb, '["admin","operator"]'::jsonb, 'pending', '2023-11-14 22:13:20+00')`,
+        ),
+      ),
+    );
+    expect(unknown).toContain("role_change_proposals_proposer_sub_operator_accounts_sub_fk");
+  });
+
+  it("keeps the chain valid through every role change this file made", async () => {
+    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+      valid: true,
+      anchored: false,
+    });
+    const kinds = await database()
+      .select({ eventType: auditEvents.eventType })
+      .from(auditEvents)
+      .where(eq(auditEvents.eventType, "role_changed"));
+    expect(kinds.length).toBeGreaterThan(2);
   });
 });

@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { deactivateMemberAction, inviteMemberAction, revokeInviteAction } from "./actions";
+import {
+  approveRoleChangeAction,
+  cancelRoleChangeAction,
+  deactivateMemberAction,
+  inviteMemberAction,
+  proposeRoleChangeAction,
+  revokeInviteAction,
+} from "./actions";
 
 /**
- * All three actions are called with no request context, so `cookies()` throws and the session
+ * All six actions are called with no request context, so `cookies()` throws and the session
  * reader finds nobody. Each must refuse at once — a server action has no middleware in front of
  * it, so the role check inside the action is the layer that actually holds — and none may touch
  * the register on the way to saying no.
@@ -26,6 +33,9 @@ function bodyOf(name: string): string {
 const INVITE = bodyOf("inviteMemberAction");
 const REVOKE = bodyOf("revokeInviteAction");
 const DEACTIVATE = bodyOf("deactivateMemberAction");
+const PROPOSE = bodyOf("proposeRoleChangeAction");
+const APPROVE = bodyOf("approveRoleChangeAction");
+const CANCEL = bodyOf("cancelRoleChangeAction");
 
 function inviteForm(): FormData {
   const form = new FormData();
@@ -60,8 +70,32 @@ describe("the team actions", () => {
     expect(Object.isFrozen(state)).toBe(true);
   });
 
+  it("refuses a role change it cannot identify, and moves nobody's roles", async () => {
+    const proposing = new FormData();
+    proposing.set("subjectSub", "member@bank.example");
+    proposing.set("change", "grant");
+    const proposed = await proposeRoleChangeAction({ status: "idle" }, proposing);
+    expect(proposed).toEqual({ status: "refused", code: "forbidden" });
+    expect(Object.isFrozen(proposed)).toBe(true);
+
+    const deciding = new FormData();
+    deciding.set("proposalId", "rc_AAAAAAAAAAAAAAAAAAAAAA");
+    for (const act of [approveRoleChangeAction, cancelRoleChangeAction]) {
+      const state = await act({ status: "idle" }, deciding);
+      expect(state).toEqual({ status: "refused", code: "forbidden" });
+      expect(Object.isFrozen(state)).toBe(true);
+    }
+  });
+
   it("answers an empty form the same way, and never throws", async () => {
-    for (const act of [inviteMemberAction, revokeInviteAction, deactivateMemberAction]) {
+    for (const act of [
+      inviteMemberAction,
+      revokeInviteAction,
+      deactivateMemberAction,
+      proposeRoleChangeAction,
+      approveRoleChangeAction,
+      cancelRoleChangeAction,
+    ]) {
       await expect(act({ status: "idle" }, new FormData())).resolves.toMatchObject({
         status: "refused",
         code: "forbidden",
@@ -76,6 +110,9 @@ describe("the team actions", () => {
       ["invite", INVITE, "createInvite("],
       ["revoke", REVOKE, "revokeInvite("],
       ["deactivate", DEACTIVATE, "deactivateMember("],
+      ["propose", PROPOSE, "proposeRoleChange("],
+      ["approve", APPROVE, "approveRoleChange("],
+      ["cancel", CANCEL, "cancelRoleChange("],
     ] as const) {
       const gate = body.indexOf("operatorAdmin(readSession)");
       const database = body.indexOf("readDatabaseConfig(process.env)");
@@ -94,9 +131,30 @@ describe("the team actions", () => {
     expect(DEACTIVATE).toMatch(/actorSub:\s*admin\.sub/u);
     expect(DEACTIVATE).toMatch(/actorRoles:\s*\[admin\.role\]/u);
     expect(REVOKE).toMatch(/actorRoles:\s*\[admin\.role\]/u);
-    for (const body of [INVITE, REVOKE, DEACTIVATE]) {
+    // The three role-change acts above all: four eyes on this path is exactly the fact that a
+    // form cannot name a different approver than the one the gate verified.
+    for (const body of [PROPOSE, APPROVE, CANCEL]) {
+      expect(body).toMatch(/actorSub:\s*admin\.sub/u);
+      expect(body).toMatch(/actorRoles:\s*\[admin\.role\]/u);
+    }
+    for (const body of [INVITE, REVOKE, DEACTIVATE, PROPOSE, APPROVE, CANCEL]) {
       expect(body).not.toMatch(/actorSub:\s*formData/u);
       expect(body).not.toMatch(/actorRoles:\s*formData/u);
+    }
+  });
+
+  it("names what was pressed from the form, and only that", () => {
+    // The form says which row and which direction; it never says who is pressing, and it never
+    // says which roles to install — the writer computes those from the subject's locked row.
+    expect(PROPOSE).toMatch(/subjectSub:\s*formData\.get\("subjectSub"\)/u);
+    expect(PROPOSE).toMatch(/change:\s*formData\.get\("change"\)/u);
+    expect(PROPOSE).toMatch(/remaining:\s*formData\.get\("remaining"\)/u);
+    for (const body of [APPROVE, CANCEL]) {
+      expect(body).toMatch(/proposalId:\s*formData\.get\("proposalId"\)/u);
+    }
+    for (const body of [PROPOSE, APPROVE, CANCEL]) {
+      expect(body).not.toMatch(/fromRoles:\s*formData/u);
+      expect(body).not.toMatch(/toRoles:\s*formData/u);
     }
   });
 

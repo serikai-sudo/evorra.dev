@@ -1,5 +1,5 @@
 import { buildOperatorEvent, createTransactionalAuditAppender } from "@mcpshield/audit";
-import { operatorAccounts, type Database } from "@mcpshield/db";
+import { operatorAccounts, type Database, type DatabaseTransaction } from "@mcpshield/db";
 import { and, eq, ne, sql } from "drizzle-orm";
 
 import { beginChainWrite, instantOf } from "./chain-write";
@@ -12,6 +12,10 @@ import { sqlStateOf } from "./sql-errors";
  * `active` was the one mutable column of the operator register, and until this nothing anywhere
  * set it: an operator who left the bank kept their account. This is also the first thing in the
  * product to emit `operator_deactivated`, which migration `0007` added and nobody wrote.
+ *
+ * Since migration `0009` the guard admits `roles` as well, so `active` is no longer the only
+ * mutable column; `./role-change-register` is the writer that needed it, and this one still names
+ * `active` alone.
  *
  * The row and the entry go in **one** transaction, for the reason `./invite-link` gives for doing
  * the same with an activation. Other writers in this console append after committing and report
@@ -78,6 +82,39 @@ export type DeactivateMemberResult =
 /** Whether a `roles` column, read as the untrusted jsonb it is, grants administration. */
 function holdsAdmin(roles: unknown): boolean {
   return Array.isArray(roles) && roles.includes("admin");
+}
+
+/**
+ * How many **other** accounts are active admins right now, or `undefined` when the count cannot be
+ * read.
+ *
+ * Shared by the two writers that can leave a deployment without an administrator — this one, which
+ * deactivates a member, and `./role-change-register`, which can revoke `admin` — because a
+ * deployment with nobody who can administer it has no way back: there is no `operator_reactivated`
+ * event kind, so no screen could undo either act, and §5.3 rules out doing it by hand.
+ *
+ * It takes the transaction rather than the database on purpose. The question is only worth asking
+ * under the caller's lock, between the read that found the target and the write that changes it;
+ * asked on its own connection it would answer about a moment that has already passed. Counted in
+ * SQL against the column itself, not against a list a screen shaped, so a row whose roles this
+ * build cannot read still counts as the admin the database says it is.
+ */
+export async function otherActiveAdmins(
+  tx: DatabaseTransaction,
+  excluding: string,
+): Promise<number | undefined> {
+  const counted = await tx
+    .select({ others: sql<number>`count(*)::int`.mapWith(Number) })
+    .from(operatorAccounts)
+    .where(
+      and(
+        eq(operatorAccounts.active, true),
+        ne(operatorAccounts.sub, excluding),
+        sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+      ),
+    );
+  const others = counted[0]?.others;
+  return others !== undefined && Number.isSafeInteger(others) ? others : undefined;
 }
 
 /**
@@ -162,24 +199,15 @@ export async function deactivateMember(
           // drew, and asked under the lock, so the answer cannot change between the question and
           // the write.
           //
-          // **This refusal is unreachable in this build, and it is here on purpose.** The actor is
-          // an active admin by the read above and is not the target by the check before the
-          // transaction, so at least one admin always remains. It becomes reachable the moment
-          // something can take `admin` away from somebody — the four-eyes demotion this register
-          // is built for — and that writer belongs in this module, where the question can be asked
-          // under this lock. No screen claims it prevents anything today.
-          const counted = await tx
-            .select({ others: sql<number>`count(*)::int`.mapWith(Number) })
-            .from(operatorAccounts)
-            .where(
-              and(
-                eq(operatorAccounts.active, true),
-                ne(operatorAccounts.sub, sub),
-                sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
-              ),
-            );
-          const others = counted[0]?.others;
-          if (others === undefined || !Number.isSafeInteger(others)) {
+          // **Unreachable on this path, and here on purpose.** The actor is an active admin by the
+          // read above and is not the target by the check before the transaction, so at least one
+          // admin always remains a deactivation. It is reachable from `./role-change-register`,
+          // which can take `admin` away — in exactly one case, because that writer lets an admin
+          // propose giving up their **own** `admin`, and the actor is then the subject rather than
+          // a second admin who would have kept the count above zero. That is why the count is a
+          // function both writers call rather than a passage one of them owns.
+          const others = await otherActiveAdmins(tx, sub);
+          if (others === undefined) {
             // A count that cannot be read is not a licence to remove the last admin.
             return UNAVAILABLE;
           }
@@ -188,11 +216,12 @@ export async function deactivateMember(
           }
         }
 
-        // `active` alone. The `0006` guard compares with `IS DISTINCT FROM`, so it raises on
-        // naming any other column with a *different* value — measured: `roles: ["reviewer"]` here
-        // aborts the whole transaction, while `roles` set to what the row already holds is
-        // silently fine. That makes the narrow statement the honest one to write: this writer
-        // changes one column, and the register enforces it.
+        // `active` alone, and narrow on purpose. The guard — `0003`, replaced by `0006` and
+        // again by `0009` — compares with `IS DISTINCT FROM`, so it raises on naming any column
+        // outside its allowance with a *different* value, while a column set to what the row
+        // already holds is silently fine. Since `0009` that allowance is `active` and `roles`, so
+        // the register would no longer stop this statement from carrying a role change: naming one
+        // column is this writer's own statement that it changes one thing.
         const switched = await tx
           .update(operatorAccounts)
           .set({ active: false })

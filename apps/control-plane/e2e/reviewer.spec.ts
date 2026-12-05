@@ -61,11 +61,21 @@ test("the team screen is not reachable by its URL either", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   // Nothing of the screen leaks through the boundary: not the form, not a row, not a button.
-  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
-  await expect(page.getByTestId("member-row")).toHaveCount(0);
-  await expect(page.getByTestId("open-invite-row")).toHaveCount(0);
-  await expect(page.getByTestId("revoke-button")).toHaveCount(0);
-  await expect(page.getByTestId("deactivate-button")).toHaveCount(0);
+  for (const id of [
+    "invite-panel",
+    "member-row",
+    "open-invite-row",
+    "revoke-button",
+    "deactivate-button",
+    "promotion-panel",
+    "propose-role-form",
+    "propose-role-button",
+    "role-change-row",
+    "approve-role-button",
+    "cancel-role-button",
+  ]) {
+    await expect(page.getByTestId(id), id).toHaveCount(0);
+  }
 });
 
 test("the attacks of a version can be read, but not run", async ({ page }) => {
