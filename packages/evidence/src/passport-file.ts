@@ -1,4 +1,4 @@
-import type { ParseResult, Passport } from "./types";
+import type { AnyPassport, ParseResult, Passport, PassportV2 } from "./types";
 
 /**
  * The passport as a file. `exportPassport` writes readable JSON with the sections in their
@@ -47,11 +47,40 @@ function sortedKeys(value: unknown): unknown {
   return value;
 }
 
-/** The passport as the file handed to the regulator (UTF-8 JSON, two-space indentation). */
-export function exportPassport(passport: Passport): string {
+/**
+ * A v2 file carries the nested documents between the producer's own artefacts and the dating, so
+ * a reader meets the policy, then its proofs, then the signature over all of them.
+ */
+export const SECTION_ORDER_V2 = [
+  "version",
+  "requirement",
+  "ir",
+  "irId",
+  "layers",
+  "consistency",
+  "attacks",
+  "coverage",
+  "attestations",
+  "toolManifest",
+  "checkpoint",
+  "policyVersion",
+  "producedAt",
+  "digests",
+  "signature",
+] as const satisfies readonly (keyof PassportV2)[];
+
+/**
+ * The passport as the file handed to the regulator (UTF-8 JSON, two-space indentation). The order
+ * follows the document's own version, so a v2 file is not written with v1's sections and a v1
+ * file gains no empty ones; absent sections are omitted rather than written as null.
+ */
+export function exportPassport(passport: AnyPassport): string {
+  const order: readonly string[] =
+    passport.version === "passport-v2" ? SECTION_ORDER_V2 : SECTION_ORDER;
   const ordered = Object.create(null) as Record<string, unknown>;
-  for (const key of SECTION_ORDER) {
-    const value: unknown = passport[key];
+  const source = passport as Readonly<Record<string, unknown>>;
+  for (const key of order) {
+    const value: unknown = source[key];
     if (value !== undefined) {
       ordered[key] = sortedKeys(value);
     }

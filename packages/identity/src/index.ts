@@ -38,6 +38,7 @@ export {
   generateTotpSecret,
   hashPassword,
   type OperatorSecretErrorCode,
+  type OperatorSecretsPort,
   type PasswordHashResult,
   SCRYPT_DEFAULTS,
   type ScryptParams,

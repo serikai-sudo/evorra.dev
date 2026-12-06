@@ -1,9 +1,9 @@
-import { auditChainLock, auditEvents } from "@mcpshield/db";
+import { auditChainLock, auditEvents, type DatabaseTransaction } from "@mcpshield/db";
 import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { AuditError } from "./errors";
-import { prepareEvent, storedPayload } from "./event";
+import { prepareEvent, storedPayload, type PreparedEvent } from "./event";
 import { computeEventHash, genesisHash } from "./hash";
 import { OPERATOR_EVENT_KINDS, type AuditSink, type AuditSinkConfig } from "./types";
 
@@ -58,6 +58,71 @@ function usableDatabase(config: unknown): boolean {
   );
 }
 
+const OPERATOR_KINDS: ReadonlySet<string> = new Set(OPERATOR_EVENT_KINDS);
+
+/**
+ * Which half of the chain a writer may extend, checked at runtime. The types alone would not do
+ * it: the factory holds an `AuditSink` and nothing else, and a factory that was compromised must
+ * not be able to append a record saying that an operator approved a policy. Each writer declares
+ * what it emits and can emit nothing else.
+ */
+function checkedEvent(event: unknown, accepts: "agent" | "operator"): PreparedEvent {
+  const prepared = prepareEvent(event);
+  if (OPERATOR_KINDS.has(prepared.columns.eventType) !== (accepts === "operator")) {
+    throw new AuditError("invalid_event");
+  }
+  return prepared;
+}
+
+/**
+ * The chain extension itself, on a transaction somebody else owns: read the head, refuse a
+ * corrupt one, take the database's clock, hash and insert. One copy of this, used by both the
+ * appender that opens its own transaction and the one that joins the caller's.
+ *
+ * `LOCK TABLE audit_chain_lock IN EXCLUSIVE MODE` is taken here rather than left to the caller,
+ * so the chain can never be extended without it. LOCK fixes no snapshot, so the snapshot frozen
+ * by the SELECT after it already sees the previous writer's commit, and concurrent writers queue
+ * instead of failing. A caller that ran its own statements first has frozen its snapshot already;
+ * it should take the same lock as its own first statement, and if it did not, the loser of a race
+ * gets a duplicate key rather than a wait. That is still fail closed: `sequence_number` is the
+ * primary key, so the chain cannot fork, and the whole transaction rolls back.
+ *
+ * Locking the separate, always-empty table keeps a writer's privileges on `audit_events` at
+ * SELECT + INSERT.
+ */
+async function appendPrepared(tx: DatabaseTransaction, prepared: PreparedEvent): Promise<void> {
+  await tx.execute(sql`LOCK TABLE ${auditChainLock} IN EXCLUSIVE MODE`);
+  const [last] = await tx
+    .select({ sequenceNumber: auditEvents.sequenceNumber, hash: auditEvents.hash })
+    .from(auditEvents)
+    .orderBy(desc(auditEvents.sequenceNumber))
+    .limit(1);
+  if (
+    last !== undefined &&
+    (last.hash.length !== HASH_LENGTH || last.sequenceNumber >= MAX_SEQUENCE)
+  ) {
+    // A corrupted head: refuse to extend a chain that verify will reject anyway.
+    throw new AuditError("db_unavailable");
+  }
+  const clock = await tx.execute(
+    sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text AS ms`,
+  );
+  const recordedAt = new Date(Number(clockSchema.parse(clock.rows[0]).ms));
+  const prevHash = last?.hash ?? genesisHash();
+  const stored = storedPayload(prepared, recordedAt);
+  await tx.insert(auditEvents).values({
+    sequenceNumber: (last?.sequenceNumber ?? 0n) + 1n,
+    requestId: prepared.columns.requestId,
+    eventType: prepared.columns.eventType,
+    toolName: prepared.columns.toolName,
+    occurredAt: prepared.columns.occurredAt,
+    recordedAt,
+    payload: sql`${stored.canonical}::jsonb`,
+    prevHash,
+    hash: computeEventHash(prevHash, stored.payload),
+  });
+}
+
 /**
  * Appends audit events to `audit_events`, extending the SHA-256 hash chain. Each `record` is one
  * SERIALIZABLE transaction whose first statement is `LOCK TABLE audit_chain_lock IN EXCLUSIVE
@@ -98,51 +163,52 @@ export function createAuditAppender(
   const timeoutLiteral = sql.raw(`'${String(timeout.data)}ms'`);
   const { db } = config;
 
-  const operatorKinds: ReadonlySet<string> = new Set(OPERATOR_EVENT_KINDS);
-
   return async (event) => {
-    const prepared = prepareEvent(event);
-    if (operatorKinds.has(prepared.columns.eventType) !== (accepts === "operator")) {
-      throw new AuditError("invalid_event");
-    }
+    const prepared = checkedEvent(event, accepts);
     try {
       await db.transaction(
         async (tx) => {
           await tx.execute(sql`SET LOCAL lock_timeout = ${timeoutLiteral}`);
           await tx.execute(sql`SET LOCAL statement_timeout = ${timeoutLiteral}`);
-          await tx.execute(sql`LOCK TABLE ${auditChainLock} IN EXCLUSIVE MODE`);
-          const [last] = await tx
-            .select({ sequenceNumber: auditEvents.sequenceNumber, hash: auditEvents.hash })
-            .from(auditEvents)
-            .orderBy(desc(auditEvents.sequenceNumber))
-            .limit(1);
-          if (
-            last !== undefined &&
-            (last.hash.length !== HASH_LENGTH || last.sequenceNumber >= MAX_SEQUENCE)
-          ) {
-            // A corrupted head: refuse to extend a chain that verify will reject anyway.
-            throw new AuditError("db_unavailable");
-          }
-          const clock = await tx.execute(
-            sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text AS ms`,
-          );
-          const recordedAt = new Date(Number(clockSchema.parse(clock.rows[0]).ms));
-          const prevHash = last?.hash ?? genesisHash();
-          const stored = storedPayload(prepared, recordedAt);
-          await tx.insert(auditEvents).values({
-            sequenceNumber: (last?.sequenceNumber ?? 0n) + 1n,
-            requestId: prepared.columns.requestId,
-            eventType: prepared.columns.eventType,
-            toolName: prepared.columns.toolName,
-            occurredAt: prepared.columns.occurredAt,
-            recordedAt,
-            payload: sql`${stored.canonical}::jsonb`,
-            prevHash,
-            hash: computeEventHash(prevHash, stored.payload),
-          });
+          await appendPrepared(tx, prepared);
         },
         { isolationLevel: "serializable" },
       );
+    } catch (error) {
+      throw toAuditError(error);
+    }
+  };
+}
+
+/** Appends one record to the chain on a transaction the caller opened and owns. */
+export type TransactionalAuditAppender = (tx: DatabaseTransaction, event: unknown) => Promise<void>;
+
+/**
+ * The same append, joining a transaction instead of opening one — for a write that must be in the
+ * audit chain if and only if it happened.
+ *
+ * `createAuditAppender` cannot be used from inside a transaction at all: it closes over the pool,
+ * so the call would take a *second* connection and wait on `audit_chain_lock`, which the caller's
+ * own transaction is holding while it awaits the call. That deadlock resolves only when
+ * `lock_timeout` fires, as `db_unavailable`. Hence this entry point, and hence the rule that goes
+ * with it: inside a transaction use this, never `createOperatorAuditWriter(...).record`.
+ *
+ * The caller owns the transaction, so it also owns its isolation level and its timeouts: no
+ * `SET LOCAL` is issued here, because a library that quietly retuned the rest of somebody else's
+ * transaction would be a surprise. What the caller owes is SERIALIZABLE and
+ * `LOCK TABLE audit_chain_lock IN EXCLUSIVE MODE` as its first statement; `appendPrepared`
+ * explains what it costs not to.
+ *
+ * Failures are the same `AuditError` codes, so a caller cannot tell a rejected record from a
+ * rejected row and must roll back either way.
+ */
+export function createTransactionalAuditAppender(
+  accepts: "agent" | "operator",
+): TransactionalAuditAppender {
+  return async (tx, event) => {
+    const prepared = checkedEvent(event, accepts);
+    try {
+      await appendPrepared(tx, prepared);
     } catch (error) {
       throw toAuditError(error);
     }

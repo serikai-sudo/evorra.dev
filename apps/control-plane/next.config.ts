@@ -8,9 +8,13 @@ const nextConfig: NextConfig = {
     "@mcpshield/audit",
     "@mcpshield/config",
     "@mcpshield/db",
+    "@mcpshield/evidence",
+    "@mcpshield/identity",
+    "@mcpshield/pep",
     "@mcpshield/policy-compiler",
     "@mcpshield/policy-engine",
     "@mcpshield/security-gate",
+    "@mcpshield/security-ir",
     "@mcpshield/server-factory",
     "@mcpshield/ui",
   ],
@@ -20,6 +24,9 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@cedar-policy/cedar-wasm", "pg"],
   // Lint is a dedicated turbo task (`pnpm lint`); do not run it twice.
   eslint: { ignoreDuringBuilds: true },
+  // `forbidden()` and `(app)/forbidden.tsx`: a reviewer who reaches an operator screen by its URL
+  // gets a real 403 inside the shell, not the framework's bare 404. Behind a flag in Next 15.
+  experimental: { authInterrupts: true },
 };
 
 export default nextConfig;

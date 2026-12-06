@@ -176,6 +176,11 @@ describe("createPostgresAuditSink", () => {
     url.password = password;
     const writer = createDatabase(url.toString());
     try {
+      await database.run("INSERT INTO workspaces (id, name) VALUES ('writer', 'Writer')");
+      await database.run(`ALTER ROLE ${role} SET evorra.workspace_id = 'writer'`);
+      await database.run(
+        `CREATE POLICY dedicated_writer ON audit_events TO ${role} USING (workspace_id = 'writer')`,
+      );
       await database.run(`GRANT SELECT, INSERT ON audit_events TO ${role}`);
       await database.run(`GRANT UPDATE ON audit_chain_lock TO ${role}`);
       const sink = createPostgresAuditSink({ db: writer.db });
@@ -187,6 +192,7 @@ describe("createPostgresAuditSink", () => {
       await expect(writer.db.execute(sql`TRUNCATE audit_events`)).rejects.toThrow();
     } finally {
       await writer.close();
+      await database.run("DROP POLICY IF EXISTS dedicated_writer ON audit_events");
       await database.run(`REVOKE ALL ON audit_events, audit_chain_lock FROM ${role}`);
       await database.run(`DROP ROLE ${role}`);
     }

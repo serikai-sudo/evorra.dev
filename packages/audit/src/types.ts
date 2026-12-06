@@ -64,14 +64,19 @@ export type AuditEvent =
  * same hash chain, so one `verifyAuditChain` and one set of checkpoints covers an operator's
  * decisions and an agent's calls together, in the order they happened.
  *
- * There is no tool here — an operator changes policy, they do not invoke a tool — so `tool_name`
- * is NULL (migration 0004) and `requestId` is an `op-` identifier rather than a call id.
+ * There is no tool here — an operator changes a policy or an account, they do not invoke a tool —
+ * so `tool_name` is NULL (migrations 0004 and 0007) and `requestId` is an `op-` identifier rather
+ * than a call id.
  */
 export const OPERATOR_EVENT_KINDS = [
   "operator_login",
   "policy_proposed",
   "policy_approved",
   "policy_deployed",
+  "operator_invited",
+  "operator_activated",
+  "role_changed",
+  "operator_deactivated",
 ] as const;
 
 export type OperatorEventKind = (typeof OPERATOR_EVENT_KINDS)[number];
@@ -99,6 +104,31 @@ export const POLICY_EVENT_KINDS = [
 
 export type PolicyEventKind = (typeof POLICY_EVENT_KINDS)[number];
 
+/**
+ * The four kinds that are about who may sign in at all, rather than about a policy. An admin
+ * invites a person and later changes their role or deactivates them; the invitee activates their
+ * own account from the one-time link. Each one names the account it concerns in `subjectSub`,
+ * which is a different person from the actor in three of the four cases.
+ */
+export const ACCOUNT_EVENT_KINDS = [
+  "operator_invited",
+  "operator_activated",
+  "role_changed",
+  "operator_deactivated",
+] as const;
+
+export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
+
+/**
+ * The roles an account can hold. Written out here rather than imported, for the reason the
+ * subject predicate in `event.ts` gives: this package writes rows, and depending on
+ * @mcpshield/identity would pull its whole graph in behind a list of three strings. It mirrors
+ * the `roles <@ '["reviewer","operator","admin"]'` CHECK on `operator_accounts`.
+ */
+export const OPERATOR_ROLES = ["reviewer", "operator", "admin"] as const;
+
+export type OperatorRoleName = (typeof OPERATOR_ROLES)[number];
+
 type OperatorEventBase = {
   /** `op-<uuid>`: an operator action is not a tool call and has no call id. */
   readonly requestId: string;
@@ -109,9 +139,15 @@ type OperatorEventBase = {
 };
 
 /**
- * An operator action, as two shapes rather than one with optional fields: an approval that names
- * no version, or a login that names one, is an incoherent record, and a reader of the trail
- * cannot tell an incoherent record from a true one. The discriminant decides which fields exist.
+ * An operator action, as several shapes rather than one with optional fields: an approval that
+ * names no version, a login that names one, or a role change that names only one side of the
+ * change, is an incoherent record, and a reader of the trail cannot tell an incoherent record
+ * from a true one. The discriminant decides which fields exist.
+ *
+ * The shapes constrain which fields are present, never how their values relate. Nothing here
+ * refuses a record because the actor promoted themselves or because a role change changed
+ * nothing: four-eyes is enforced where the action happens, and a chain that declined to record a
+ * suspicious action would be worse than one that records it.
  */
 export type OperatorEvent =
   | ({ readonly kind: "operator_login" } & OperatorEventBase)
@@ -121,6 +157,25 @@ export type OperatorEvent =
       readonly versionNumber: number;
       /** `contentId("ir", ir)` of that version, without the `ir-` prefix. */
       readonly irHash: string;
+    } & OperatorEventBase)
+  | ({
+      /** An invitation issued by an admin, or the invitee activating that account themselves. */
+      readonly kind: "operator_invited" | "operator_activated";
+      /** The account the action concerns; for an activation, the actor's own. */
+      readonly subjectSub: string;
+      /** The roles the account is granted. */
+      readonly roles: readonly OperatorRoleName[];
+    } & OperatorEventBase)
+  | ({
+      readonly kind: "role_changed";
+      readonly subjectSub: string;
+      /** Both sides: a trail that named only the new roles could not show what was given up. */
+      readonly fromRoles: readonly OperatorRoleName[];
+      readonly toRoles: readonly OperatorRoleName[];
+    } & OperatorEventBase)
+  | ({
+      readonly kind: "operator_deactivated";
+      readonly subjectSub: string;
     } & OperatorEventBase);
 
 /** Everything the chain carries. The sink port stays agent-only; the writer accepts both. */

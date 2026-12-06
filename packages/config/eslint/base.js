@@ -16,7 +16,10 @@ export const frameworkDefaultExportFiles = [
   "**/eslint.config.js",
   "**/*.config.{js,mjs,cjs,ts,mts}",
   "**/prettier/index.js",
-  "**/src/app/**/{page,layout,loading,error,not-found,template,default,global-error}.tsx",
+  // `forbidden` is the file Next renders for `forbidden()` (behind `experimental.authInterrupts`).
+  "**/src/app/**/{page,layout,loading,error,not-found,forbidden,template,default,global-error}.tsx",
+  // Playwright loads `globalSetup` by path and calls its default export.
+  "**/e2e/global-setup.ts",
 ];
 
 export const ignoredPaths = [

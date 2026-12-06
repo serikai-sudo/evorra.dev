@@ -1,13 +1,70 @@
 /*
- * evorra typography: self-hosted fonts only (air-gapped, no CDN, no next/font/google).
+ * evorra typography: the type scale, and self-hosted fonts only (air-gapped, no CDN, no
+ * next/font/google).
  *
- * Files come from @fontsource/{inter,instrument-serif,jetbrains-mono}. `~@fontsource/...` is a
+ * Files come from @fontsource/{inter,space-grotesk,instrument-serif,jetbrains-mono}. `~@fontsource/...` is a
  * webpack module request: Tailwind leaves it as is, and the consuming app's bundler (Next's
  * css-loader) resolves it from the app's own dependencies, so the app must depend on those three
  * packages. The bundler copies the files into the build output: nothing is fetched at runtime.
- * Latin subset only, exactly the faces the design uses (Inter 400-700, Instrument Serif 400,
- * JetBrains Mono 400/500); other glyphs fall back to the system stacks in tokens.css.
+ * Latin subset only, exactly the faces the design uses: Space Grotesk 400-700 for headings,
+ * Inter 400-700 for running text, JetBrains Mono 400/500 for anything an operator copies.
+ * Instrument Serif 400 belongs to the first design and goes away with the screens that use it.
+ * Other glyphs fall back to the system stacks in tokens.css.
  */
+
+/*
+ * The type scale. Closed like the palette: `--text-*: initial` drops Tailwind's `text-xs` ...
+ * `text-9xl`, so the only sizes a class can name are the nine below, and each carries its own
+ * line-height (and letter-spacing where a heading needs it). `text-[12px]` would still compile,
+ * which is why `design-system.test.ts` in the control plane refuses arbitrary sizes in source.
+ *
+ *   step      size / line   use
+ *   hero      56 / 60       the public landing headline only
+ *   display   40 / 44       the auth panel headline, the agents hero
+ *   h1        28 / 34       screen titles
+ *   h2        22 / 28       card titles, the rule editor
+ *   h3        18 / 24       section titles
+ *   body-lg   16 / 26       lead paragraphs, the rule as written
+ *   body      14 / 22       running text, controls, navigation
+ *   sm        13 / 20       table cells, hints, metadata; the smallest size data may use
+ *   label     12 / 16       upper-case tracked section and column labels, never data
+ */
+@theme {
+  --text-*: initial;
+
+  --text-hero: 56px;
+  --text-hero--line-height: 60px;
+  --text-hero--letter-spacing: -0.025em;
+
+  --text-display: 40px;
+  --text-display--line-height: 44px;
+  --text-display--letter-spacing: -0.02em;
+
+  --text-h1: 28px;
+  --text-h1--line-height: 34px;
+  --text-h1--letter-spacing: -0.02em;
+
+  --text-h2: 22px;
+  --text-h2--line-height: 28px;
+  --text-h2--letter-spacing: -0.02em;
+
+  --text-h3: 18px;
+  --text-h3--line-height: 24px;
+  --text-h3--letter-spacing: -0.01em;
+
+  --text-body-lg: 16px;
+  --text-body-lg--line-height: 26px;
+
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+
+  --text-label: 12px;
+  --text-label--line-height: 16px;
+  --text-label--letter-spacing: 0.06em;
+}
 
 @font-face {
   font-family: "Inter";
@@ -84,6 +141,50 @@
   font-display: swap;
   src: url("~@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2")
     format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("~@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("~@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("~@fontsource/space-grotesk/files/space-grotesk-latin-600-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("~@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;

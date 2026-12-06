@@ -204,12 +204,36 @@ describe("crossDomainInvariants: the statements this package does not decide", (
   it("separates a mechanism elsewhere from a declaration and from a silence", () => {
     const silent = reportOf(northStar);
     const declared = reportOf(northStar, profileOf(northStar, ["05", "16", "19"]));
-    // A mechanism another package implements and tests: reported, never proven.
+    // A mechanism another package implements and tests: reported, never proven. Every `platform`
+    // invariant behaves this way, and a profile claiming the domain does not change it — domain 05
+    // is claimed by `declared` here and its mechanism still reads `partial_mechanism`.
+    // The list is written out so that a new `platform` invariant has to be added here too, and
+    // cannot quietly skip this check.
+    const platformIds = [
+      "untrusted_tool_not_executed",
+      "audit_trail_integrity",
+      "resource_resilience_enforced",
+      "control_plane_integrity",
+      "identity_integrity",
+    ] as const;
+    expect(
+      CROSS_DOMAIN_INVARIANTS.filter((invariant) => invariant.method === "platform").map(
+        (invariant) => invariant.id,
+      ),
+    ).toEqual([
+      "untrusted_tool_not_executed",
+      "audit_trail_integrity",
+      "resource_resilience_enforced",
+      "control_plane_integrity",
+      "identity_integrity",
+    ]);
     for (const report of [silent, declared]) {
-      const tool = outcomeOf(report, "untrusted_tool_not_executed");
-      expect(tool.status).toBe("enforced");
-      expect(tool.reason).toBe("partial_mechanism");
-      expect(tool.checked).toBe(0);
+      for (const id of platformIds) {
+        const mechanism = outcomeOf(report, id);
+        expect(mechanism.status, id).toBe("enforced");
+        expect(mechanism.reason, id).toBe("partial_mechanism");
+        expect(mechanism.checked, id).toBe(0);
+      }
     }
     // No mechanism: declared when the profile claims the domain, unknown when nobody claimed it.
     for (const id of ["approval_matches_action", "tenant_isolation_preserved"] as const) {

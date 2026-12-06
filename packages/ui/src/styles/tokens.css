@@ -1,64 +1,144 @@
 /*
- * evorra design tokens (Tailwind v4), taken from the approved design artboards.
+ * evorra design tokens (Tailwind v4).
  * Import via `@mcpshield/ui/styles/index.css` after `@import "tailwindcss";`.
  *
  * The palette is deny-by-default: `--color-*: initial` removes Tailwind's default colors, so only
- * the design's colors exist as utilities (`bg-beige-page`, `text-ink-600`, `bg-swamp-200`, ...).
- * There is no dark theme in the design, so there is no `dark:` variant.
+ * the design's colors exist as utilities (`bg-page`, `text-ink-muted`, `bg-accent`, ...). A color
+ * that is not declared here cannot be used by a class name, which is why every new shade has to
+ * be added rather than written inline. `styles.test.ts` pins the set.
+ *
+ * Blue on white. Every `fg` token passes WCAG AA (4.5:1) on `page`/`surface`, and `ink-dim`, the
+ * dimmest text, is 6.0:1, so there is no "decorative" text colour that fails on a label. The
+ * accent itself is 5.05:1 on white and `accent-strong` 6.8:1, so both are text colours, and the
+ * focus ring (`accent-ring`) is 3.85:1, the 3:1 a focus indicator needs (WCAG 1.4.11).
+ *
+ * There is no dark theme. The dark surfaces in this design are cosmos panels: local blocks with
+ * their own token set (`--color-cosmos-*`), not a second theme for the whole page.
+ *
+ * The type scale lives in `typography.css`, next to the faces it sizes.
  */
 
 @theme {
   --color-*: initial;
 
-  /* Surfaces */
-  --color-beige-page: #fffcf7; /* page background: warm white (customer decision) */
-  --color-beige-bg: #f5eee0; /* wells inside cards, table header, light text on dark */
-  --color-beige-surface: #fbf6eb; /* cards */
-  --color-beige-line: #ddd1ba; /* borders */
-  --color-beige-divider: #ede3d1; /* table row dividers */
+  /* Surfaces. `page` is the page itself; `surface` is every card; `surface-2` the wells inside. */
+  --color-page: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f5ff;
+  --color-line: #ece9f7;
+  --color-line-strong: #ded7f2;
+  --color-line-soft: #f1eefa;
+  --color-divider: #eeeaf8;
 
-  /* Green: allowed, healthy, primary action */
-  --color-swamp-200: #cee0ba;
-  --color-swamp-500: #5e7046;
-  --color-swamp-700: #3e4d2e;
+  /* Ink, from strongest to dimmest. All five pass AA on white (ink-dim: 6.0:1). */
+  --color-ink-strong: #1a1530;
+  --color-ink: #2e2745;
+  --color-ink-muted: #4a4360;
+  --color-ink-soft: #5b5274;
+  --color-ink-dim: #6b6388;
 
-  /* Red: blocked, failing */
-  --color-brick-50: #fdf3f0; /* highlighted row */
-  --color-brick-200: #e7cec9;
-  --color-brick-300: #e8a8a0; /* red text on the dark card */
-  --color-brick-500: #b74b3d;
+  /* The blue scale behind the accent. Named steps for the rare place the accent needs a shade. */
+  --color-blue-50: #f0f8ff;
+  --color-blue-100: #dbeffe;
+  --color-blue-200: #b7e0fd;
+  --color-blue-300: #83ccf7;
+  --color-blue-400: #42b1ef;
+  --color-blue-500: #0e86db;
+  --color-blue-600: #0b72bd;
+  --color-blue-700: #0a5e9c;
+  --color-blue-800: #0a4e80;
+  --color-blue-900: #0c4066;
 
-  /* Yellow: needs an answer */
-  --color-ochre-200: #f0e1c4;
-  --color-ochre-500: #8c6b2f;
+  /* The one accent: actions, active navigation, enforced domains. `accent` on `accent-soft` is
+     4.47:1, a hair under AA, so text on the soft tint is always `accent-strong` (6.0:1). */
+  --color-accent: #0b72bd;
+  --color-accent-strong: #0a5e9c;
+  --color-accent-soft: #e6f3fc;
+  /* blue-500, not the brief's #7dc4ee: that shade is 1.9:1 on white, and a focus ring is a
+     non-text indicator that needs 3:1 against the page it sits on. */
+  --color-accent-ring: #0e86db;
+  /* Addition to the brief's set: text on an accent surface. `white` does not exist (closed palette). */
+  --color-accent-fg: #ffffff;
 
-  /* Text */
-  --color-ink-900: #2a2825; /* primary text, dark card */
-  --color-ink-600: #6b6453; /* secondary */
-  --color-ink-400: #9a9179; /* muted */
+  /* Semantic states: a text colour that passes AA on white, a tint behind it, a line around it. */
+  --color-success-fg: #047857;
+  --color-success-bg: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-warn-fg: #a65b12;
+  --color-warn-bg: #fff7ed;
+  --color-warn-line: #fed7aa;
+  --color-err-fg: #b42318;
+  --color-err-bg: #fef3f2;
+  --color-err-line: #fecdca;
+  --color-info-fg: #6d28d9;
+  --color-info-bg: #f3efff;
+  --color-info-line: #ddd6fe;
 
-  /* Dark card and console */
-  --color-night-950: #1a1816; /* code block */
-  --color-night-300: #c8bfa8; /* secondary text on dark */
-  --color-night-400: #a89c7f; /* muted text on dark */
-  --color-night-500: #8a8276; /* shell prompt */
+  /* Cosmos: the dark panel over the auth photo, and the fallback when the photo is missing. */
+  --color-cosmos-bg: #0a1b33;
+  --color-cosmos-text: #ffffff;
+  --color-cosmos-text-muted: #cbddf2;
+  --color-cosmos-star: #ffffff;
+  --color-cosmos-line: rgba(255, 255, 255, 0.14);
+  /* Additions to the brief's set: pass/fail lines of a verify slab. `success-fg` is 2.3:1 on the
+     cosmos background, so a slab needs its own light pair (11.3:1 and 9.1:1 on #0a1b33). */
+  --color-cosmos-ok: #6ee7b7;
+  --color-cosmos-err: #fca5a5;
 
-  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
-  --font-sans:
+  /* The install instruction, and nothing else.
+
+     Named for the two things they draw, not for their hue: a `--color-teal-*` would read as a
+     second accent, and the next screen would use it as one. There is still one accent. These six
+     exist because that block is a procedure somebody runs, and a procedure reads as a procedure
+     when its steps are marked and its command sits on a dark ground, the way a terminal does.
+     `step-mark` is 5.5:1 on `step-tile` and 6.4:1 on the page; it is 2.8:1 on `code-bg`, so the
+     dark panel has its own lift in `code-accent` (12.2:1) rather than reusing it and failing. */
+  --color-step-tile: #d6f4f1;
+  --color-step-mark: #0f6b63;
+  --color-code-bg: #15161a;
+  --color-code-text: #e8e8ea;
+  --color-code-dim: #8b8f9a;
+  --color-code-accent: #5eead4;
+
+  /* Headings. */
+  --font-display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Running text. */
+  --font-body:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  /* Anything an operator copies: addresses, digests, paths, chain rows. */
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-sans: var(--font-body);
+
+  /*
+   * The one motion the frame itself owns: a screen settling in after a navigation.
+   *
+   * Every console route is `force-dynamic`, so a click holds the old screen until the new payload
+   * lands and then replaces it in a single frame. From `0.55` and not from `0` on purpose: at zero
+   * the first frame after the swap is nearly blank, which reads as a flicker rather than as
+   * smoothness. Opacity only — no transform — because a transformed element becomes the containing
+   * block for its absolutely positioned descendants, and moving a tooltip for a sixth of a second
+   * to cure a jump would be curing a jump with a jump.
+   */
+  --animate-screen-in: screen-in 160ms ease-out;
+
+  @keyframes screen-in {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
 }
 
 /* Semantic aliases (shadcn conventions) onto the palette. */
 @theme inline {
-  --color-background: var(--color-beige-page);
-  --color-foreground: var(--color-ink-900);
-  --color-muted-foreground: var(--color-ink-600);
-  --color-border: var(--color-beige-line);
-  --color-success: var(--color-swamp-500);
-  --color-destructive: var(--color-brick-500);
+  --color-background: var(--color-page);
+  --color-foreground: var(--color-ink);
+  --color-muted-foreground: var(--color-ink-muted);
+  --color-border: var(--color-line);
 }
 
 @layer base {
@@ -66,9 +146,49 @@
     border-color: var(--color-border);
   }
 
+  html,
   body {
     background-color: var(--color-background);
+  }
+
+  /*
+   * Keep the scrollbar's space whether or not the scrollbar is there.
+   *
+   * The page scrollbar belongs to the root element: nothing between it and a screen declares its
+   * own scroll container, and the screen is `flex-1` of the root's content box next to a fixed
+   * 248px rail. So a route tall enough to overflow took the scrollbar's width off every screen and
+   * a shorter one gave it back, and navigating between two such routes moved the whole console
+   * sideways by that much. Reserving the gutter costs nothing where scrollbars are overlays and
+   * never took space at all (macOS, iOS), and the platforms where the shift happened are exactly
+   * the ones that support this.
+   */
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  body {
     color: var(--color-foreground);
-    font-family: var(--font-sans);
+    font-family: var(--font-body);
+    /* `body` of the type scale. Every block sets its own step; this is only the floor. */
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  /*
+   * The focus ring every control gets unless a primitive draws its own (the primitives use the
+   * same colour as a box-shadow ring and switch this outline off). A keyboard user never loses
+   * the cursor on a bare link or a browser-default control.
+   */
+  :focus-visible {
+    outline: 2px solid var(--color-accent-ring);
+    outline-offset: 2px;
   }
 }

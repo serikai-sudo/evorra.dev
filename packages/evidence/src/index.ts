@@ -28,7 +28,31 @@ export {
   type CheckpointVerifyReport,
   verifyCheckpoint,
 } from "./checkpoint-verify";
-export { exportPassport, MAX_PASSPORT_BYTES, parsePassport, SECTION_ORDER } from "./passport-file";
+export {
+  attestationsSchema,
+  coverageSchema,
+  dishonestlyProvenDomains,
+  nestedIrMismatches,
+  standsAttested,
+  unbackedAttestations,
+  verifyNestedSections,
+  type NestedVerification,
+} from "./nested";
+export {
+  exportPassport,
+  MAX_PASSPORT_BYTES,
+  parsePassport,
+  SECTION_ORDER,
+  SECTION_ORDER_V2,
+} from "./passport-file";
+export {
+  PASSPORT_V2_SECTIONS,
+  PASSPORT_V2_VERSION,
+  rootMessageV2,
+  ROOT_DOMAIN_V2,
+  sealPassportV2,
+  sectionDigestsV2,
+} from "./seal-v2";
 export {
   LAYER_KEYS,
   MAX_REQUIREMENT_LENGTH,
@@ -60,27 +84,44 @@ export {
   verifyToolManifest,
 } from "./tool-manifest-verify";
 export { verifyPassport } from "./verify";
+export {
+  ATTESTATION_BACKING,
+  CLAIMED_ATTESTATIONS,
+  IR_BOUND_SECTIONS,
+  NESTED_SECTIONS,
+} from "./types";
 export type {
+  AnyPassport,
   AttackCategory,
   AttackOutcome,
   AttacksRecord,
   AttackStatus,
   AttackTargetBinding,
+  BackedAttestationKey,
   CategorySummary,
+  ClaimedAttestationKey,
   Clock,
   Failure,
   FailureCode,
+  IrBoundSection,
   LayerKey,
+  NestedSection,
   ParseResult,
   Passport,
   PassportDigests,
+  PassportDigestsV2,
   PassportInput,
   PassportLayers,
   PassportSection,
+  PassportSectionV2,
   PassportSignature,
+  PassportV2,
+  PassportV2Input,
   ProjectResult,
   SealErrorCode,
+  SealErrorCodeV2,
   SealResult,
+  SealResultV2,
   SecurityReportLike,
   Signer,
   SignerErrorCode,

@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, customType, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { unique, bigint, check, customType, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+import { workspaceColumn } from "./workspace-access";
 
 /** `bytea` <-> `Uint8Array`, as in `audit-events.ts` (its copy is module-private there). */
 const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
@@ -23,8 +25,9 @@ const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
 export const auditCheckpoints = pgTable(
   "audit_checkpoints",
   {
+    workspaceId: workspaceColumn(),
     /** The `audit_events.sequence_number` this checkpoint pins. One checkpoint per head. */
-    sequenceNumber: bigint("sequence_number", { mode: "bigint" }).primaryKey(),
+    sequenceNumber: bigint("sequence_number", { mode: "bigint" }).notNull(),
     /** The chain hash at that sequence number: 32 bytes. */
     hash: bytea("hash").notNull(),
     /** Instant the writer signed, part of the signed material. */
@@ -38,6 +41,9 @@ export const auditCheckpoints = pgTable(
       .default(sql`date_trunc('milliseconds', now())`),
   },
   (table) => [
+    unique("audit_checkpoints_workspace_sequence")
+      .on(table.workspaceId, table.sequenceNumber)
+      .nullsNotDistinct(),
     check("audit_checkpoints_sequence_number_positive", sql`${table.sequenceNumber} >= 1`),
     check("audit_checkpoints_hash_length", sql`octet_length(${table.hash}) = 32`),
     check(
@@ -56,7 +62,7 @@ export const auditCheckpoints = pgTable(
       sql`${table.createdAt} = date_trunc('milliseconds', ${table.createdAt})`,
     ),
   ],
-);
+).enableRLS();
 
 export type AuditCheckpointRow = typeof auditCheckpoints.$inferSelect;
 export type NewAuditCheckpointRow = typeof auditCheckpoints.$inferInsert;

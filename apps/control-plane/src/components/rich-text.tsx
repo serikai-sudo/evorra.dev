@@ -16,8 +16,8 @@ export function RichText({ value }: { readonly value: RichTextValue }): JSX.Elem
             key={index}
             className={cn(
               "font-semibold",
-              part.tone === "accent" && "text-swamp-500",
-              part.tone === "danger" && "text-brick-500",
+              part.tone === "accent" && "text-accent-strong",
+              part.tone === "danger" && "text-err-fg",
             )}
           >
             {part.strong}

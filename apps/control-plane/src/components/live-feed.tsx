@@ -1,16 +1,23 @@
 "use client";
 
+import { Button } from "@mcpshield/ui/components/button";
 import { cn } from "@mcpshield/ui/lib/utils";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type JSX } from "react";
+import { startTransition, useEffect, useState, type JSX } from "react";
+
+/**
+ * "Live" plus a pause. While live, the server page is re-rendered every 2 s with
+ * `router.refresh()`: the data stays on the server, so there is no JSON endpoint and no client
+ * fetch. A hidden tab does not refresh.
+ *
+ * The refresh runs inside `startTransition`, so the rows already on the screen stay put while the
+ * new ones render, which is the whole point of a feed that updates under the reader. The
+ * standalone function and not `useTransition`: the Live dot is driven by the pause, not by
+ * whether a refresh happens to be in flight.
+ */
 
 const REFRESH_MS = 2_000;
 
-/**
- * "● Live" + "Pause the feed". While live, the server page is re-rendered every 2 s with
- * `router.refresh()`: data stays on the server (no JSON endpoint, no client fetch). A hidden
- * tab does not refresh.
- */
 export function LiveFeed(): JSX.Element {
   const router = useRouter();
   const [paused, setPaused] = useState(false);
@@ -21,7 +28,9 @@ export function LiveFeed(): JSX.Element {
     }
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        router.refresh();
+        startTransition(() => {
+          router.refresh();
+        });
       }
     }, REFRESH_MS);
     return () => {
@@ -30,32 +39,27 @@ export function LiveFeed(): JSX.Element {
   }, [paused, router]);
 
   return (
-    <div className="flex items-center gap-3">
-      <span
-        className={cn(
-          "inline-flex items-center gap-1.5 text-xs",
-          paused ? "text-ink-600" : "text-swamp-500",
-        )}
-      >
+    <span className="inline-flex items-center gap-2.5">
+      <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-muted">
         <span
           aria-hidden="true"
           className={cn(
             "size-1.5 rounded-full",
-            paused ? "bg-ink-400" : "bg-swamp-500 motion-safe:animate-pulse",
+            paused ? "bg-ink-dim" : "bg-accent motion-safe:animate-pulse",
           )}
         />
         {paused ? "Paused" : "Live"}
       </span>
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="sm"
         aria-pressed={paused}
         onClick={() => {
-          setPaused((value) => !value);
+          setPaused((previous) => !previous);
         }}
-        className="cursor-pointer rounded-full border border-beige-line px-3 py-1.5 text-xs text-ink-900"
       >
         {paused ? "Resume the feed" : "Pause the feed"}
-      </button>
-    </div>
+      </Button>
+    </span>
   );
 }

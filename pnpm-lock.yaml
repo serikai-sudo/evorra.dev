@@ -9,6 +9,18 @@ catalogs:
     '@eslint/js':
       specifier: 10.0.1
       version: 10.0.1
+    '@fontsource/instrument-serif':
+      specifier: 5.3.0
+      version: 5.3.0
+    '@fontsource/inter':
+      specifier: 5.3.0
+      version: 5.3.0
+    '@fontsource/jetbrains-mono':
+      specifier: 5.3.0
+      version: 5.3.0
+    '@fontsource/space-grotesk':
+      specifier: 5.3.0
+      version: 5.3.0
     '@types/node':
       specifier: 24.19.2
       version: 24.19.2
@@ -91,13 +103,16 @@ importers:
         specifier: 4.15.0
         version: 4.15.0
       '@fontsource/instrument-serif':
-        specifier: 5.3.0
+        specifier: 'catalog:'
         version: 5.3.0
       '@fontsource/inter':
-        specifier: 5.3.0
+        specifier: 'catalog:'
         version: 5.3.0
       '@fontsource/jetbrains-mono':
-        specifier: 5.3.0
+        specifier: 'catalog:'
+        version: 5.3.0
+      '@fontsource/space-grotesk':
+        specifier: 'catalog:'
         version: 5.3.0
       '@mcpshield/audit':
         specifier: workspace:*
@@ -108,6 +123,15 @@ importers:
       '@mcpshield/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mcpshield/evidence':
+        specifier: workspace:*
+        version: link:../../packages/evidence
+      '@mcpshield/identity':
+        specifier: workspace:*
+        version: link:../../packages/identity
+      '@mcpshield/pep':
+        specifier: workspace:*
+        version: link:../../packages/pep
       '@mcpshield/policy-compiler':
         specifier: workspace:*
         version: link:../../packages/policy-compiler
@@ -117,12 +141,21 @@ importers:
       '@mcpshield/security-gate':
         specifier: workspace:*
         version: link:../../packages/security-gate
+      '@mcpshield/security-ir':
+        specifier: workspace:*
+        version: link:../../packages/security-ir
       '@mcpshield/server-factory':
         specifier: workspace:*
         version: link:../../packages/server-factory
       '@mcpshield/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@nuintun/qrcode':
+        specifier: 5.1.0
+        version: 5.1.0
       drizzle-orm:
         specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
@@ -166,6 +199,9 @@ importers:
       eslint-plugin-react-hooks:
         specifier: 7.1.1
         version: 7.1.1(eslint@10.15.0(jiti@2.7.0))
+      jsqr:
+        specifier: 1.4.0
+        version: 1.4.0
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -566,12 +602,30 @@ importers:
       '@mcpshield/config':
         specifier: workspace:*
         version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.0)
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
 packages:
 
@@ -1232,6 +1286,9 @@ packages:
   '@fontsource/jetbrains-mono@5.3.0':
     resolution: {integrity: sha512-fqDfB5I9f1p1TV486aUgB9t8zP84P0O1FtQR5Ol9vjwPy+S+EIGlVYm1cvj2W5shcZMTg2nZFdVMoH5wFu8a1A==}
 
+  '@fontsource/space-grotesk@5.3.0':
+    resolution: {integrity: sha512-ksnGizDPXIDuvqcTYTSrmZ+evx9sDlS8rp7+42BQ7wU+spt3twEoXfbJz672C+5CLg6VeUQwRy5RXshWb67LcQ==}
+
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
     engines: {node: '>=18.18.0'}
@@ -1562,6 +1619,9 @@ packages:
   '@nodelib/fs.walk@1.2.8':
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
+
+  '@nuintun/qrcode@5.1.0':
+    resolution: {integrity: sha512-81U6XzUEUEjzGsUFndW0Kcf36wvMfmdN1mA6uaI/HpYTYwKnNovrBEAJ6KgTxijhEIkFrCTUrKCf2PpaXZWD8g==}
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
@@ -2615,6 +2675,9 @@ packages:
 
   jsonfile@4.0.0:
     resolution: {integrity: sha512-m6F1R3z8jjlf2imQHS2Qez5sjKWQzbuuhuJ/FKYFRZvPE3PuHcSMVZzfsLhGVOkfd20obL5SWEBew5ShlquNxg==}
+
+  jsqr@1.4.0:
+    resolution: {integrity: sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==}
 
   keyv@5.6.0:
     resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}
@@ -3986,6 +4049,8 @@ snapshots:
 
   '@fontsource/jetbrains-mono@5.3.0': {}
 
+  '@fontsource/space-grotesk@5.3.0': {}
+
   '@humanfs/core@0.19.2':
     dependencies:
       '@humanfs/types': 0.15.0
@@ -4257,6 +4322,10 @@ snapshots:
     dependencies:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
+
+  '@nuintun/qrcode@5.1.0':
+    dependencies:
+      tslib: 2.9.1
 
   '@oxc-project/types@0.156.0': {}
 
@@ -5281,6 +5350,8 @@ snapshots:
   jsonfile@4.0.0:
     optionalDependencies:
       graceful-fs: 4.2.12
+
+  jsqr@1.4.0: {}
 
   keyv@5.6.0:
     dependencies:

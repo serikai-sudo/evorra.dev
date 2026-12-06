@@ -1,17 +1,31 @@
+import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { Pool, type QueryConfig } from "pg";
 
 import * as schema from "./schema";
+import { slugSchema } from "./slug";
 
 export type Database = NodePgDatabase<typeof schema>;
 
+/**
+ * A transaction handle, as `db.transaction` hands one to its callback.
+ *
+ * Derived from `Database` rather than written out: drizzle names this type only inside its own
+ * generics, and a hand-written alias would drift from the schema the first time a table is added.
+ * It exists because a writer that has to extend the audit chain inside somebody else's
+ * transaction must be able to name the thing it is handed; every other caller lets `tx` infer.
+ */
+export type DatabaseTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
 export type DatabaseHandle = {
   readonly db: Database;
+  readonly identity: Database;
   readonly close: () => Promise<void>;
+  readonly forWorkspace: (workspaceId: string) => Database;
 };
 
 /** Creates a pooled Drizzle client. The caller owns the lifecycle and must call close(). */
-export function createDatabase(databaseUrl: string): DatabaseHandle {
+export function createDatabase(databaseUrl: string, workspaceId?: string): DatabaseHandle {
   const pool = new Pool({ connectionString: databaseUrl });
   // An idle client that loses its connection (database restart, network drop) makes the pool
   // emit `error`; without a listener Node turns it into an uncaught exception and the whole
@@ -20,8 +34,55 @@ export function createDatabase(databaseUrl: string): DatabaseHandle {
   // that a query would otherwise see; the message is not logged (it can carry connection
   // details).
   pool.on("error", () => undefined);
+  const platform = drizzle(pool, { schema });
+  const forWorkspace = (id: string) => scopedDatabase(pool, platform, workspaceSettings(id));
   return {
-    db: drizzle(pool, { schema }),
+    db: workspaceId === undefined ? platform : forWorkspace(workspaceId),
+    identity: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_identity"),
+    forWorkspace,
     close: () => pool.end(),
   };
+}
+
+function scopedDatabase(pool: Pool, platform: Database, scope: string): Database {
+  async function query(config: QueryConfig, values: unknown[]) {
+    const client = await pool.connect();
+    let discard = false;
+    try {
+      await client.query(`BEGIN; ${scope}`);
+      const result = await client.query(config, values);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discard = true;
+      }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
+  }
+
+  const scoped = drizzle({
+    client: new Proxy(pool, {
+      get(_target, key) {
+        if (key === "query") return query;
+        throw new Error("Scoped database connections use the transaction API");
+      },
+    }),
+    schema,
+  });
+  scoped.transaction = (run, config) =>
+    platform.transaction(async (tx) => {
+      await tx.execute(sql.raw(scope));
+      return run(tx);
+    }, config);
+  return scoped;
+}
+
+function workspaceSettings(workspaceId: string): string {
+  const slug = slugSchema.parse(workspaceId);
+  return `SET LOCAL ROLE evorra_workspace; SET LOCAL evorra.workspace_id = '${slug}'`;
 }

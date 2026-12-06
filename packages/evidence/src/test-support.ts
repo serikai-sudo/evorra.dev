@@ -4,28 +4,40 @@ import type {
   LanguageModel,
   PolicyIntent,
 } from "@mcpshield/policy-compiler";
+import type { SignedCheckpoint } from "@mcpshield/audit";
 import type { AttackTarget } from "@mcpshield/security-gate";
 import {
+  type Attestations,
+  buildToolManifest,
   cedarLowering,
   contentId,
   crossLayerCheck,
   databaseLowering,
   dataFlowLowering,
+  domainCoverage,
   type IRVocabulary,
   liftToIR,
   networkLowering,
   type SecurityPolicyIR,
+  type SignedPolicyVersion,
+  type SignedToolManifest,
 } from "@mcpshield/security-ir";
 
 import { DEFAULT_CORPUS_IDS, projectAttacks } from "./attacks";
+import { sealCheckpoint } from "./checkpoint-seal";
+import { sealPolicyVersion } from "./policy-version-seal";
 import { createEd25519SignerFromKeys, createEd25519VerifierFromKeys } from "./signer";
 import { PASSPORT_VERSION, rootMessage, sectionDigests } from "./seal";
+import { PASSPORT_V2_VERSION, rootMessageV2, sectionDigestsV2 } from "./seal-v2";
+import { sealToolManifest } from "./tool-manifest-seal";
 import type {
   AttackCategory,
   AttacksRecord,
   Clock,
+  NestedSection,
   Passport,
   PassportInput,
+  PassportV2,
   SecurityReportLike,
   Signer,
   Verifier,
@@ -426,4 +438,150 @@ export function withSection<K extends keyof Passport>(
   value: Passport[K],
 ): Passport {
   return { ...passport, [key]: value };
+}
+
+// --- v2 fixtures ------------------------------------------------------------------------------
+
+/** The upstream implementations the north-star manifest names, one per tool of the IR. */
+export const NORTH_STAR_BINDINGS = [
+  { tool: "credit-dossier-read", implId: "core-banking-adapter", version: "2.4.1" },
+  { tool: "transfer-funds", implId: "payments-adapter", version: "1.0.0" },
+] as const;
+
+/** A chain head that is a plausible one without needing a database. */
+export const CHECKPOINT_HEAD = Object.freeze({
+  sequenceNumber: 1_024,
+  hash: "3f".repeat(32),
+});
+
+export const APPROVAL = Object.freeze({
+  authorSub: "author@bank.example",
+  approverSub: "approver@bank.example",
+  approvedAt: "2026-11-27T09:00:00.000Z",
+});
+
+/** Both halves literally `true`: what `domainCoverage` and a v2 passport both require. */
+export const ATTESTED = Object.freeze({ bound: true, verified: true } as const);
+
+/**
+ * The three signed artefacts a v2 passport can nest, for the north star, under one key. Each is
+ * produced by the repository's own sealer, so these are real documents and not shapes that merely
+ * look like them.
+ */
+export function nestedOf(
+  ir: SecurityPolicyIR,
+  cedarDigest: string,
+  signer: Signer = TEST_SIGNER,
+): {
+  readonly toolManifest: SignedToolManifest;
+  readonly checkpoint: SignedCheckpoint;
+  readonly policyVersion: SignedPolicyVersion;
+} {
+  const built = buildToolManifest(ir, { bindings: [...NORTH_STAR_BINDINGS] });
+  if (!built.ok) {
+    throw new Error(`${built.code} ${built.path}`);
+  }
+  const manifest = sealToolManifest(built.spec, { signer, clock: FIXED_CLOCK });
+  const checkpoint = sealCheckpoint(CHECKPOINT_HEAD, { signer, clock: FIXED_CLOCK });
+  const version = sealPolicyVersion(
+    {
+      versionNumber: 7,
+      requirementText: NORTH_STAR_REQUIREMENT,
+      irHash: contentId("ir", ir).slice("ir-".length),
+      bundleDigest: cedarDigest,
+      ...APPROVAL,
+    },
+    { signer },
+  );
+  if (!manifest.ok || !checkpoint.ok || !version.ok) {
+    throw new Error("sealing a nested artefact failed");
+  }
+  return {
+    toolManifest: manifest.manifest,
+    checkpoint: checkpoint.signed,
+    policyVersion: version.signed,
+  };
+}
+
+/**
+ * A v2 input for the north star: the producer's artefacts, the coverage the open compiler derives
+ * for the given attestations, and whichever nested documents the caller wants present.
+ */
+export function v2InputOf(
+  ir: SecurityPolicyIR,
+  options: {
+    readonly attestations?: Attestations;
+    readonly sections?: Readonly<Partial<Record<NestedSection, unknown>>>;
+    readonly requirement?: string;
+  } = {},
+): Record<string, unknown> {
+  const artifacts = artifactsOf(ir);
+  const attestations = options.attestations ?? {};
+  const derived = domainCoverage(ir, undefined, { attestations });
+  if (!derived.ok) {
+    throw new Error(`${derived.code} ${derived.path}`);
+  }
+  return {
+    version: "passport-v2",
+    requirement: options.requirement ?? NORTH_STAR_REQUIREMENT,
+    ir,
+    layers: artifacts.layers,
+    consistency: artifacts.consistency,
+    attacks: attacksOf(ir, artifacts.layers.cedar),
+    coverage: derived.report,
+    attestations,
+    ...(options.sections ?? {}),
+  };
+}
+
+/** The projected attack run, bound to this IR and this Cedar bundle as a real run would be. */
+export function attacksOf(ir: SecurityPolicyIR, cedar: unknown): AttacksRecord {
+  const projected = projectAttacks(syntheticGateReport(), { irId: contentId("ir", ir), cedar });
+  if (!projected.ok) {
+    throw new Error(projected.code);
+  }
+  return projected.attacks;
+}
+
+/**
+ * The v2 counterpart of `resealForged`: what an attacker holding the operator's key can do to a
+ * sealed v2 passport — edit any section, recompute every digest and re-sign the root, with none
+ * of `sealPassportV2`'s checks. The root signature is then genuine and only the nested documents
+ * and the re-derivations can give the edit away.
+ */
+export function resealForgedV2(passport: PassportV2): PassportV2 {
+  const nested: Record<string, unknown> = {};
+  for (const section of ["toolManifest", "checkpoint", "policyVersion"] as const) {
+    const value: unknown = passport[section];
+    if (value !== undefined) {
+      nested[section] = value;
+    }
+  }
+  const digests = sectionDigestsV2({
+    requirement: passport.requirement,
+    ir: passport.ir,
+    layers: passport.layers,
+    consistency: passport.consistency,
+    attacks: passport.attacks,
+    coverage: passport.coverage,
+    attestations: passport.attestations,
+    ...nested,
+  });
+  const signature = TEST_SIGNER.sign(
+    rootMessageV2({
+      version: PASSPORT_V2_VERSION,
+      producedAt: passport.producedAt,
+      irId: passport.irId,
+      digests,
+    }),
+  );
+  return {
+    ...passport,
+    digests,
+    signature: {
+      algorithm: "ed25519",
+      keyId: TEST_SIGNER.keyId,
+      value: Buffer.from(signature).toString("base64"),
+    },
+  };
 }

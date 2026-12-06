@@ -3,9 +3,11 @@ import { z } from "zod";
 import { AuditError } from "./errors";
 import { canonicalize } from "./hash";
 import {
+  ACCOUNT_EVENT_KINDS,
   OPERATOR_EVENT_KINDS,
   POLICY_EVENT_KINDS,
   OPERATOR_OUTCOMES,
+  OPERATOR_ROLES,
   type AuditRecord,
   type AuthorizeDenyCode,
   type OperatorEventKind,
@@ -51,16 +53,21 @@ const IR_HASH_PATTERN = /^[0-9a-f]{32}$/;
 type MissingDenyCode = Exclude<AuthorizeDenyCode, (typeof AUTHORIZE_DENY_CODES)[number]>;
 type MissingUpstreamCode = Exclude<UpstreamErrorCode, (typeof UPSTREAM_ERROR_CODES)[number]>;
 type MissingOperatorKind = Exclude<OperatorEventKind, (typeof OPERATOR_EVENT_KINDS)[number]>;
-/** The policy kinds are the operator kinds minus the login, and the schema covers both halves. */
-type MissingPolicyKind = Exclude<
+/**
+ * Every operator kind belongs to one of the three groups the schema below writes out: the login,
+ * a policy action, or an account action. Add a kind to `OPERATOR_EVENT_KINDS` and forget to give
+ * it a home and this stops being `never`, so `tsc` fails here rather than the chain silently
+ * refusing a kind at run time.
+ */
+type UngroupedOperatorKind = Exclude<
   OperatorEventKind,
-  "operator_login" | (typeof POLICY_EVENT_KINDS)[number]
+  "operator_login" | (typeof POLICY_EVENT_KINDS)[number] | (typeof ACCOUNT_EVENT_KINDS)[number]
 >;
 export const EVENT_CODES_COMPLETE: [
   MissingDenyCode,
   MissingUpstreamCode,
   MissingOperatorKind,
-  MissingPolicyKind,
+  UngroupedOperatorKind,
 ] extends [never, never, never, never]
   ? true
   : never = true;
@@ -116,7 +123,19 @@ const operatorSubject = z
       value === value.normalize("NFC") &&
       !hasUnsafeCharacter(value),
   );
+/**
+ * The roles a record names: one to three, no duplicates, the bound `operator_accounts` itself
+ * holds. The order the caller gave is kept rather than sorted — these are read as a set, and
+ * rewriting them would mean the record no longer says what the caller said.
+ */
+const roleList = z
+  .array(z.enum(OPERATOR_ROLES))
+  .min(1)
+  .max(3)
+  .refine((list) => new Set(list).size === list.length);
 const requestId = z.string().min(1).max(128);
+/** The `op-` id form every operator kind shares. */
+const operatorRequestId = z.string().regex(OPERATOR_REQUEST_ID_PATTERN);
 const toolName = z.string().regex(TOOL_NAME_PATTERN);
 const timestamp = z
   .date()
@@ -150,7 +169,7 @@ const eventSchema = z.discriminatedUnion("kind", [
   // record this chain accepts.
   z.strictObject({
     kind: z.literal("operator_login"),
-    requestId: z.string().regex(OPERATOR_REQUEST_ID_PATTERN),
+    requestId: operatorRequestId,
     operatorSub: operatorSubject,
     outcome: z.enum(OPERATOR_OUTCOMES),
     timestamp,
@@ -158,7 +177,7 @@ const eventSchema = z.discriminatedUnion("kind", [
   ...POLICY_EVENT_KINDS.map((kind) =>
     z.strictObject({
       kind: z.literal(kind),
-      requestId: z.string().regex(OPERATOR_REQUEST_ID_PATTERN),
+      requestId: operatorRequestId,
       operatorSub: operatorSubject,
       outcome: z.enum(OPERATOR_OUTCOMES),
       versionNumber: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
@@ -166,6 +185,44 @@ const eventSchema = z.discriminatedUnion("kind", [
       timestamp,
     }),
   ),
+  // Account actions (operator onboarding). An admin invites someone, changes their role or
+  // deactivates them; the invitee activates their own account from the one-time link. Each names
+  // the account it concerns in `subjectSub`, under the same spelling rule as the actor, because
+  // the trail is read by matching those two strings. No tool here either.
+  //
+  // An invitation and an activation carry the same fields, so they are written once: who acted,
+  // whose account, and which roles.
+  ...(["operator_invited", "operator_activated"] as const).map((kind) =>
+    z.strictObject({
+      kind: z.literal(kind),
+      requestId: operatorRequestId,
+      operatorSub: operatorSubject,
+      subjectSub: operatorSubject,
+      outcome: z.enum(OPERATOR_OUTCOMES),
+      roles: roleList,
+      timestamp,
+    }),
+  ),
+  z.strictObject({
+    kind: z.literal("role_changed"),
+    requestId: operatorRequestId,
+    operatorSub: operatorSubject,
+    subjectSub: operatorSubject,
+    outcome: z.enum(OPERATOR_OUTCOMES),
+    // Both sides. A record naming only the new roles cannot show what was given up, and a reader
+    // could not tell a promotion from a demotion.
+    fromRoles: roleList,
+    toRoles: roleList,
+    timestamp,
+  }),
+  z.strictObject({
+    kind: z.literal("operator_deactivated"),
+    requestId: operatorRequestId,
+    operatorSub: operatorSubject,
+    subjectSub: operatorSubject,
+    outcome: z.enum(OPERATOR_OUTCOMES),
+    timestamp,
+  }),
 ]) satisfies z.ZodType<AuditRecord>;
 
 export type PreparedEvent = {

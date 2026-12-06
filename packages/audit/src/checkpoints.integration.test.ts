@@ -12,6 +12,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   canonicalCheckpointRoot,
   createCheckpointWriter,
+  readLatestSignedCheckpoint,
   type CheckpointSigner,
   type CheckpointVerifier,
   type SignedCheckpoint,
@@ -452,7 +453,15 @@ describe("the checkpoint writer against a real chain", () => {
   });
 
   it("an insert-only writer role can checkpoint but cannot disable the guards", async () => {
-    const database = await withEvents("least_privilege", 20);
+    const database = await withEvents("least_privilege", 0);
+    await database.run("INSERT INTO workspaces (id, name) VALUES ('writer', 'Writer')");
+    const scoped = createDatabase(database.url, "writer");
+    try {
+      const sink = createPostgresAuditSink({ db: scoped.db });
+      for (const event of sampleEvents(20)) await sink.record(event);
+    } finally {
+      await scoped.close();
+    }
     const role = `cp_writer_${String(process.pid)}`;
     const password = `pw_${String(process.pid)}`;
     await database.run(`DROP ROLE IF EXISTS ${role}`);
@@ -462,6 +471,12 @@ describe("the checkpoint writer against a real chain", () => {
     url.password = password;
     const writerDb = createDatabase(url.toString());
     try {
+      await database.run(`ALTER ROLE ${role} SET evorra.workspace_id = 'writer'`);
+      for (const table of ["audit_checkpoints", "audit_events"]) {
+        await database.run(
+          `CREATE POLICY dedicated_writer ON ${table} TO ${role} USING (workspace_id = 'writer')`,
+        );
+      }
       await database.run(`GRANT SELECT ON audit_events TO ${role}`);
       await database.run(`GRANT SELECT, INSERT ON audit_checkpoints TO ${role}`);
       await database.run(`GRANT UPDATE ON audit_chain_lock TO ${role}`);
@@ -487,10 +502,58 @@ describe("the checkpoint writer against a real chain", () => {
       expect((after.rows[0] as { readonly n: number }).n).toBe(1);
     } finally {
       await writerDb.close();
+      for (const table of ["audit_checkpoints", "audit_events"]) {
+        await database.run(`DROP POLICY IF EXISTS dedicated_writer ON ${table}`);
+      }
       await database.run(
         `REVOKE ALL ON audit_events, audit_checkpoints, audit_chain_lock FROM ${role}`,
       );
       await database.run(`DROP ROLE ${role}`);
     }
+  });
+});
+
+describe("readLatestSignedCheckpoint", () => {
+  it("returns the newest checkpoint this key signed, and nothing for an empty table", async () => {
+    const database = await withEvents("ckpt_read", 40);
+    expect(
+      await readLatestSignedCheckpoint(database.db, { verifier: keys.verifier }),
+    ).toBeUndefined();
+
+    const writer = writerOn(database, { policy: { minEventsBetween: 10, minIntervalMs: 1_000 } });
+    const first = await writer.tick();
+    expect(first.written).toBe(true);
+    for (const event of sampleEvents(15)) {
+      await createPostgresAuditSink({ db: database.db }).record(event);
+    }
+    const second = await writer.tick();
+    expect(second.written).toBe(true);
+    await writer.close();
+
+    const latest = await readLatestSignedCheckpoint(database.db, { verifier: keys.verifier });
+    // The newest of the two, carrying the very head the writer signed over.
+    expect(latest?.checkpoint).toEqual(second.written ? second.checkpoint : undefined);
+    expect(latest?.checkpoint.sequenceNumber).toBe(55);
+    // A foreign key sees nothing: a checkpoint it did not sign is not its anchor.
+    expect(
+      await readLatestSignedCheckpoint(database.db, { verifier: foreign.verifier }),
+    ).toBeUndefined();
+  });
+
+  it("looks past a planted row that verifies for nobody", async () => {
+    const database = await withEvents("ckpt_read_planted", 20);
+    const writer = writerOn(database);
+    const written = await writer.tick();
+    expect(written.written).toBe(true);
+    await writer.close();
+    // A row with a well-formed but meaningless signature and a far higher sequence number. The
+    // append-only rules make it undeletable, so a reader that stopped at the newest row would be
+    // stuck on it for good.
+    await database.run(
+      `insert into audit_checkpoints (sequence_number, hash, recorded_at, signature_key_id, signature_value, created_at)
+       values (999999, decode(repeat('ab',32),'hex'), date_trunc('milliseconds', now()), '${keys.signer.keyId}', decode(repeat('cd',64),'hex'), date_trunc('milliseconds', now()))`,
+    );
+    const latest = await readLatestSignedCheckpoint(database.db, { verifier: keys.verifier });
+    expect(latest?.checkpoint.sequenceNumber).toBe(20);
   });
 });
