@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import {
   createSecurityGate,
   DEFAULT_CORPUS,
@@ -279,3 +281,5 @@ describe("the live attack run", () => {
     expect(direct.report).toBe(realReport);
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

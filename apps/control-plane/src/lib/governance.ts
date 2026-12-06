@@ -133,8 +133,8 @@ export type GovernancePort = {
   }) => Promise<void>;
 };
 
-export function postgresGovernance(databaseUrl: string): GovernancePort {
-  const db = sharedDatabase(databaseUrl);
+export function postgresGovernance(databaseUrl: string, workspaceId: string): GovernancePort {
+  const db = sharedDatabase(databaseUrl, workspaceId);
   return {
     approve: (input) => approvePolicyVersion(db, input),
     recordApproval: async (input) => {
@@ -157,7 +157,7 @@ export type GovernanceDeps = {
   readonly database: OptionalConfig<string>;
   /** The evidence key pair that signs an approval. */
   readonly keys?: () => EvidenceKeys;
-  readonly openPort?: (databaseUrl: string) => GovernancePort;
+  readonly openPort?: (databaseUrl: string, workspaceId: string) => GovernancePort;
   readonly now?: () => number;
   /** One JSON line when the audit chain refused the entry; the error text is not in it. */
   readonly warn?: (line: string) => void;
@@ -191,7 +191,7 @@ export function createGovernance(deps: GovernanceDeps): Governance {
       return { status: "unsigned" };
     }
 
-    const port = (deps.openPort ?? postgresGovernance)(deps.database.value);
+    const port = (deps.openPort ?? postgresGovernance)(deps.database.value, approver.workspaceId);
     const written = await port.approve({
       versionNumber,
       approverSub: approver.sub,

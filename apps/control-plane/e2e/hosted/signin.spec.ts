@@ -10,7 +10,7 @@ const CLIENT_ID = process.env["E2E_GOOGLE_CLIENT_ID"] ?? "e2e-client";
 const CLIENT_SECRET = process.env["E2E_GOOGLE_CLIENT_SECRET"] ?? "e2e-client-secret-never-in-a-url";
 
 const HOSTED_COPY =
-  "Reviewer access is self service here. Operators still sign in with a password and a second factor.";
+  "Sign in with your work account to open your workspace or register an organization.";
 const GOOGLE_FAILED = "Sign in with Google did not complete. Try again, or use your password.";
 const STATE = /^[A-Za-z0-9_-]{43}$/u;
 

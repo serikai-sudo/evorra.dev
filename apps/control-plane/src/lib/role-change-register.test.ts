@@ -1,4 +1,4 @@
-import { auditEvents, operatorAccounts, roleChangeProposals } from "@mcpshield/db";
+import { auditEvents, operatorMemberships, roleChangeProposals } from "@mcpshield/db";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -48,7 +48,7 @@ function tableName(table: unknown): string {
   throw new Error("not a table");
 }
 
-const ACCOUNTS = tableName(operatorAccounts);
+const ACCOUNTS = tableName(operatorMemberships);
 const PROPOSALS = tableName(roleChangeProposals);
 const EVENTS = tableName(auditEvents);
 
@@ -218,11 +218,11 @@ function proposeAnswers(options: {
   readonly pending?: readonly Row[];
 }): readonly Answer[] {
   const queued: Answer[] = [
-    answer(operatorAccounts, options.actor ?? [ADMIN_ROW]),
-    answer(operatorAccounts, options.subject ?? [{ active: true, roles: ["operator"] }]),
+    answer(operatorMemberships, options.actor ?? [ADMIN_ROW]),
+    answer(operatorMemberships, options.subject ?? [{ active: true, roles: ["operator"] }]),
   ];
   if (options.admins !== undefined) {
-    queued.push(answer(operatorAccounts, options.admins));
+    queued.push(answer(operatorMemberships, options.admins));
   }
   queued.push(answer(roleChangeProposals, options.pending ?? []));
   return queued;
@@ -238,7 +238,7 @@ function approveAnswers(options: {
   readonly skipSubject?: boolean;
 }): readonly Answer[] {
   const queued: Answer[] = [
-    answer(operatorAccounts, options.actor ?? [ADMIN_ROW]),
+    answer(operatorMemberships, options.actor ?? [ADMIN_ROW]),
     answer(
       roleChangeProposals,
       options.proposal ?? [
@@ -254,11 +254,11 @@ function approveAnswers(options: {
   ];
   if (options.skipSubject !== true) {
     queued.push(
-      answer(operatorAccounts, options.subject ?? [{ active: true, roles: ["operator"] }]),
+      answer(operatorMemberships, options.subject ?? [{ active: true, roles: ["operator"] }]),
     );
   }
   if (options.admins !== undefined) {
-    queued.push(answer(operatorAccounts, options.admins));
+    queued.push(answer(operatorMemberships, options.admins));
   }
   queued.push(answer(auditEvents, []));
   return queued;
@@ -367,7 +367,7 @@ describe("proposing a role change", () => {
       [{ active: true, roles: "admin" }],
       [],
     ]) {
-      const fake = fakeDb({ answers: [answer(operatorAccounts, actor)] });
+      const fake = fakeDb({ answers: [answer(operatorMemberships, actor)] });
       await expect(propose(fake), JSON.stringify(actor)).resolves.toEqual({
         ok: false,
         code: "forbidden",
@@ -663,7 +663,7 @@ describe("approving a role change", () => {
       expect(fake.log, JSON.stringify(proposalId)).toEqual([]);
     }
     const missing = fakeDb({
-      answers: [answer(operatorAccounts, [ADMIN_ROW]), answer(roleChangeProposals, [])],
+      answers: [answer(operatorMemberships, [ADMIN_ROW]), answer(roleChangeProposals, [])],
     });
     await expect(approve(missing)).resolves.toEqual({ ok: false, code: "not_found" });
     expect(missing.updates).toEqual([]);
@@ -853,7 +853,7 @@ describe("withdrawing a role change", () => {
     readonly proposal?: readonly Row[];
   }): readonly Answer[] {
     return [
-      answer(operatorAccounts, options.actor ?? [ADMIN_ROW]),
+      answer(operatorMemberships, options.actor ?? [ADMIN_ROW]),
       answer(roleChangeProposals, options.proposal ?? [{ subjectSub: MEMBER, state: "pending" }]),
     ];
   }
@@ -931,7 +931,7 @@ describe("withdrawing a role change", () => {
       [{ active: true, roles: [] }],
       [],
     ]) {
-      const fake = fakeDb({ answers: [answer(operatorAccounts, actor)] });
+      const fake = fakeDb({ answers: [answer(operatorMemberships, actor)] });
       await expect(cancel(fake), JSON.stringify(actor)).resolves.toEqual({
         ok: false,
         code: "forbidden",

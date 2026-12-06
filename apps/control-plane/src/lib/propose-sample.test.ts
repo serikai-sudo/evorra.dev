@@ -50,6 +50,7 @@ function expectedArtifacts(): PolicyArtifacts {
     throw new Error("lowering failed");
   }
   return {
+    policyIr: lifted.ir,
     irHash: contentId("ir", lifted.ir).slice("ir-".length),
     bundleDigest: canonicalDigest(lowered.output),
   };
@@ -81,7 +82,14 @@ function checked(passed: boolean, artifacts: PolicyArtifacts | undefined): Check
 function signedIn(role: OperatorRoleName): SessionState {
   return {
     kind: "signed_in",
-    session: { sub: AUTHOR, email: AUTHOR, roles: [role], role },
+    session: {
+      workspaceId: "test-workspace",
+      workspaceName: "Test workspace",
+      sub: AUTHOR,
+      email: AUTHOR,
+      roles: [role],
+      role,
+    },
   };
 }
 

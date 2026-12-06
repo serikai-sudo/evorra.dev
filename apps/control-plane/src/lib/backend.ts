@@ -1,3 +1,4 @@
+import { currentWorkspace, workspaceState } from "./workspace-context";
 import {
   ACCOUNT_EVENT_KINDS,
   readLatestSignedCheckpoint,
@@ -8,11 +9,13 @@ import {
   auditEvents,
   createDatabase,
   operatorAccounts,
+  operatorMemberships,
   operatorInvites,
   policyVersions,
   roleChangeProposals,
   slugSchema,
   type Database,
+  type DatabaseHandle,
 } from "@mcpshield/db";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
@@ -364,13 +367,14 @@ async function readOperatorAccounts(db: Database): Promise<readonly OperatorAcco
         .select({
           sub: operatorAccounts.sub,
           email: operatorAccounts.email,
-          roles: operatorAccounts.roles,
+          roles: operatorMemberships.roles,
           provider: operatorAccounts.provider,
-          active: operatorAccounts.active,
-          createdAt: operatorAccounts.createdAt,
+          active: sql<boolean>`${operatorMemberships.active} AND ${operatorAccounts.active}`,
+          createdAt: operatorMemberships.createdAt,
         })
-        .from(operatorAccounts)
-        .orderBy(operatorAccounts.createdAt)
+        .from(operatorMemberships)
+        .innerJoin(operatorAccounts, eq(operatorAccounts.sub, operatorMemberships.sub))
+        .orderBy(operatorMemberships.createdAt)
         .limit(OPERATORS_LIMIT);
     },
     { accessMode: "read only" },
@@ -608,21 +612,20 @@ function parsePayload(text: string): unknown {
  * connections to the same database and, worse, serialise the hash chain against itself across two
  * sets of connections for no reason.
  */
-const pools = new Map<string, Database>();
+const pools = new Map<string, DatabaseHandle>();
 
-export function sharedDatabase(databaseUrl: string): Database {
-  const existing = pools.get(databaseUrl);
-  if (existing !== undefined) {
-    return existing;
+export function sharedDatabase(databaseUrl: string, workspaceId?: string): Database {
+  let handle = pools.get(databaseUrl);
+  if (!handle) {
+    handle = createDatabase(databaseUrl);
+    pools.set(databaseUrl, handle);
   }
-  const { db } = createDatabase(databaseUrl);
-  pools.set(databaseUrl, db);
-  return db;
+  return workspaceId === undefined ? handle.identity : handle.forWorkspace(workspaceId);
 }
 
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
-  const db = sharedDatabase(databaseUrl);
+  const db = sharedDatabase(databaseUrl, currentWorkspace());
   return {
     head: () => readHead(db),
     verify: () => verifyAuditChain({ db, timeoutMs: VERIFY_TIMEOUT_MS }),
@@ -757,7 +760,8 @@ export function createBackend(deps: BackendDeps): Backend {
       }
       try {
         const read =
-          deps.readPolicies ?? ((url: string) => readPolicyVersions(sharedDatabase(url)));
+          deps.readPolicies ??
+          ((url: string) => readPolicyVersions(sharedDatabase(url, currentWorkspace())));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: rows.map((row) => toPolicySummary(row, deployed)) };
       } catch {
@@ -771,7 +775,8 @@ export function createBackend(deps: BackendDeps): Backend {
       try {
         const read =
           deps.readPolicy ??
-          ((url: string, version: number) => readPolicyVersion(sharedDatabase(url), version));
+          ((url: string, version: number) =>
+            readPolicyVersion(sharedDatabase(url, currentWorkspace()), version));
         const row = await withDeadline(
           read(deps.database.value, versionNumber),
           POLICIES_DEADLINE_MS,
@@ -795,7 +800,8 @@ export function createBackend(deps: BackendDeps): Backend {
       try {
         const read =
           deps.readDecisions ??
-          ((url: string, rows: number) => readDecisions(sharedDatabase(url), rows));
+          ((url: string, rows: number) =>
+            readDecisions(sharedDatabase(url, currentWorkspace()), rows));
         const rows = await withDeadline(read(deps.database.value, bounded), DECISIONS_DEADLINE_MS);
         return { source: "live", data: groupDecisions(rows) };
       } catch {
@@ -831,7 +837,8 @@ export function createBackend(deps: BackendDeps): Backend {
       }
       try {
         const read =
-          deps.readOperators ?? ((url: string) => readOperatorAccounts(sharedDatabase(url)));
+          deps.readOperators ??
+          ((url: string) => readOperatorAccounts(sharedDatabase(url, currentWorkspace())));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: readOperators(rows) };
       } catch {
@@ -850,7 +857,11 @@ export function createBackend(deps: BackendDeps): Backend {
           : undefined;
       try {
         const rows = await withDeadline(
-          readEvents(sharedDatabase(deps.database.value), ACTIVITY_LIMIT, bounded),
+          readEvents(
+            sharedDatabase(deps.database.value, currentWorkspace()),
+            ACTIVITY_LIMIT,
+            bounded,
+          ),
           DECISIONS_DEADLINE_MS,
         );
         return { source: "live", data: readActivity(rows, ACTIVITY_LIMIT) };
@@ -864,7 +875,8 @@ export function createBackend(deps: BackendDeps): Backend {
       }
       try {
         const read =
-          deps.readPendingInvites ?? ((url: string) => readPendingInvites(sharedDatabase(url)));
+          deps.readPendingInvites ??
+          ((url: string) => readPendingInvites(sharedDatabase(url, currentWorkspace())));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: teamInvites(rows, (deps.now ?? Date.now)()) };
       } catch {
@@ -878,7 +890,7 @@ export function createBackend(deps: BackendDeps): Backend {
       try {
         const read =
           deps.readPendingRoleChanges ??
-          ((url: string) => readPendingRoleChanges(sharedDatabase(url)));
+          ((url: string) => readPendingRoleChanges(sharedDatabase(url, currentWorkspace())));
         const rows = await withDeadline(read(deps.database.value), POLICIES_DEADLINE_MS);
         return { source: "live", data: shapeProposals(rows, viewer) };
       } catch {
@@ -899,7 +911,7 @@ export function createBackend(deps: BackendDeps): Backend {
         const read =
           deps.readAccountEvents ??
           ((url: string, limit: number, from: number | undefined) =>
-            readAccountEvents(sharedDatabase(url), limit, from));
+            readAccountEvents(sharedDatabase(url, currentWorkspace()), limit, from));
         const rows = await withDeadline(
           read(deps.database.value, ACCOUNT_EVENTS_LIMIT, bounded),
           DECISIONS_DEADLINE_MS,
@@ -915,7 +927,7 @@ export function createBackend(deps: BackendDeps): Backend {
       }
       try {
         const head = await withDeadline(
-          readCheckpointHead(sharedDatabase(deps.database.value)),
+          readCheckpointHead(sharedDatabase(deps.database.value, currentWorkspace())),
           HEAD_DEADLINE_MS,
         );
         return { source: "live", data: head };
@@ -931,7 +943,7 @@ export function createBackend(deps: BackendDeps): Backend {
       }
       try {
         const counts = await withDeadline(
-          readAgentTableCounts(sharedDatabase(deps.database.value)),
+          readAgentTableCounts(sharedDatabase(deps.database.value, currentWorkspace())),
           POLICIES_DEADLINE_MS,
         );
         return { source: "live", data: counts };
@@ -942,10 +954,8 @@ export function createBackend(deps: BackendDeps): Backend {
   };
 }
 
-let processBackend: Backend | undefined;
-
-/** The process-wide backend, configured from the environment on first use. */
 export function getBackend(): Backend {
-  processBackend ??= createBackend({ database: readDatabaseConfig(process.env) });
-  return processBackend;
+  return workspaceState("backend", () =>
+    createBackend({ database: readDatabaseConfig(process.env) }),
+  );
 }

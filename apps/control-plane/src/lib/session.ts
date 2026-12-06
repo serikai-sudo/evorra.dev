@@ -1,23 +1,22 @@
 import { highestRole, type OperatorRoleName } from "@mcpshield/ui/components/role-chip";
+import { createHash } from "node:crypto";
+import { operatorAccounts } from "@mcpshield/db";
+import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 
+import { readDatabaseConfig } from "@/env";
+import { sharedDatabase } from "./backend";
+import { listWorkspaceAccess } from "./workspace-access";
 import { getOperatorAuth } from "./operator-auth";
 
-/**
- * Who is using this control plane, as every protected screen reads it.
- *
- * The session is the operator token of step 20a in an httpOnly cookie. It is verified on every
- * request by the same resolver that would verify it anywhere else: signature, audience, issuer,
- * lifetime and the MFA flag. Nothing here trusts the cookie's contents before that check, and the
- * roles a screen gates on come from the verified claims, never from a separate store a request
- * could point at.
- */
-
+export const WORKSPACE_COOKIE = "evorra_workspace";
 export const SESSION_COOKIE = "evorra_session";
 /** Carries the subject between the password step and the TOTP step. Two minutes, then gone. */
 export const MFA_COOKIE = "evorra_mfa";
 
 export type OperatorSession = {
+  readonly workspaceId: string;
+  readonly workspaceName: string;
   readonly sub: string;
   readonly email: string;
   readonly roles: readonly OperatorRoleName[];
@@ -34,31 +33,60 @@ export type SessionState =
   | { readonly kind: "unauthenticated" }
   | { readonly kind: "misconfigured"; readonly code: string };
 
+async function verifiedClaims() {
+  const auth = getOperatorAuth();
+  if (!auth.ok) return undefined;
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const result = auth.resolver.authorize(token, "any");
+  return result.ok ? result.claims : undefined;
+}
+
+export async function readOperatorIdentity(): Promise<{ readonly sub: string } | undefined> {
+  const config = readDatabaseConfig(process.env);
+  const claims = await verifiedClaims();
+  if (!claims || config.kind !== "present") return undefined;
+  const db = sharedDatabase(config.value);
+  const [account] = await db
+    .select({ active: operatorAccounts.active })
+    .from(operatorAccounts)
+    .where(eq(operatorAccounts.sub, claims.sub))
+    .limit(1);
+  return account?.active === true ? { sub: claims.sub } : undefined;
+}
+
 export async function readSession(): Promise<SessionState> {
   const auth = getOperatorAuth();
-  if (!auth.ok) {
-    return { kind: "misconfigured", code: auth.code };
+  if (!auth.ok) return { kind: "misconfigured", code: auth.code };
+  const config = readDatabaseConfig(process.env);
+  const claims = await verifiedClaims();
+  if (!claims) return { kind: "unauthenticated" };
+  if (config.kind === "absent" && process.env["EVORRA_FIXTURE_MODE"] === "true") {
+    const { sub, roles } = claims;
+    const role = highestRole(roles);
+    if (!role) return { kind: "unauthenticated" };
+    const workspaceId = "demo-" + createHash("sha256").update(sub).digest("hex").slice(0, 32);
+    return {
+      kind: "signed_in",
+      session: { sub, email: sub, role, roles, workspaceId, workspaceName: "Demo" },
+    };
   }
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (token === undefined || token === "") {
-    return { kind: "unauthenticated" };
-  }
-  // "any" authenticates without demanding a role. A route that needs one checks it itself, and a
-  // route that forgot to would otherwise have authentication with no authorization at all.
-  const result = auth.resolver.authorize(token, "any");
-  if (!result.ok) {
-    return { kind: "unauthenticated" };
-  }
-  const roles = result.claims.roles;
-  const role = highestRole(roles);
-  if (role === undefined) {
-    // The token schema needs at least one known role, so this cannot come from a valid token.
-    return { kind: "unauthenticated" };
-  }
+  if (config.kind !== "present") return { kind: "unauthenticated" };
+  const selected = (await cookies()).get(WORKSPACE_COOKIE)?.value;
+  const allowed = await listWorkspaceAccess(sharedDatabase(config.value), claims.sub, selected);
+  const [access] = allowed;
+  if (allowed.length !== 1 || !access) return { kind: "unauthenticated" };
+  const role = highestRole(access.roles);
+  if (!role) return { kind: "unauthenticated" };
   return {
     kind: "signed_in",
-    session: { sub: result.claims.sub, email: result.claims.sub, roles, role },
+    session: {
+      sub: claims.sub,
+      email: claims.sub,
+      roles: access.roles,
+      role,
+      workspaceId: access.workspaceId,
+      workspaceName: access.name,
+    },
   };
 }
 

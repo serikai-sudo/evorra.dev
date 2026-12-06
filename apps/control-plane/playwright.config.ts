@@ -80,7 +80,11 @@ export default defineConfig({
     {
       command: `next start --hostname ${HOST} --port ${String(WEB_PORT)}`,
       url: `http://${HOST}:${String(WEB_PORT)}`,
-      env: { API_URL: `http://${HOST}:${String(API_PORT)}`, ...OPERATOR },
+      env: {
+        EVORRA_FIXTURE_MODE: "true",
+        API_URL: `http://${HOST}:${String(API_PORT)}`,
+        ...OPERATOR,
+      },
       reuseExistingServer: false,
       timeout: 60_000,
     },

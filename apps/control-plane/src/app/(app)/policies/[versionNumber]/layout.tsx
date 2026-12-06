@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import { notFound } from "next/navigation";
 import type { JSX, ReactNode } from "react";
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 const BACK = { label: "Policies", href: "/policies" } as const;
 
-export default async function PolicyVersionLayout({
+async function PolicyVersionLayout({
   params,
   children,
 }: {
@@ -72,3 +73,5 @@ export default async function PolicyVersionLayout({
     </>
   );
 }
+
+export default workspacePage(PolicyVersionLayout);

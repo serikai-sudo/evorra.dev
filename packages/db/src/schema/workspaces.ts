@@ -35,7 +35,7 @@ export const workspaces = pgTable(
     check("workspaces_status_known", oneOf(table.status, ["active", "suspended"])),
     msPrecision("workspaces_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type WorkspaceRow = typeof workspaces.$inferSelect;
 export type NewWorkspaceRow = typeof workspaces.$inferInsert;

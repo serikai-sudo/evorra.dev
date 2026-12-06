@@ -2,10 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 import {
   CREATE_FAILED,
+  auditTrail,
   createRegister,
   dropRegister,
   fakeGoogle,
   GOOGLE_FAILED,
+  grantSecondWorkspace,
   NEWCOMER_PASSWORD,
   NEWCOMER_SUB,
   OPERATOR_PASSWORD,
@@ -67,7 +69,7 @@ test("the operator seeded by the register is a password account with a mandatory
   });
 });
 
-test("an email sign up creates a reviewer and lands on the console with a Strict session cookie", async ({
+test("an email signup starts organization verification with a Strict identity cookie", async ({
   page,
   context,
 }) => {
@@ -75,7 +77,7 @@ test("an email sign up creates a reviewer and lands on the console with a Strict
   await page.getByLabel("Work email").fill("Newcomer@Demo.Example");
   await page.getByLabel("Password (12 or more characters)").fill(NEWCOMER_PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/policies$/u);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
 
   const session = (await context.cookies()).find((cookie) => cookie.name === "evorra_session");
   expect(session?.httpOnly).toBe(true);
@@ -90,17 +92,16 @@ test("an email sign up creates a reviewer and lands on the console with a Strict
     roles: ["reviewer"],
     active: true,
   });
-  // A reviewer: the screens that change the register are not theirs. A real 403, inside the
-  // shell, because the role is the reason — not a 404, which would say the screen is not there.
-  const governance = await page.goto("/governance");
-  expect(governance?.status()).toBe(403);
+  await page.goto("/team");
+  await expect(page.getByTestId("invite-panel")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
 });
 
 test("the new account signs in with its password alone and never sees the code page", async ({
   page,
 }) => {
   await signInWithPassword(page, NEWCOMER_SUB, NEWCOMER_PASSWORD);
-  await expect(page).toHaveURL(/\/policies$/u);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
   await expect(page.getByLabel("Six digit code")).toHaveCount(0);
 });
 
@@ -127,7 +128,7 @@ test("a sign up for an address the register holds is refused with one sentence",
   }
 });
 
-test("Google signs a visitor in, lower cases the address, and lands on the console", async ({
+test("Google signs a visitor in for organization verification", async ({
   page,
   context,
   request,
@@ -135,7 +136,7 @@ test("Google signs a visitor in, lower cases the address, and lands on the conso
   await setPersona((url) => request.get(url), VISITOR_EMAIL);
   await page.goto("/signin");
   await page.getByTestId("google-sign-in").click();
-  await expect(page).toHaveURL(/\/policies$/u);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
 
   const cookies = await context.cookies();
   const session = cookies.find((cookie) => cookie.name === "evorra_session");
@@ -158,7 +159,7 @@ test("a second Google sign in reads the same row back", async ({ page, request }
   await setPersona((url) => request.get(url), VISITOR_SUB);
   await page.goto("/signin");
   await page.getByTestId("google-sign-in").click();
-  await expect(page).toHaveURL(/\/policies$/u);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
 });
 
 test("Google is refused for the operator's address, and the operator still needs the code", async ({
@@ -211,4 +212,21 @@ test("the password of a Google account is not a password", async ({ page }) => {
   await expect(page.getByTestId("sign-in-problem")).toHaveText(
     "Those details did not match. Check them and try again.",
   );
+});
+
+test("the same operator can switch between two companies with different permissions", async ({
+  page,
+}) => {
+  await grantSecondWorkspace(OPERATOR_SUB);
+  await signInWithPassword(page, OPERATOR_SUB, OPERATOR_PASSWORD);
+  await page.getByLabel("Six digit code").fill(totpCodeFor(OPERATOR_SEED, Date.now()));
+  await page.getByRole("button", { name: "Verify and sign in" }).click();
+  await expect(page).toHaveURL(/\/signin\/workspaces$/u);
+  await page.getByRole("button", { name: /Second company/u }).click();
+  await expect(page).toHaveURL(/\/policies$/u);
+  await expect(page.getByRole("link", { name: "Governance", exact: true })).toHaveCount(0);
+  expect(await auditTrail("second")).toEqual({ types: ["operator_login"], valid: true });
+  await page.getByRole("link", { name: /Workspace · Second company/u }).click();
+  await page.getByRole("button", { name: /Test Bank/u }).click();
+  await expect(page.getByRole("link", { name: "Governance", exact: true }).first()).toBeVisible();
 });

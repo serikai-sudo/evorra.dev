@@ -1,3 +1,4 @@
+import { currentWorkspace, workspaceState } from "./workspace-context";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 
 import { createPostgresAuditSink } from "@mcpshield/audit";
@@ -309,7 +310,7 @@ async function compose(overrides: AgentServerOverrides): Promise<AgentServerResu
     extractContext: readRequestProvenance,
   });
 
-  const db = sharedDatabase(database.value);
+  const db = sharedDatabase(database.value, currentWorkspace());
   const metrics = createInMemoryMetricsSink();
   const upstream = createAgentUpstream();
 
@@ -600,10 +601,6 @@ function parseBody(text: string): unknown {
 
 // --- Process singleton --------------------------------------------------------------------------
 
-let instance: Promise<AgentServerResult> | undefined;
-
-/** The agent composition for this process, built once. A failure is remembered too. */
 export function getAgentMcpServer(): Promise<AgentServerResult> {
-  instance ??= createAgentMcpServer();
-  return instance;
+  return workspaceState("agent-server", () => createAgentMcpServer());
 }

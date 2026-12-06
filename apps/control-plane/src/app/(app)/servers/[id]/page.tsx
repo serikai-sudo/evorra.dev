@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { SourceBadge } from "@mcpshield/ui/components/badge";
 import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
@@ -53,7 +54,7 @@ export const dynamic = "force-dynamic";
  * it and letting the two-second feed pick the result up costs the operator nothing and claims
  * nothing while it is building.
  */
-export default async function LiveServerPage({
+async function LiveServerPage({
   params,
 }: {
   readonly params: Promise<{ readonly id: string }>;
@@ -124,12 +125,7 @@ function Endpoint({
       title="The rule this endpoint enforces"
       actions={
         live === undefined ? undefined : (
-          // In this version the endpoint compiles the application's own sample rule, not a version
-          // of the register. The badge says so where the rule is read.
-          <SourceBadge
-            source="sample"
-            note="The sample rule built into this version of the application. The register's versions are not deployed to the endpoint yet."
-          />
+          <SourceBadge source="live" note="The approved policy for this workspace." />
         )
       }
     >
@@ -597,3 +593,5 @@ function Controls(): JSX.Element {
     </Card>
   );
 }
+
+export default workspacePage(LiveServerPage);

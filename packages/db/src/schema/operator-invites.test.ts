@@ -36,6 +36,7 @@ describe("operator_invites", () => {
       "state",
       "sub",
       "token_hash",
+      "workspace_id",
     ]);
     for (const column of config.columns) {
       expect(column.name, column.name).toMatch(/^[a-z][a-z0-9_]*$/);

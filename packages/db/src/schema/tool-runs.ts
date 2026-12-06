@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, foreignKey, pgTable, text } from "drizzle-orm/pg-core";
+import { bigint, check, foreignKey, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 
 import { ID_PATTERN, idShape, msPrecision, msTimestamp, oneOf, safeText } from "./agent-columns";
 import { conversations } from "./conversations";
@@ -27,7 +27,7 @@ import { workspaces } from "./workspaces";
 export const toolRuns = pgTable(
   "tool_runs",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
@@ -37,14 +37,19 @@ export const toolRuns = pgTable(
     traceId: text("trace_id").notNull(),
     toolName: text("tool_name").notNull(),
     /** The signed policy version that decided it; NULL until A1b wires the runtime. */
-    policyVersionNumber: bigint("policy_version_number", { mode: "bigint" }).references(
-      () => policyVersions.versionNumber,
-    ),
+    policyVersionNumber: bigint("policy_version_number", { mode: "bigint" }),
+    legacyPolicyVersionNumber: bigint("legacy_policy_version_number", { mode: "bigint" }),
     decision: text("decision").notNull(),
     outcome: text("outcome").notNull(),
     createdAt: msTimestamp("created_at"),
   },
   (table) => [
+    primaryKey({ name: "tool_runs_workspace_id_pk", columns: [table.workspaceId, table.id] }),
+    foreignKey({
+      name: "tool_runs_workspace_policy_fk",
+      columns: [table.workspaceId, table.policyVersionNumber],
+      foreignColumns: [policyVersions.workspaceId, policyVersions.versionNumber],
+    }),
     foreignKey({
       name: "tool_runs_conversation_fk",
       columns: [table.workspaceId, table.conversationId],
@@ -82,7 +87,7 @@ export const toolRuns = pgTable(
     safeText("tool_runs_trace_id_length", table.traceId, 256),
     msPrecision("tool_runs_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type ToolRunRow = typeof toolRuns.$inferSelect;
 export type NewToolRunRow = typeof toolRuns.$inferInsert;

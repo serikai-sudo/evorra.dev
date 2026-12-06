@@ -37,8 +37,7 @@ export default function SignUpPage(): JSX.Element {
     <>
       <h1 className="font-display text-h1 font-bold text-ink-strong">Create an account</h1>
       <p className="mt-2 mb-7 text-body text-ink-muted">
-        Reviewer access to this demo. Operators are invited by an administrator and sign in with a
-        second factor.
+        Use your work email to apply for an organization workspace.
       </p>
       {domains === undefined ? null : (
         <p className="mb-5 text-sm text-ink-muted">

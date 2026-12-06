@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
@@ -6,7 +7,7 @@ import { loadVersionTab, type VersionParams } from "@/lib/version-hub";
 
 export const metadata: Metadata = { title: "Policy version · Evidence" };
 
-export default async function EvidencePage({
+async function EvidencePage({
   params,
 }: {
   readonly params: VersionParams;
@@ -25,3 +26,5 @@ export default async function EvidencePage({
     />
   );
 }
+
+export default workspacePage(EvidencePage);

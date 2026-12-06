@@ -1,5 +1,11 @@
 import { buildOperatorEvent, createTransactionalAuditAppender } from "@mcpshield/audit";
-import { operatorAccounts, operatorInvites, type Database } from "@mcpshield/db";
+import {
+  operatorAccounts,
+  operatorMemberships,
+  operatorInvites,
+  slugSchema,
+  type Database,
+} from "@mcpshield/db";
 import {
   hashPassword as scryptPassword,
   verifyTotp,
@@ -209,17 +215,18 @@ export async function createInvite(
         await beginChainWrite(tx);
         // The admin as the register knows them, now, under the same lock.
         const actors = await tx
-          .select({ active: operatorAccounts.active })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, actor))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, actor))
           .limit(1);
-        if (actors[0]?.active !== true) {
+        const admin = actors[0];
+        if (!admin?.active || !Array.isArray(admin.roles) || !admin.roles.includes("admin")) {
           return { ok: false, code: "forbidden" };
         }
         const existing = await tx
-          .select({ sub: operatorAccounts.sub })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, sub))
+          .select({ sub: operatorMemberships.sub })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, sub))
           .limit(1);
         if (existing.length > 0) {
           return { ok: false, code: "already_member" };
@@ -342,6 +349,7 @@ export type ClaimInviteDeps = {
   readonly verifier: IdentityVerifier;
   readonly secrets: OperatorSecretsPort;
   /** Injected so a test can use cheap scrypt parameters; production passes nothing. */
+  readonly authenticatedSub?: string;
   readonly hashPassword?: (password: unknown) => PasswordHashResult;
 };
 
@@ -390,6 +398,41 @@ class PostWriteRefusal extends Error {
   }
 }
 
+function prepareEnrollment(
+  deps: ClaimInviteDeps,
+  input: ClaimInviteInput,
+  sub: string,
+  tokenHash: string,
+  now: number,
+):
+  | Extract<ClaimInviteResult, { ok: false }>
+  | { ok: true; passwordHash: string; totpSecret: Uint8Array } {
+  const enrolment = verifyClaimTotpEnvelope(input.envelope, {
+    expectedSub: sub,
+    expectedTokenHash: tokenHash,
+    now,
+    verifier: deps.verifier,
+  });
+  if (!enrolment.ok) {
+    return { ok: false, code: "invalid_enrollment" };
+  }
+  if (!verifyTotp(enrolment.secret, input.totpCode, now).valid) {
+    return { ok: false, code: "totp_mismatch" };
+  }
+  if (!passwordSchema.safeParse(input.password).success) {
+    return { ok: false, code: "weak_password" };
+  }
+  const hashed = (deps.hashPassword ?? scryptPassword)(input.password);
+  if (!hashed.ok) {
+    return UNAVAILABLE;
+  }
+  const wrapped = deps.secrets.wrap(enrolment.secret, sub);
+  if (!wrapped.ok) {
+    return UNAVAILABLE;
+  }
+  return { ok: true, passwordHash: hashed.encoded, totpSecret: wrapped.wrapped };
+}
+
 export async function claimInvite(
   deps: ClaimInviteDeps,
   input: ClaimInviteInput,
@@ -427,33 +470,11 @@ export async function claimInvite(
   if (roles === undefined) {
     return UNAVAILABLE;
   }
-  // The seed is the one this deployment issued for this invitation, bound to both halves of it.
-  const enrolment = verifyClaimTotpEnvelope(input.envelope, {
-    expectedSub: found.sub,
-    expectedTokenHash: tokenHash.toString("hex"),
-    now,
-    verifier: deps.verifier,
-  });
-  if (!enrolment.ok) {
-    return { ok: false, code: "invalid_enrollment" };
-  }
-  if (!verifyTotp(enrolment.secret, input.totpCode, now).valid) {
-    return { ok: false, code: "totp_mismatch" };
-  }
-  if (!passwordSchema.safeParse(input.password).success) {
-    return { ok: false, code: "weak_password" };
-  }
-  // Both before the transaction opens. scrypt is deliberately expensive and the chain lock
-  // serialises every audit write in the deployment: forty milliseconds of it belongs outside.
-  const hashed = (deps.hashPassword ?? scryptPassword)(input.password);
-  if (!hashed.ok) {
-    return UNAVAILABLE;
-  }
-  // Sealed to this address, so the blob of one account cannot decrypt under another.
-  const wrapped = deps.secrets.wrap(enrolment.secret, found.sub);
-  if (!wrapped.ok) {
-    return UNAVAILABLE;
-  }
+  const existingIdentity = deps.authenticatedSub === found.sub;
+  const enrollment = existingIdentity
+    ? undefined
+    : prepareEnrollment(deps, input, found.sub, tokenHash.toString("hex"), now);
+  if (enrollment && !enrollment.ok) return enrollment;
   const invite = found;
 
   try {
@@ -475,16 +496,21 @@ export async function claimInvite(
         if (current.expiresAt.getTime() <= now) {
           return { ok: false, code: "invalid_or_expired" };
         }
-        await tx.insert(operatorAccounts).values({
-          sub: invite.sub,
-          email: invite.sub,
-          passwordHash: hashed.encoded,
-          totpSecret: wrapped.wrapped,
-          provider: "password",
-          mfaRequired: true,
-          roles: [...roles],
-          active: true,
-        });
+        if (enrollment) {
+          await tx.insert(operatorAccounts).values({
+            sub: invite.sub,
+            email: invite.sub,
+            passwordHash: enrollment.passwordHash,
+            totpSecret: enrollment.totpSecret,
+            provider: "password",
+            mfaRequired: true,
+            roles: ["reviewer"],
+            active: true,
+          });
+        }
+        await tx
+          .insert(operatorMemberships)
+          .values({ sub: invite.sub, roles: [...roles], active: true });
         const spent = await tx
           .update(operatorInvites)
           .set({ state: "claimed", claimedAt: new Date(now) })
@@ -561,6 +587,7 @@ export type RevokeInviteResult =
 export async function revokeInvite(
   deps: { readonly db: Database },
   input: {
+    readonly actorSub: string;
     readonly actorRoles: readonly string[];
     readonly inviteId: unknown;
   },
@@ -582,6 +609,17 @@ export async function revokeInvite(
       async (tx): Promise<RevokeInviteResult> => {
         // A constant, not input: SET takes no bind parameters.
         await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${String(REVOKE_TIMEOUT_MS)}`));
+        const [admin] = await tx
+          .select({ roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(
+            and(eq(operatorMemberships.sub, input.actorSub), eq(operatorMemberships.active, true)),
+          )
+          .limit(1)
+          .for("share");
+        if (!Array.isArray(admin?.roles) || !admin.roles.includes("admin")) {
+          return { ok: false, code: "forbidden" };
+        }
         const revoked = await tx
           .update(operatorInvites)
           .set({ state: "revoked" })
@@ -619,4 +657,15 @@ export async function revokeInvite(
     diagnose("revoke", error);
     return UNAVAILABLE;
   }
+}
+
+export async function workspaceForInvite(
+  db: Database,
+  token: unknown,
+): Promise<string | undefined> {
+  const hash = hashInviteToken(token);
+  if (!hash) return undefined;
+  const result = await db.execute(sql`select evorra_invite_workspace(${hash}) as workspace_id`);
+  const parsed = slugSchema.safeParse(result.rows[0]?.["workspace_id"]);
+  return parsed.success ? parsed.data : undefined;
 }

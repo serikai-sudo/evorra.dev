@@ -1,18 +1,40 @@
+import { canonicalDigest } from "@mcpshield/security-ir";
+import { proposePolicyVersion, approvePolicyVersion } from "@/lib/policy-register";
+import { POST } from "./route";
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { existsSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { auditEvents, createDatabase, readDatabaseEnv } from "@mcpshield/db";
+import {
+  auditEvents,
+  createDatabase,
+  operatorAccounts,
+  operatorMemberships,
+  workspaces,
+  readDatabaseEnv,
+} from "@mcpshield/db";
 import { createIdentityKeyPairFromKeys, signToken, type IdentitySigner } from "@mcpshield/identity";
 import { asc, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createEd25519Verifier, parsePassport, verifyPassport } from "@mcpshield/evidence";
+import {
+  createEd25519Verifier,
+  sealPolicyVersion,
+  parsePassport,
+  verifyPassport,
+} from "@mcpshield/evidence";
 
 import { attestationsOf } from "@/lib/live-coverage";
 import { buildLivePassport, exportLivePassport } from "@/lib/live-passport";
-import { createLiveMcpServer, type LiveMcpServer } from "@/lib/mcp-server";
+import {
+  createLiveMcpServer,
+  getLiveServerSnapshot,
+  workspaceAudience,
+  type LiveMcpServer,
+} from "@/lib/mcp-server";
 import { renderPrometheus } from "@/lib/metrics-sink";
 
 /**
@@ -85,7 +107,7 @@ function tokenOf(signer: IdentitySigner, overrides: Record<string, unknown> = {}
     {
       iss: ISSUER,
       sub: AGENT,
-      aud: AUDIENCE,
+      aud: `${AUDIENCE}/workspaces/test-workspace`,
       iat: FIXED_NOW - 1_000,
       exp: FIXED_NOW + 120_000,
       scopes: [],
@@ -206,6 +228,9 @@ beforeAll(async () => {
     migrationsSchema: "drizzle",
     migrationsTable: "__drizzle_migrations",
   });
+  await handle.db.execute(
+    sql`insert into workspaces (id, name) values ('test-workspace', 'Test workspace')`,
+  );
   await handle.close();
 
   const identity = keyPair();
@@ -501,4 +526,76 @@ describe("the live Evidence Passport", () => {
     }
     expect(verifyPassport(parsed.value, { verifier: foreign.verifier }).valid).toBe(false);
   }, 180_000);
+});
+
+aroundAll((run) => inWorkspace("test-workspace", run));
+
+it("routes a signed machine request to the issuing workspace's approved policy", async () => {
+  if (!database || !live || !liveSource || !identitySigner) throw new Error("fixture unavailable");
+  const handle = createDatabase(database.url);
+  const db = handle.forWorkspace("test-workspace");
+  const signer = identitySigner;
+  const evidence = live.evidence;
+  const author = "author@workspace.example";
+  const approver = "approver@workspace.example";
+  const request = (workspace: string) => {
+    const now = Date.now();
+    const token = tokenOf(signer, {
+      aud: workspaceAudience(AUDIENCE, workspace),
+      iat: now,
+      exp: now + 60_000,
+    });
+    return new Request("http://127.0.0.1:3000/api/mcp", {
+      method: "POST",
+      headers: {
+        host: "127.0.0.1:3000",
+        authorization: `Bearer ${token}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+  };
+  try {
+    for (const [name, value] of Object.entries(liveSource)) vi.stubEnv(name, value);
+    await handle.db.insert(workspaces).values({ id: "other-workspace", name: "Other workspace" });
+    for (const sub of [author, approver]) {
+      await handle.db.insert(operatorAccounts).values({
+        sub,
+        email: sub,
+        passwordHash: "oauth:google",
+        provider: "google",
+        mfaRequired: false,
+        roles: ["reviewer"],
+      });
+      await handle.db
+        .insert(operatorMemberships)
+        .values({ workspaceId: "test-workspace", sub, roles: ["operator"] });
+    }
+    const proposed = await proposePolicyVersion(db, {
+      authorSub: author,
+      requirementText: evidence.requirement,
+      irHash: live.irId.slice(3),
+      policyIr: evidence.ir,
+      bundleDigest: canonicalDigest(evidence.bundle),
+    });
+    expect(proposed).toEqual({ ok: true, versionNumber: 1 });
+    expect((await POST(request("test-workspace"))).status).toBe(503);
+    const approval = await approvePolicyVersion(db, {
+      versionNumber: 1,
+      approverSub: approver,
+      seal: (input) => sealPolicyVersion(input, { signer: evidence.signer }),
+    });
+    expect(approval.ok).toBe(true);
+    const served = await POST(request("test-workspace"));
+    expect(served.status).toBe(200);
+    expect(parseBody(await served.text())).toHaveProperty("result.tools");
+    expect(getLiveServerSnapshot()?.evidence.ir).toEqual(evidence.ir);
+    expect((await POST(request("other-workspace"))).status).toBe(503);
+    expect((await POST(request("missing-workspace"))).status).toBe(403);
+  } finally {
+    await getLiveServerSnapshot()?.close();
+    vi.unstubAllEnvs();
+    await handle.close();
+  }
 });

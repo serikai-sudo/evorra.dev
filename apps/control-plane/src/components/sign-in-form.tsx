@@ -108,7 +108,6 @@ export function SignUpForm(): JSX.Element {
       <Button type="submit" loading={pending} block className="mt-1">
         {pending ? "Creating…" : "Create account"}
       </Button>
-      <p className="text-sm text-ink-muted">Read-only access to this demo. No second factor.</p>
     </form>
   );
 }

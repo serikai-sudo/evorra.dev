@@ -102,7 +102,7 @@ export async function inviteMemberAction(
   }
   const outcome = await createInvite(
     {
-      db: sharedDatabase(database.value),
+      db: sharedDatabase(database.value, admin.workspaceId),
       clock: Date.now,
       random: randomBytes,
       ...(ttl.kind === "present" ? { ttlMs: ttl.value } : {}),
@@ -146,8 +146,8 @@ export async function revokeInviteAction(
     return refusedRevoke("unavailable");
   }
   const outcome = await revokeInvite(
-    { db: sharedDatabase(database.value) },
-    { actorRoles: [admin.role], inviteId: formData.get("inviteId") },
+    { db: sharedDatabase(database.value, admin.workspaceId) },
+    { actorSub: admin.sub, actorRoles: [admin.role], inviteId: formData.get("inviteId") },
   );
   if (!outcome.ok) {
     return refusedRevoke(outcome.code);
@@ -174,7 +174,7 @@ export async function deactivateMemberAction(
     return refusedDeactivate("unavailable");
   }
   const outcome = await deactivateMember(
-    { db: sharedDatabase(database.value), clock: Date.now },
+    { db: sharedDatabase(database.value, admin.workspaceId), clock: Date.now },
     { actorSub: admin.sub, actorRoles: [admin.role], sub: formData.get("sub") },
   );
   if (!outcome.ok) {
@@ -211,7 +211,7 @@ export async function proposeRoleChangeAction(
     return refusedPropose("unavailable");
   }
   const outcome = await proposeRoleChange(
-    { db: sharedDatabase(database.value), clock: Date.now, random: randomBytes },
+    { db: sharedDatabase(database.value, admin.workspaceId), clock: Date.now, random: randomBytes },
     {
       actorSub: admin.sub,
       actorRoles: [admin.role],
@@ -251,7 +251,7 @@ export async function approveRoleChangeAction(
     return refusedApprove("unavailable");
   }
   const outcome = await approveRoleChange(
-    { db: sharedDatabase(database.value), clock: Date.now },
+    { db: sharedDatabase(database.value, admin.workspaceId), clock: Date.now },
     {
       actorSub: admin.sub,
       actorRoles: [admin.role],
@@ -287,7 +287,7 @@ export async function cancelRoleChangeAction(
     return refusedCancel("unavailable");
   }
   const outcome = await cancelRoleChange(
-    { db: sharedDatabase(database.value), clock: Date.now },
+    { db: sharedDatabase(database.value, admin.workspaceId), clock: Date.now },
     {
       actorSub: admin.sub,
       actorRoles: [admin.role],

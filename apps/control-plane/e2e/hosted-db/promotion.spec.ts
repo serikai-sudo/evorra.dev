@@ -12,6 +12,7 @@ import {
   OPERATOR_SUB,
   proposals,
   registerRow,
+  memberRow,
   SECOND_ADMIN_PASSWORD,
   SECOND_ADMIN_SEED,
   SECOND_ADMIN_SUB,
@@ -91,7 +92,7 @@ test("an admin proposes admin for an operator, and cannot approve their own prop
       toRoles: ["admin", "operator"],
     },
   ]);
-  expect((await registerRow(OPERATOR_SUB))?.roles).toEqual(["operator"]);
+  expect((await memberRow(OPERATOR_SUB))?.roles).toEqual(["operator"]);
 
   // The row is on the screen, and it offers this admin no Approve at all — absent from their
   // HTML, not present and refusing, because four eyes means two people.
@@ -136,7 +137,8 @@ test("the second admin approves it, and the chain records the change", async ({ 
 
   // The roles the proposal named, installed — and the account otherwise untouched.
   const after = await registerRow(OPERATOR_SUB);
-  expect(after?.roles).toEqual(["admin", "operator"]);
+  expect((await memberRow(OPERATOR_SUB))?.roles).toEqual(["admin", "operator"]);
+  expect(after?.roles).toEqual(["operator"]);
   expect(after?.provider).toBe("password");
   expect(after?.mfaRequired).toBe(true);
   expect(after?.hasSeed).toBe(true);
@@ -198,5 +200,5 @@ test("the newly promoted admin can reach the team screen, and the register says 
   // would be defeated by the simpler of the two.
   await expect(row.getByTestId("approve-role-button")).toHaveCount(0);
   await expect(row.getByTestId("cancel-role-button")).toHaveCount(0);
-  expect((await registerRow(OPERATOR_SUB))?.roles).toEqual(["admin", "operator"]);
+  expect((await memberRow(OPERATOR_SUB))?.roles).toEqual(["admin", "operator"]);
 });

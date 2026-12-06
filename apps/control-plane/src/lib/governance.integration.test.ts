@@ -82,6 +82,7 @@ let url: string | undefined;
 let name: string | undefined;
 let db: Database | undefined;
 let close: (() => Promise<void>) | undefined;
+let platform: Database;
 let signer: Signer;
 let verifier: Verifier;
 
@@ -94,13 +95,17 @@ beforeAll(async () => {
   url = target.toString();
 
   const handle = createDatabase(url);
-  db = handle.db;
+  db = handle.forWorkspace("test-workspace");
   close = handle.close;
+  platform = handle.db;
   await migrate(handle.db, {
     migrationsFolder: MIGRATIONS,
     migrationsSchema: "drizzle",
     migrationsTable: "__drizzle_migrations",
   });
+  await handle.db.execute(
+    sql`insert into workspaces (id, name) values ('test-workspace', 'Test workspace')`,
+  );
   // Both are foreign keys of the register, so neither the author nor the approver can be somebody
   // this deployment does not know as an operator.
   for (const sub of [AUTHOR, APPROVER, SECOND_APPROVER]) {
@@ -114,6 +119,8 @@ beforeAll(async () => {
     });
   }
 
+  await handle.db.execute(sql`insert into operator_memberships (workspace_id, sub, roles)
+    select 'test-workspace', sub, roles from operator_accounts`);
   const pair = generateKeyPairSync("ed25519");
   const signerResult = createEd25519SignerFromKeys({
     privateKey: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -143,7 +150,17 @@ function database(): Database {
 }
 
 function session(sub: string, role: "reviewer" | "operator" | "admin" = "operator"): SessionState {
-  return { kind: "signed_in", session: { sub, email: sub, roles: [role], role } };
+  return {
+    kind: "signed_in",
+    session: {
+      workspaceId: "test-workspace",
+      workspaceName: "Test workspace",
+      sub,
+      email: sub,
+      roles: [role],
+      role,
+    },
+  };
 }
 
 function governanceFor(sub: string, role: "reviewer" | "operator" | "admin" = "operator") {
@@ -155,7 +172,7 @@ function governanceFor(sub: string, role: "reviewer" | "operator" | "admin" = "o
     readSession: () => Promise.resolve(session(sub, role)),
     database: { kind: "present", value: databaseUrl },
     keys: () => ({ ok: true, signer, verifier }),
-    openPort: () => postgresGovernance(databaseUrl),
+    openPort: () => postgresGovernance(databaseUrl, "test-workspace"),
   });
 }
 
@@ -182,7 +199,7 @@ async function propose(text = REQUIREMENT, irHash = IR_HASH): Promise<number> {
  */
 async function waitForBlockedBackend(): Promise<void> {
   for (let attempt = 0; attempt < 400; attempt += 1) {
-    const result = await database().execute(
+    const result = await platform.execute(
       sql`select count(*)::int as waiting from pg_stat_activity
           where wait_event_type = 'Lock' and datname = current_database()`,
     );
@@ -236,7 +253,7 @@ describe("the second pair of eyes, on a real register", () => {
     const versionNumber = await propose("Only payments staff may move money between accounts.");
     // The proposal's entry is written by the composer's port, here called directly so this case
     // does not need the compiler and the attack corpus to run.
-    await postgresPolicyRegister(url ?? "").recordProposal({
+    await postgresPolicyRegister(url ?? "", "test-workspace").recordProposal({
       operatorSub: AUTHOR,
       versionNumber,
       irHash: IR_HASH,
@@ -415,15 +432,15 @@ describe("the second pair of eyes, on a real register", () => {
       ),
     ).rejects.toThrow();
 
-    await database().execute(
+    await platform.execute(
       sql.raw("alter table policy_versions disable trigger policy_versions_approval_once"),
     );
     try {
-      await database().execute(
+      await platform.execute(
         sql`update policy_versions set signature_value = ${new Uint8Array(64)} where version_number = ${BigInt(versionNumber)}`,
       );
     } finally {
-      await database().execute(
+      await platform.execute(
         sql.raw("alter table policy_versions enable trigger policy_versions_approval_once"),
       );
     }
@@ -495,7 +512,7 @@ describe("the built-in sample policy, proposed with no model", () => {
     const recorded = await proposeSamplePolicy({
       readSession: () => Promise.resolve(session(AUTHOR)),
       database: { kind: "present", value: databaseUrl },
-      openRegister: () => postgresPolicyRegister(databaseUrl),
+      openRegister: () => postgresPolicyRegister(databaseUrl, "test-workspace"),
     });
     expect(recorded.status).toBe("recorded");
     if (recorded.status !== "recorded") {
@@ -544,7 +561,7 @@ describe("the built-in sample policy, proposed with no model", () => {
     const recorded = await proposeSamplePolicy({
       readSession: () => Promise.resolve(session(AUTHOR)),
       database: { kind: "present", value: databaseUrl },
-      openRegister: () => postgresPolicyRegister(databaseUrl),
+      openRegister: () => postgresPolicyRegister(databaseUrl, "test-workspace"),
     });
     expect(recorded.status).toBe("recorded");
     if (recorded.status !== "recorded") {

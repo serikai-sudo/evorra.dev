@@ -5,7 +5,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { JSX } from "react";
 
-import { ClaimForm } from "@/components/claim-form";
+import { operatorAccounts } from "@mcpshield/db";
+import { eq } from "drizzle-orm";
+import { readOperatorIdentity } from "@/lib/session";
+import { ClaimForm, ExistingInviteForm } from "@/components/claim-form";
 import { readDatabaseConfig } from "@/env";
 import { sharedDatabase } from "@/lib/backend";
 import {
@@ -19,7 +22,7 @@ import {
 } from "@/lib/claim-view";
 import { mintClaimTotpEnvelope } from "@/lib/claim-totp";
 import { encodeQrMatrix } from "@/lib/qr-encode";
-import { readPendingInvite, type PendingInvite } from "@/lib/invite-link";
+import { readPendingInvite, workspaceForInvite, type PendingInvite } from "@/lib/invite-link";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { KEYS_NOT_SET_COPY } from "@/lib/sign-in-view";
 
@@ -46,6 +49,7 @@ type Props = { readonly params: Promise<{ readonly token: string }> };
  * from this console, so a form without one could not succeed.
  */
 async function loadClaim(token: string): Promise<{
+  readonly existing?: boolean;
   readonly keysConfigured: boolean;
   readonly invite: PendingInvite | undefined;
   readonly enrolment: ClaimEnrolment | undefined;
@@ -55,13 +59,22 @@ async function loadClaim(token: string): Promise<{
   if (!auth.ok || database.kind !== "present") {
     return { keysConfigured: auth.ok, invite: undefined, enrolment: undefined };
   }
+  const db = sharedDatabase(database.value);
+  const workspace = await workspaceForInvite(db, token);
+  if (!workspace) return { keysConfigured: true, invite: undefined, enrolment: undefined };
   const invite = await readPendingInvite(
-    { db: sharedDatabase(database.value), clock: Date.now },
+    { db: sharedDatabase(database.value, workspace), clock: Date.now },
     token,
   );
   if (invite === undefined) {
     return { keysConfigured: true, invite: undefined, enrolment: undefined };
   }
+  const [account] = await db
+    .select({ sub: operatorAccounts.sub })
+    .from(operatorAccounts)
+    .where(eq(operatorAccounts.sub, invite.sub))
+    .limit(1);
+  if (account) return { keysConfigured: true, invite, existing: true, enrolment: undefined };
   const minted = mintClaimTotpEnvelope({
     sub: invite.sub,
     tokenHash: invite.tokenHash,
@@ -103,7 +116,27 @@ async function loadClaim(token: string): Promise<{
  */
 export default async function ClaimPage({ params }: Props): Promise<JSX.Element> {
   const { token } = await params;
-  const view = claimPageView(await loadClaim(token));
+  const claim = await loadClaim(token);
+  if (claim.existing && claim.invite) {
+    const identity = await readOperatorIdentity();
+    return (
+      <>
+        <h1 className="font-display text-h1 font-bold text-ink-strong">Join the workspace</h1>
+        <p className="my-5 text-body text-ink-muted">This invitation is for {claim.invite.sub}.</p>
+        {identity?.sub === claim.invite.sub ? (
+          <ExistingInviteForm token={token} />
+        ) : (
+          <p className="text-body text-ink-muted">
+            <Link href="/signin" className="text-accent-strong hover:underline">
+              Sign in
+            </Link>{" "}
+            with that account, then reopen this invitation.
+          </p>
+        )}
+      </>
+    );
+  }
+  const view = claimPageView(claim);
 
   if (view.kind === "keys_not_set") {
     return (

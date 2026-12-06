@@ -7,6 +7,8 @@ import {
   auditEvents,
   createDatabase,
   operatorAccounts,
+  operatorMemberships,
+  workspaces,
   operatorInvites,
   readDatabaseEnv,
   roleChangeProposals,
@@ -33,8 +35,10 @@ import {
   newInviteToken,
   readPendingInvite,
   revokeInvite,
+  workspaceForInvite,
 } from "./invite-link";
 import { approveRoleChange, cancelRoleChange, proposeRoleChange } from "./role-change-register";
+import { listWorkspaceAccess } from "./workspace-access";
 import { deactivateMember } from "./team-register";
 import { accountActivity } from "./team-view";
 
@@ -119,6 +123,9 @@ async function rejectionText(run: () => Promise<unknown>): Promise<string> {
   throw new Error("expected a rejection");
 }
 
+const WORKSPACE = "test-workspace";
+let tenantDb: Database;
+let identityDb: Database;
 let url: string | undefined;
 let name: string | undefined;
 let db: Database | undefined;
@@ -133,11 +140,18 @@ beforeAll(async () => {
   await asAdmin(`CREATE DATABASE "${name}"`);
   const target = new URL(serverUrl());
   target.pathname = `/${name}`;
+  target.searchParams.set("options", "-c evorra.workspace_id=" + WORKSPACE);
   url = target.toString();
 
   const handle = createDatabase(url);
   db = handle.db;
-  close = handle.close;
+  identityDb = handle.identity;
+  const tenant = createDatabase(url, WORKSPACE);
+  tenantDb = tenant.db;
+  close = async () => {
+    await tenant.close();
+    await handle.close();
+  };
   await migrate(handle.db, {
     migrationsFolder: MIGRATIONS,
     migrationsSchema: "drizzle",
@@ -145,6 +159,7 @@ beforeAll(async () => {
   });
   // `invited_by` is a foreign key, so an invitation cannot name somebody this deployment does not
   // know as an operator.
+  await handle.db.insert(workspaces).values({ id: WORKSPACE, name: "Test workspace" });
   for (const [sub, roles] of [
     [ADMIN, ["admin"]],
     [OTHER_ADMIN, ["admin"]],
@@ -158,6 +173,9 @@ beforeAll(async () => {
       roles: [...roles],
       active: true,
     });
+    await handle.db
+      .insert(operatorMemberships)
+      .values({ workspaceId: WORKSPACE, sub, roles: [...roles] });
   }
 
   const pair = generateKeyPairSync("ed25519");
@@ -191,14 +209,14 @@ function database(): Database {
   return db;
 }
 
-const NOW = 1_700_000_000_000;
+const NOW = Date.now();
 
 function inviteDeps(now = NOW): Parameters<typeof createInvite>[0] {
-  return { db: database(), clock: () => now, random: randomBytes };
+  return { db: tenantDb, clock: () => now, random: randomBytes };
 }
 
 function claimDeps(now = NOW): Parameters<typeof claimInvite>[0] {
-  return { db: database(), clock: () => now, verifier, secrets };
+  return { db: tenantDb, clock: () => now, verifier, secrets };
 }
 
 /** Invites `email` and returns the link, failing loudly rather than returning a refusal. */
@@ -236,7 +254,7 @@ describe("invitation and claim, on a real register", () => {
     const token = await invite(email, "operator");
 
     // The claim page looks the link up, learns whose invitation it is, and mints the enrolment.
-    const found = await readPendingInvite({ db: database(), clock: () => NOW }, token);
+    const found = await readPendingInvite({ db: tenantDb, clock: () => NOW }, token);
     expect(found).toMatchObject({ sub: email, roles: ["operator"] });
     const enrolment = enrol(token, email);
     const password = "chosen-by-the-invitee";
@@ -259,7 +277,7 @@ describe("invitation and claim, on a real register", () => {
       email,
       provider: "password",
       mfaRequired: true,
-      roles: ["operator"],
+      roles: ["reviewer"],
       active: true,
     });
     // The only thing that makes an enrolment real: the password the invitee chose verifies, and
@@ -330,7 +348,7 @@ describe("invitation and claim, on a real register", () => {
     expect(serialised).not.toContain("another-long-password");
     expect(serialised).not.toContain(enrolment.secret);
 
-    const report = await verifyAuditChain({ db: database() });
+    const report = await verifyAuditChain({ db: tenantDb });
     expect(report.valid).toBe(true);
     expect(report.firstBreakAt).toBeUndefined();
   });
@@ -369,7 +387,7 @@ describe("invitation and claim, on a real register", () => {
         envelope: enrolment.envelope,
       }),
     ).toEqual({ ok: false, code: "invalid_or_expired" });
-    expect(await readPendingInvite({ db: database(), clock: () => later }, token)).toBeUndefined();
+    expect(await readPendingInvite({ db: tenantDb, clock: () => later }, token)).toBeUndefined();
     const accounts = await database()
       .select({ sub: operatorAccounts.sub })
       .from(operatorAccounts)
@@ -575,9 +593,9 @@ describe("invitation and claim, on a real register", () => {
 
   it("refuses an admin the register has deactivated, whatever their session says", async () => {
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ active: false })
-      .where(eq(operatorAccounts.sub, OTHER_ADMIN));
+      .where(eq(operatorMemberships.sub, OTHER_ADMIN));
     try {
       expect(
         await createInvite(inviteDeps(), {
@@ -589,14 +607,14 @@ describe("invitation and claim, on a real register", () => {
       ).toEqual({ ok: false, code: "forbidden" });
     } finally {
       await database()
-        .update(operatorAccounts)
+        .update(operatorMemberships)
         .set({ active: true })
-        .where(eq(operatorAccounts.sub, OTHER_ADMIN));
+        .where(eq(operatorMemberships.sub, OTHER_ADMIN));
     }
   });
 
   it("keeps the chain valid through every invitation and claim this file made", async () => {
-    const report = await verifyAuditChain({ db: database() });
+    const report = await verifyAuditChain({ db: tenantDb });
     expect(report.valid).toBe(true);
     expect(report.firstBreakAt).toBeUndefined();
     expect(report.head?.sequenceNumber).toBeGreaterThan(1n);
@@ -656,10 +674,10 @@ describe("withdrawing an invitation and deactivating a member", () => {
     return rows.map((row) => row.state).sort();
   }
 
-  const revokeDeps = (): Parameters<typeof revokeInvite>[0] => ({ db: database() });
+  const revokeDeps = (): Parameters<typeof revokeInvite>[0] => ({ db: tenantDb });
 
   const deactivateDeps = (now = NOW): Parameters<typeof deactivateMember>[0] => ({
-    db: database(),
+    db: tenantDb,
     clock: () => now,
   });
 
@@ -669,7 +687,9 @@ describe("withdrawing an invitation and deactivating a member", () => {
     const id = await inviteId(email);
     const before = await chainLength();
 
-    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id })).toEqual({
+    expect(
+      await revokeInvite(revokeDeps(), { actorSub: ADMIN, actorRoles: ["admin"], inviteId: id }),
+    ).toEqual({
       ok: true,
       sub: email,
     });
@@ -698,6 +718,7 @@ describe("withdrawing an invitation and deactivating a member", () => {
 
     expect(
       await revokeInvite(revokeDeps(), {
+        actorSub: ADMIN,
         actorRoles: ["admin"],
         inviteId: await inviteId(email),
       }),
@@ -705,7 +726,7 @@ describe("withdrawing an invitation and deactivating a member", () => {
 
     // The claim path looks a token up by its hash and only among `pending` rows, so a withdrawn
     // link is as good as one that never existed.
-    expect(await readPendingInvite({ db: database(), clock: () => NOW }, token)).toBeUndefined();
+    expect(await readPendingInvite({ db: tenantDb, clock: () => NOW }, token)).toBeUndefined();
     expect(
       await claimInvite(claimDeps(), {
         token,
@@ -725,8 +746,10 @@ describe("withdrawing an invitation and deactivating a member", () => {
     const email = "twice@bank.example";
     await invite(email);
     const id = await inviteId(email);
-    await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id });
-    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: id })).toEqual({
+    await revokeInvite(revokeDeps(), { actorSub: ADMIN, actorRoles: ["admin"], inviteId: id });
+    expect(
+      await revokeInvite(revokeDeps(), { actorSub: ADMIN, actorRoles: ["admin"], inviteId: id }),
+    ).toEqual({
       ok: false,
       code: "already_revoked",
     });
@@ -742,7 +765,9 @@ describe("withdrawing an invitation and deactivating a member", () => {
       totpCode: totpCodeFor(enrolment.secret, NOW),
       envelope: enrolment.envelope,
     });
-    expect(await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: used })).toEqual({
+    expect(
+      await revokeInvite(revokeDeps(), { actorSub: ADMIN, actorRoles: ["admin"], inviteId: used }),
+    ).toEqual({
       ok: false,
       code: "already_claimed",
     });
@@ -750,12 +775,18 @@ describe("withdrawing an invitation and deactivating a member", () => {
     // An id of the right shape that this register does not hold, and one of the wrong shape.
     for (const unknown of ["inv_AAAAAAAAAAAAAAAAAAAAAA", "not-an-id", "", 7, null]) {
       expect(
-        await revokeInvite(revokeDeps(), { actorRoles: ["admin"], inviteId: unknown }),
+        await revokeInvite(revokeDeps(), {
+          actorSub: ADMIN,
+          actorRoles: ["admin"],
+          inviteId: unknown,
+        }),
         JSON.stringify(unknown),
       ).toEqual({ ok: false, code: "not_found" });
     }
     // And a role that may not: nothing is read at all.
-    expect(await revokeInvite(revokeDeps(), { actorRoles: ["operator"], inviteId: id })).toEqual({
+    expect(
+      await revokeInvite(revokeDeps(), { actorSub: ADMIN, actorRoles: ["operator"], inviteId: id }),
+    ).toEqual({
       ok: false,
       code: "forbidden",
     });
@@ -773,8 +804,8 @@ describe("withdrawing an invitation and deactivating a member", () => {
     });
     const beforeRow = await database()
       .select()
-      .from(operatorAccounts)
-      .where(eq(operatorAccounts.sub, email));
+      .from(operatorMemberships)
+      .where(eq(operatorMemberships.sub, email));
 
     expect(
       await deactivateMember(deactivateDeps(), {
@@ -786,8 +817,8 @@ describe("withdrawing an invitation and deactivating a member", () => {
 
     const afterRow = await database()
       .select()
-      .from(operatorAccounts)
-      .where(eq(operatorAccounts.sub, email));
+      .from(operatorMemberships)
+      .where(eq(operatorMemberships.sub, email));
     // `active` and nothing else: the `0006` guard raises on any other column, so this is both the
     // behaviour and the proof that the statement respected it.
     expect(afterRow[0]).toEqual({ ...beforeRow[0], active: false });
@@ -827,7 +858,7 @@ describe("withdrawing an invitation and deactivating a member", () => {
 
     // One chain for the admin's invitation, the invitee's activation and this, in the order they
     // happened, and the real verifier recomputes every hash in it.
-    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+    await expect(verifyAuditChain({ db: tenantDb, timeoutMs: 30_000 })).resolves.toMatchObject({
       valid: true,
     });
 
@@ -854,9 +885,9 @@ describe("withdrawing an invitation and deactivating a member", () => {
       ).toEqual({ ok: false, code: "self" });
     }
     const rows = await database()
-      .select({ active: operatorAccounts.active })
-      .from(operatorAccounts)
-      .where(eq(operatorAccounts.sub, ADMIN));
+      .select({ active: operatorMemberships.active })
+      .from(operatorMemberships)
+      .where(eq(operatorMemberships.sub, ADMIN));
     expect(rows[0]?.active).toBe(true);
     expect(await chainLength()).toBe(before);
   });
@@ -894,12 +925,12 @@ describe("withdrawing an invitation and deactivating a member", () => {
     ).toEqual({ ok: true, sub: OTHER_ADMIN });
 
     const admins = await database()
-      .select({ sub: operatorAccounts.sub })
-      .from(operatorAccounts)
+      .select({ sub: operatorMemberships.sub })
+      .from(operatorMemberships)
       .where(
         and(
-          eq(operatorAccounts.active, true),
-          sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+          eq(operatorMemberships.active, true),
+          sql`${operatorMemberships.roles} @> '["admin"]'::jsonb`,
         ),
       );
     expect(admins.map((row) => row.sub)).toEqual([ADMIN]);
@@ -955,15 +986,15 @@ describe("changing who holds admin, on a real register", () => {
   const SUBJECT = "rc.subject@bank.example";
 
   function proposeDeps(now = NOW): Parameters<typeof proposeRoleChange>[0] {
-    return { db: database(), clock: () => now, random: randomBytes };
+    return { db: tenantDb, clock: () => now, random: randomBytes };
   }
 
   function decideDeps(now = NOW): Parameters<typeof approveRoleChange>[0] {
-    return { db: database(), clock: () => now };
+    return { db: tenantDb, clock: () => now };
   }
 
   function switchOffDeps(now = NOW): Parameters<typeof deactivateMember>[0] {
-    return { db: database(), clock: () => now };
+    return { db: tenantDb, clock: () => now };
   }
 
   async function seed(sub: string, roles: readonly string[]): Promise<void> {
@@ -977,13 +1008,16 @@ describe("changing who holds admin, on a real register", () => {
         roles: [...roles],
         active: true,
       });
+    await database()
+      .insert(operatorMemberships)
+      .values({ workspaceId: WORKSPACE, sub, roles: [...roles] });
   }
 
   async function rolesOf(sub: string): Promise<unknown> {
     const rows = await database()
-      .select({ roles: operatorAccounts.roles })
-      .from(operatorAccounts)
-      .where(eq(operatorAccounts.sub, sub));
+      .select({ roles: operatorMemberships.roles })
+      .from(operatorMemberships)
+      .where(eq(operatorMemberships.sub, sub));
     return rows[0]?.roles;
   }
 
@@ -1113,7 +1147,7 @@ describe("changing who holds admin, on a real register", () => {
     ]);
     // One chain for the invitations, the activations, the deactivations and this, in the order
     // they happened, and the real verifier recomputes every hash in it.
-    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+    await expect(verifyAuditChain({ db: tenantDb, timeoutMs: 30_000 })).resolves.toMatchObject({
       valid: true,
     });
 
@@ -1272,9 +1306,9 @@ describe("changing who holds admin, on a real register", () => {
     // entry describing a change nobody agreed to.
     const id = await propose(SUBJECT, "grant");
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ roles: ["operator"] })
-      .where(eq(operatorAccounts.sub, SUBJECT));
+      .where(eq(operatorMemberships.sub, SUBJECT));
     expect(
       await approveRoleChange(decideDeps(), {
         actorSub: SECOND,
@@ -1360,20 +1394,20 @@ describe("changing who holds admin, on a real register", () => {
     // the subject here, which is why the propose path can reach it at all: any other subject
     // leaves the actor behind as an admin.
     const admins = await database()
-      .select({ sub: operatorAccounts.sub })
-      .from(operatorAccounts)
+      .select({ sub: operatorMemberships.sub })
+      .from(operatorMemberships)
       .where(
         and(
-          eq(operatorAccounts.active, true),
-          sql`${operatorAccounts.roles} @> '["admin"]'::jsonb`,
+          eq(operatorMemberships.active, true),
+          sql`${operatorMemberships.roles} @> '["admin"]'::jsonb`,
         ),
       );
     for (const row of admins) {
       if (row.sub !== FIRST) {
         await database()
-          .update(operatorAccounts)
+          .update(operatorMemberships)
           .set({ active: false })
-          .where(eq(operatorAccounts.sub, row.sub));
+          .where(eq(operatorMemberships.sub, row.sub));
       }
     }
     expect(
@@ -1390,9 +1424,9 @@ describe("changing who holds admin, on a real register", () => {
     // With a second admin back, the same proposal is accepted — and still needs that second admin
     // to approve it, which is the whole mechanism.
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ active: true })
-      .where(eq(operatorAccounts.sub, SECOND));
+      .where(eq(operatorMemberships.sub, SECOND));
     const id = await propose(FIRST, "revoke", "operator");
     expect(
       await approveRoleChange(decideDeps(), {
@@ -1408,9 +1442,9 @@ describe("changing who holds admin, on a real register", () => {
     // tests after this one propose as `FIRST`, and a register where that no longer works is the
     // register this one deliberately left behind.
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ active: true })
-      .where(eq(operatorAccounts.sub, "rc.third@bank.example"));
+      .where(eq(operatorMemberships.sub, "rc.third@bank.example"));
     const back = await propose(FIRST, "grant", undefined, SECOND);
     expect(
       await approveRoleChange(decideDeps(), {
@@ -1444,14 +1478,14 @@ describe("changing who holds admin, on a real register", () => {
     // Both allowed columns, alone and together.
     const before = await rolesOf(SUBJECT);
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ roles: ["reviewer"] })
-      .where(eq(operatorAccounts.sub, SUBJECT));
+      .where(eq(operatorMemberships.sub, SUBJECT));
     expect(await rolesOf(SUBJECT)).toEqual(["reviewer"]);
     await database()
-      .update(operatorAccounts)
+      .update(operatorMemberships)
       .set({ roles: before, active: true })
-      .where(eq(operatorAccounts.sub, SUBJECT));
+      .where(eq(operatorMemberships.sub, SUBJECT));
     expect(await rolesOf(SUBJECT)).toEqual(before);
   });
 
@@ -1586,7 +1620,7 @@ describe("changing who holds admin, on a real register", () => {
   });
 
   it("keeps the chain valid through every role change this file made", async () => {
-    await expect(verifyAuditChain({ db: database(), timeoutMs: 30_000 })).resolves.toMatchObject({
+    await expect(verifyAuditChain({ db: tenantDb, timeoutMs: 30_000 })).resolves.toMatchObject({
       valid: true,
       anchored: false,
     });
@@ -1596,4 +1630,97 @@ describe("changing who holds admin, on a real register", () => {
       .where(eq(auditEvents.eventType, "role_changed"));
     expect(kinds.length).toBeGreaterThan(2);
   });
+});
+
+it("isolates invitations, credentials and operator roles when one person works in two companies", async () => {
+  if (!url) throw new Error("missing fixture");
+  const atlas = createDatabase(url, "atlas");
+  const birch = createDatabase(url, "birch");
+  const subject = "shared@tenant.example";
+  const admin = "admin@tenant.example";
+  try {
+    await database()
+      .insert(workspaces)
+      .values([
+        { id: "atlas", name: "Atlas" },
+        { id: "birch", name: "Birch" },
+      ]);
+    for (const sub of [admin, subject]) {
+      await database()
+        .insert(operatorAccounts)
+        .values({
+          sub,
+          email: sub,
+          passwordHash: "scrypt$16384$8$1$c2FsdA$aGFzaA",
+          totpSecret: new Uint8Array(60).fill(1),
+          roles: ["reviewer"],
+        });
+    }
+    await database()
+      .insert(operatorMemberships)
+      .values([
+        { workspaceId: "atlas", sub: subject, roles: ["admin"] },
+        { workspaceId: "birch", sub: admin, roles: ["admin"] },
+      ]);
+    const invite = await createInvite(
+      { db: birch.db, clock: Date.now, random: randomBytes },
+      {
+        actorSub: admin,
+        actorRoles: ["admin"],
+        email: subject,
+        role: "reviewer",
+      },
+    );
+    if (!invite.ok) throw new Error(invite.code);
+    expect(await workspaceForInvite(identityDb, invite.token)).toBe("birch");
+    expect(
+      await readPendingInvite({ db: atlas.db, clock: Date.now }, invite.token),
+    ).toBeUndefined();
+    expect(
+      await claimInvite(
+        { ...claimDeps(), db: birch.db, clock: Date.now, authenticatedSub: subject },
+        {
+          token: invite.token,
+          password: null,
+          totpCode: null,
+          envelope: null,
+        },
+      ),
+    ).toMatchObject({ ok: true });
+    expect(await workspaceForInvite(identityDb, invite.token)).toBeUndefined();
+    expect(await listWorkspaceAccess(identityDb, subject)).toEqual([
+      { workspaceId: "atlas", name: "Atlas", roles: ["admin"] },
+      { workspaceId: "birch", name: "Birch", roles: ["reviewer"] },
+    ]);
+    expect(
+      await createInvite(
+        { db: birch.db, clock: Date.now, random: randomBytes },
+        {
+          actorSub: subject,
+          actorRoles: ["admin"],
+          email: "new@tenant.example",
+          role: "operator",
+        },
+      ),
+    ).toEqual({ ok: false, code: "forbidden" });
+    expect(
+      await deactivateMember(
+        { db: birch.db, clock: Date.now },
+        {
+          actorSub: admin,
+          actorRoles: ["admin"],
+          sub: subject,
+        },
+      ),
+    ).toEqual({ ok: true, sub: subject });
+    expect(await listWorkspaceAccess(identityDb, subject, "birch")).toEqual([]);
+    expect(await listWorkspaceAccess(identityDb, subject, "atlas")).toEqual([
+      { workspaceId: "atlas", name: "Atlas", roles: ["admin"] },
+    ]);
+    expect(
+      await atlas.db.select({ sub: operatorMemberships.sub }).from(operatorMemberships),
+    ).toEqual([{ sub: subject }]);
+  } finally {
+    await Promise.all([atlas.close(), birch.close()]);
+  }
 });

@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
 import type { Metadata } from "next";
 import type { JSX } from "react";
@@ -34,7 +35,7 @@ type Props = {
  * The one value read off the query string is an IR address, and it is only ever looked up in what
  * this process holds — never echoed into the page.
  */
-export default async function SandboxPage({ searchParams }: Props): Promise<JSX.Element> {
+async function SandboxPage({ searchParams }: Props): Promise<JSX.Element> {
   const params = await searchParams;
   const requested = params["policy"];
   const shown = readPolicy(typeof requested === "string" ? requested : undefined);
@@ -57,3 +58,5 @@ export default async function SandboxPage({ searchParams }: Props): Promise<JSX.
     </>
   );
 }
+
+export default workspacePage(SandboxPage);

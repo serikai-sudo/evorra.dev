@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  foreignKey,
   check,
   customType,
   jsonb,
@@ -11,6 +12,9 @@ import {
 
 import { msPrecision, msTimestamp, oneOf } from "./agent-columns";
 import { operatorAccounts } from "./operator-accounts";
+
+import { workspaceColumn } from "./workspace-access";
+import { operatorMemberships } from "./operator-memberships";
 
 /** `bytea` <-> `Uint8Array`, as in `audit-events.ts` and `policy-versions.ts`. */
 const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
@@ -50,6 +54,7 @@ const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
 export const operatorInvites = pgTable(
   "operator_invites",
   {
+    workspaceId: workspaceColumn(),
     /** `inv_` and 16 random bytes in base64url. Assigned by the writer, like every id here. */
     id: text("id").primaryKey(),
     /** The address invited, in exactly one spelling. Becomes `operator_accounts.sub` on claim. */
@@ -73,6 +78,11 @@ export const operatorInvites = pgTable(
     claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
   },
   (table) => [
+    foreignKey({
+      name: "operator_invites_invitedBy_member_fk",
+      columns: [table.workspaceId, table.invitedBy],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
     uniqueIndex("operator_invites_token_hash_key").on(table.tokenHash),
     /**
      * One live invitation per address. Partial, because a claimed or revoked invitation must stay
@@ -80,7 +90,7 @@ export const operatorInvites = pgTable(
      * The writer also checks under the chain lock; this is what holds when two writers race.
      */
     uniqueIndex("operator_invites_pending_sub_key")
-      .on(table.sub)
+      .on(table.workspaceId, table.sub)
       .where(sql`${table.state} = 'pending'`),
     check("operator_invites_id_shape", sql`${table.id} ~ '^inv_[A-Za-z0-9_-]{22}$'`),
     // One identity, one spelling: the same rule `operator_accounts` and `memberships` hold, for
@@ -115,7 +125,7 @@ export const operatorInvites = pgTable(
     msPrecision("operator_invites_expires_at_ms", table.expiresAt),
     msPrecision("operator_invites_claimed_at_ms", table.claimedAt),
   ],
-);
+).enableRLS();
 
 export type NewOperatorInviteRow = typeof operatorInvites.$inferInsert;
 export type OperatorInviteRow = typeof operatorInvites.$inferSelect;

@@ -9,7 +9,7 @@ import type { AuthMode } from "./auth-mode";
 export const OPERATOR_COPY = "Operator accounts only. There is no self service here.";
 
 export const HOSTED_COPY =
-  "Reviewer access is self service here. Operators still sign in with a password and a second factor.";
+  "Sign in with your work account to open your workspace or register an organization.";
 
 /** One sentence for every way the Google round trip can end short of a session. */
 export const GOOGLE_FAILED =

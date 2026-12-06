@@ -18,7 +18,8 @@ import { recordLogin } from "@/lib/operator-audit";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { createRateLimiter, LOGIN_LIMIT } from "@/lib/rate-limit";
 import { provisionSelfServiceAccount } from "@/lib/self-service";
-import { SESSION_COOKIE } from "@/lib/session";
+import { listWorkspaceAccess } from "@/lib/workspace-access";
+import { WORKSPACE_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
 /**
  * The end of "Continue with Google": the person is back with a `code` and a `state`.
@@ -40,15 +41,15 @@ export const dynamic = "force-dynamic";
 
 /** Fifteen minutes, as `verifyMfa` sets it. */
 const SESSION_TTL_MS = 900_000;
-const HOME = "/policies";
+
 const FAILED = "/signin?google=failed";
 
 const callbackLimiter = createRateLimiter(LOGIN_LIMIT);
 
-const CONTINUE_HTML =
+const continueHtml = (home: string): string =>
   '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-  `<meta http-equiv="refresh" content="0; url=${HOME}"><title>Signed in</title></head>` +
-  `<body><p>Signed in. <a href="${HOME}">Continue to the console</a>.</p></body></html>`;
+  `<meta http-equiv="refresh" content="0; url=${home}"><title>Signed in</title></head>` +
+  `<body><p>Signed in. <a href="${home}">Continue to the console</a>.</p></body></html>`;
 
 function redirectTo(location: string, setCookie?: string): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
@@ -119,7 +120,7 @@ async function handle(request: Request): Promise<Response> {
     if (account.code === "refused") {
       // An operator's address, a deactivated account or a domain outside the allowlist: the
       // person sees the same sentence as for any failure; the trail keeps the attempt.
-      await recordLogin(db, completion.sub, "invalid_credentials");
+      await recordLogin(database.value, completion.sub, "invalid_credentials");
     }
     return failed(request);
   }
@@ -132,7 +133,7 @@ async function handle(request: Request): Promise<Response> {
       aud: auth.audience,
       iat: now,
       exp: now + SESSION_TTL_MS,
-      roles: account.roles,
+      roles: ["reviewer"],
       // Google's own account security is the factor this deployment accepts for such a row.
       mfaVerified: true,
       jti: randomUUID(),
@@ -142,13 +143,20 @@ async function handle(request: Request): Promise<Response> {
   if (!session.ok) {
     return failed(request);
   }
-  await recordLogin(db, completion.sub, "success");
+  await recordLogin(database.value, completion.sub, "success");
 
+  const access = await listWorkspaceAccess(db, completion.sub);
+  const home =
+    access.length === 0
+      ? "/signin/organization"
+      : access.length > 1
+        ? "/signin/workspaces"
+        : "/policies";
   const secure = forwardedHttps(request);
   const headers = new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
-    refresh: `0; url=${HOME}`,
+    refresh: `0; url=${home}`,
   });
   headers.append(
     "set-cookie",
@@ -160,7 +168,19 @@ async function handle(request: Request): Promise<Response> {
     }),
   );
   headers.append("set-cookie", clearCookieHeader(OAUTH_COOKIE, OAUTH_COOKIE_PATH, secure));
-  return new Response(CONTINUE_HTML, { status: 200, headers });
+  const workspace = access.length === 1 ? access[0] : undefined;
+  headers.append(
+    "set-cookie",
+    workspace
+      ? setCookieHeader(WORKSPACE_COOKIE, workspace.workspaceId, {
+          path: "/",
+          maxAgeSeconds: SESSION_TTL_MS / 1000,
+          sameSite: "Strict",
+          secure,
+        })
+      : clearCookieHeader(WORKSPACE_COOKIE, "/", secure),
+  );
+  return new Response(continueHtml(home), { status: 200, headers });
 }
 
 /** The callback is a navigation, never a form. */

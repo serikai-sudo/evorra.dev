@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Alert } from "@mcpshield/ui/components/alert";
 import { SourceBadge } from "@mcpshield/ui/components/badge";
 import { Card } from "@mcpshield/ui/components/card";
@@ -31,7 +32,7 @@ export const metadata: Metadata = { title: "Policy version · Four layers" };
  * version in view: there is no per-version lowering here, and a matrix nothing produced would be a
  * claim.
  */
-export default async function LayersPage({
+async function LayersPage({
   params,
 }: {
   readonly params: VersionParams;
@@ -131,3 +132,5 @@ function LiveLayers({
     </div>
   );
 }
+
+export default workspacePage(LayersPage);

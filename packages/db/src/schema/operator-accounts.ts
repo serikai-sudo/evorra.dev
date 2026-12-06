@@ -114,7 +114,7 @@ export const operatorAccounts = pgTable(
       sql`${table.createdAt} = date_trunc('milliseconds', ${table.createdAt})`,
     ),
   ],
-);
+).enableRLS();
 
 export type OperatorAccountRow = typeof operatorAccounts.$inferSelect;
 export type NewOperatorAccountRow = typeof operatorAccounts.$inferInsert;

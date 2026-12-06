@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "./workspace-context";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -66,6 +68,9 @@ beforeAll(async () => {
     migrationsSchema: "drizzle",
     migrationsTable: "__drizzle_migrations",
   });
+  await handle.db.execute(
+    sql`insert into workspaces (id, name) values ('test-workspace', 'Test workspace')`,
+  );
   await seed(handle.db);
 }, 120_000);
 
@@ -89,8 +94,12 @@ async function seed(db: Database): Promise<void> {
       active: true,
     })),
   );
+  await db.execute(
+    sql`insert into operator_memberships (workspace_id, sub, roles) select 'test-workspace', sub, roles from operator_accounts`,
+  );
   await db.insert(policyVersions).values([
     {
+      workspaceId: "test-workspace",
       versionNumber: 1n,
       requirementText: "Reconciliation agents may look up payments and submit findings.",
       irHash: DEPLOYED_IR,
@@ -102,6 +111,7 @@ async function seed(db: Database): Promise<void> {
       signatureValue: SIGNATURE,
     },
     {
+      workspaceId: "test-workspace",
       versionNumber: 2n,
       requirementText: "Credit officers may read the dossier of clients in their own branch.",
       irHash: APPROVED_IR,
@@ -114,6 +124,7 @@ async function seed(db: Database): Promise<void> {
     },
     {
       // Proposed and not yet signed off: four eyes has only seen one pair.
+      workspaceId: "test-workspace",
       versionNumber: 3n,
       requirementText: "Analysts‮may export loan portfolios for reporting.",
       irHash: PENDING_IR,
@@ -182,3 +193,5 @@ describe("the policy list over a real register", () => {
     expect(loaded).toEqual({ source: "unavailable", reason: "did_not_answer" });
   }, 30_000);
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

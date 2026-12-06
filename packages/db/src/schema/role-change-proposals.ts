@@ -1,8 +1,19 @@
 import { sql } from "drizzle-orm";
-import { check, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  foreignKey,
+  check,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 
 import { msPrecision, msTimestamp, oneOf } from "./agent-columns";
 import { operatorAccounts } from "./operator-accounts";
+
+import { workspaceColumn } from "./workspace-access";
+import { operatorMemberships } from "./operator-memberships";
 
 /**
  * Proposals to change who holds `admin` (feature 4).
@@ -37,6 +48,7 @@ import { operatorAccounts } from "./operator-accounts";
 export const roleChangeProposals = pgTable(
   "role_change_proposals",
   {
+    workspaceId: workspaceColumn(),
     /** `rc_` and 16 random bytes in base64url. Assigned by the writer, like every id here. */
     id: text("id").primaryKey(),
     /**
@@ -74,6 +86,26 @@ export const roleChangeProposals = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true, mode: "date" }),
   },
   (table) => [
+    foreignKey({
+      name: "role_change_proposals_proposerSub_member_fk",
+      columns: [table.workspaceId, table.proposerSub],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
+    foreignKey({
+      name: "role_change_proposals_subjectSub_member_fk",
+      columns: [table.workspaceId, table.subjectSub],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
+    foreignKey({
+      name: "role_change_proposals_approverSub_member_fk",
+      columns: [table.workspaceId, table.approverSub],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
+    foreignKey({
+      name: "role_change_proposals_cancelledBy_member_fk",
+      columns: [table.workspaceId, table.cancelledBy],
+      foreignColumns: [operatorMemberships.workspaceId, operatorMemberships.sub],
+    }),
     /**
      * One live proposal per person. Partial, because an approved or cancelled proposal must stay
      * in the table and must not block a later one — so this cannot be a plain unique constraint.
@@ -81,7 +113,7 @@ export const roleChangeProposals = pgTable(
      * one account; the writer checks under its lock too, and this is what holds on a tie.
      */
     uniqueIndex("role_change_proposals_pending_subject_key")
-      .on(table.subjectSub)
+      .on(table.workspaceId, table.subjectSub)
       .where(sql`${table.state} = 'pending'`),
     check("role_change_proposals_id_shape", sql`${table.id} ~ '^rc_[A-Za-z0-9_-]{22}$'`),
     // One identity, one spelling: the rule `operator_accounts`, `operator_invites` and
@@ -144,7 +176,7 @@ export const roleChangeProposals = pgTable(
     msPrecision("role_change_proposals_created_at_ms", table.createdAt),
     msPrecision("role_change_proposals_decided_at_ms", table.decidedAt),
   ],
-);
+).enableRLS();
 
 export type NewRoleChangeProposalRow = typeof roleChangeProposals.$inferInsert;
 export type RoleChangeProposalRow = typeof roleChangeProposals.$inferSelect;

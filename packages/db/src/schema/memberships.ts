@@ -48,7 +48,7 @@ export const memberships = pgTable(
     ),
     msPrecision("memberships_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type MembershipRow = typeof memberships.$inferSelect;
 export type NewMembershipRow = typeof memberships.$inferInsert;

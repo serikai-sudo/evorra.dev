@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { generateKeyPairSync } from "node:crypto";
 
 import type { SignedCheckpoint } from "@mcpshield/audit";
@@ -511,3 +513,5 @@ describe("passportAttestations", () => {
     ).toEqual(["controlPlaneIntegrity"]);
   });
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

@@ -1,5 +1,6 @@
 "use server";
 
+import { inWorkspace } from "@/lib/workspace-context";
 import { revalidatePath } from "next/cache";
 
 import { buildLivePassport } from "@/lib/live-passport";
@@ -28,10 +29,11 @@ export type BuildState =
  * one.
  */
 export async function buildPassport(): Promise<BuildState> {
-  if ((await policyAuthor(readSession)) === undefined) {
+  const author = await policyAuthor(readSession);
+  if (!author) {
     return { status: "forbidden" };
   }
-  const built = await buildLivePassport({}, { force: true });
+  const built = await inWorkspace(author.workspaceId, () => buildLivePassport({}, { force: true }));
   // Without this the screen keeps the tree it rendered before the press: the action state changes
   // and nothing else does, so an operator who just built a report would still read "no report has
   // been built" until they reloaded by hand. The document lives in a module variable, which no

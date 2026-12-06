@@ -66,7 +66,14 @@ function failingGate(): CheckState {
 function signedIn(role: OperatorRoleName): SessionState {
   return {
     kind: "signed_in",
-    session: { sub: AUTHOR, email: AUTHOR, roles: [role], role },
+    session: {
+      workspaceId: "test-workspace",
+      workspaceName: "Test workspace",
+      sub: AUTHOR,
+      email: AUTHOR,
+      roles: [role],
+      role,
+    },
   };
 }
 

@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Card } from "@mcpshield/ui/components/card";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { RoleChip } from "@mcpshield/ui/components/role-chip";
@@ -40,7 +41,7 @@ export const dynamic = "force-dynamic";
  * change that, belong to `/team`, which is admin-only as a whole: that is why this screen has no
  * in-page role branch left in it.
  */
-export default async function GovernancePage(): Promise<JSX.Element> {
+async function GovernancePage(): Promise<JSX.Element> {
   const state = await readSession();
   const session = state.kind === "signed_in" ? state.session : undefined;
   if (session === undefined || !hasRole(session, "operator")) {
@@ -351,3 +352,5 @@ function Trace(): JSX.Element {
     </div>
   );
 }
+
+export default workspacePage(GovernancePage);

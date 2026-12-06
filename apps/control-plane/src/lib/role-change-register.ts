@@ -1,6 +1,6 @@
 import { buildOperatorEvent, createTransactionalAuditAppender } from "@mcpshield/audit";
 import {
-  operatorAccounts,
+  operatorMemberships,
   roleChangeProposals,
   type Database,
   type DatabaseTransaction,
@@ -268,9 +268,9 @@ export async function proposeRoleChange(
 
         // The admin as the register knows them, now.
         const actors = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, actor))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, actor))
           .limit(1);
         const live = actors[0];
         const liveRoles = live === undefined ? undefined : knownRoles(live.roles);
@@ -281,9 +281,9 @@ export async function proposeRoleChange(
         // Locked before anything is computed or written, so the roles this proposal records are
         // the roles that were there when it was made.
         const subjects = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, subject))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, subject))
           .limit(1)
           .for("update");
         const target = subjects[0];
@@ -488,9 +488,9 @@ export async function approveRoleChange(
         await beginChainWrite(tx);
 
         const actors = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, actor))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, actor))
           .limit(1);
         const live = actors[0];
         const liveRoles = live === undefined ? undefined : knownRoles(live.roles);
@@ -534,9 +534,9 @@ export async function approveRoleChange(
         }
 
         const subjects = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, proposal.subjectSub))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, proposal.subjectSub))
           .limit(1)
           .for("update");
         const subject = subjects[0];
@@ -570,12 +570,15 @@ export async function approveRoleChange(
         // `roles` alone, which migration `0009` is what permits. The guard still raises on every
         // other column, so this statement cannot carry anything else with it.
         const moved = await tx
-          .update(operatorAccounts)
+          .update(operatorMemberships)
           .set({ roles: [...toRoles] })
           .where(
-            and(eq(operatorAccounts.sub, proposal.subjectSub), eq(operatorAccounts.active, true)),
+            and(
+              eq(operatorMemberships.sub, proposal.subjectSub),
+              eq(operatorMemberships.active, true),
+            ),
           )
-          .returning({ sub: operatorAccounts.sub });
+          .returning({ sub: operatorMemberships.sub });
         if (moved.length !== 1) {
           throw new PostWriteRefusal({ ok: false, code: "subject_inactive" });
         }
@@ -666,9 +669,9 @@ export async function cancelRoleChange(
         await beginRegisterWrite(tx);
 
         const actors = await tx
-          .select({ active: operatorAccounts.active, roles: operatorAccounts.roles })
-          .from(operatorAccounts)
-          .where(eq(operatorAccounts.sub, actor))
+          .select({ active: operatorMemberships.active, roles: operatorMemberships.roles })
+          .from(operatorMemberships)
+          .where(eq(operatorMemberships.sub, actor))
           .limit(1);
         const live = actors[0];
         const liveRoles = live === undefined ? undefined : knownRoles(live.roles);

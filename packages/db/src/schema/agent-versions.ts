@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, foreignKey, jsonb, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { bigint, check, foreignKey, jsonb, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
 
 import { agents } from "./agents";
 import { idShape, msPrecision, msTimestamp } from "./agent-columns";
@@ -22,23 +22,27 @@ import { workspaces } from "./workspaces";
 export const agentVersions = pgTable(
   "agent_versions",
   {
-    id: text("id").primaryKey(),
+    id: text("id").notNull(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id),
     agentId: text("agent_id").notNull(),
     /** The signed policy version this configuration runs under; NULL until A1b. */
-    policyVersionNumber: bigint("policy_version_number", { mode: "bigint" }).references(
-      () => policyVersions.versionNumber,
-    ),
+    policyVersionNumber: bigint("policy_version_number", { mode: "bigint" }),
+    legacyPolicyVersionNumber: bigint("legacy_policy_version_number", { mode: "bigint" }),
     modelConfig: jsonb("model_config").notNull(),
     /** 32 hex digits: the content address of `model_config`. */
     configHash: text("config_hash").notNull(),
     createdAt: msTimestamp("created_at"),
   },
   (table) => [
+    foreignKey({
+      name: "agent_versions_workspace_policy_fk",
+      columns: [table.workspaceId, table.policyVersionNumber],
+      foreignColumns: [policyVersions.workspaceId, policyVersions.versionNumber],
+    }),
     // The target of `agents.active_version_id`'s composite foreign key, added by hand in 0005.
-    unique("agent_versions_workspace_id_key").on(table.workspaceId, table.id),
+    primaryKey({ name: "agent_versions_workspace_id_pk", columns: [table.workspaceId, table.id] }),
     // Composite, not two separate keys: a version cannot belong to an agent in another workspace.
     foreignKey({
       name: "agent_versions_agent_fk",
@@ -50,7 +54,7 @@ export const agentVersions = pgTable(
     check("agent_versions_config_hash_hex", sql`${table.configHash} ~ '^[0-9a-f]{32}$'`),
     msPrecision("agent_versions_created_at_ms", table.createdAt),
   ],
-);
+).enableRLS();
 
 export type AgentVersionRow = typeof agentVersions.$inferSelect;
 export type NewAgentVersionRow = typeof agentVersions.$inferInsert;

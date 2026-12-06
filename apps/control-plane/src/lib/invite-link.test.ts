@@ -1,4 +1,4 @@
-import { auditEvents, operatorAccounts, operatorInvites } from "@mcpshield/db";
+import { auditEvents, operatorAccounts, operatorMemberships, operatorInvites } from "@mcpshield/db";
 import {
   createIdentityKeyPairFromKeys,
   decodeBase32,
@@ -72,6 +72,7 @@ function tableName(table: unknown): string {
 }
 
 const INVITES = tableName(operatorInvites);
+const MEMBERS = tableName(operatorMemberships);
 const ACCOUNTS = tableName(operatorAccounts);
 const EVENTS = tableName(auditEvents);
 
@@ -209,8 +210,11 @@ function inviteAnswers(
   accountRows: readonly Row[] = [],
 ): readonly Answer[] {
   return [
-    answer(operatorAccounts, actorActive ? [{ active: true }] : [{ active: false }]),
-    answer(operatorAccounts, accountRows),
+    answer(
+      operatorMemberships,
+      actorActive ? [{ active: true, roles: ["admin"] }] : [{ active: false }],
+    ),
+    answer(operatorMemberships, accountRows),
     answer(operatorInvites, pending),
     head(),
   ];
@@ -328,8 +332,8 @@ describe("createInvite", () => {
     // so an invitation cannot exist without a record of who issued it.
     expect(fake.log).toEqual([
       "begin",
-      `select:${ACCOUNTS}`,
-      `select:${ACCOUNTS}`,
+      `select:${MEMBERS}`,
+      `select:${MEMBERS}`,
       `select:${INVITES}`,
       `insert:${INVITES}`,
       `select:${EVENTS}`,
@@ -378,14 +382,14 @@ describe("createInvite", () => {
   });
 
   it("refuses an admin the register has deactivated, under the same lock", async () => {
-    const fake = fakeDb({ answers: [answer(operatorAccounts, [{ active: false }])] });
+    const fake = fakeDb({ answers: [answer(operatorMemberships, [{ active: false }])] });
     expect(await invite(fake)).toEqual({ ok: false, code: "forbidden" });
-    expect(fake.log).toEqual(["begin", `select:${ACCOUNTS}`, "commit"]);
+    expect(fake.log).toEqual(["begin", `select:${MEMBERS}`, "commit"]);
     expect(fake.inserts).toEqual([]);
   });
 
   it("refuses an admin the register does not know at all", async () => {
-    const fake = fakeDb({ answers: [answer(operatorAccounts, [])] });
+    const fake = fakeDb({ answers: [answer(operatorMemberships, [])] });
     expect(await invite(fake)).toEqual({ ok: false, code: "forbidden" });
     expect(fake.inserts).toEqual([]);
   });
@@ -393,8 +397,8 @@ describe("createInvite", () => {
   it("refuses an address that is already an operator", async () => {
     const fake = fakeDb({
       answers: [
-        answer(operatorAccounts, [{ active: true }]),
-        answer(operatorAccounts, [{ sub: INVITEE }]),
+        answer(operatorMemberships, [{ active: true, roles: ["admin"] }]),
+        answer(operatorMemberships, [{ sub: INVITEE }]),
       ],
     });
     expect(await invite(fake)).toEqual({ ok: false, code: "already_member" });
@@ -634,6 +638,7 @@ describe("claimInvite", () => {
       "begin",
       `select:${INVITES}`,
       `insert:${ACCOUNTS}`,
+      `insert:${MEMBERS}`,
       `update:${INVITES}`,
       `select:${EVENTS}`,
       `insert:${EVENTS}`,
@@ -793,6 +798,27 @@ describe("claimInvite", () => {
     expect(failingWrap.inserts).toEqual([]);
   });
 
+  it("accepts an invitation for the signed-in subject without replacing credentials", async () => {
+    const fake = fakeDb({ answers: claimAnswers(), updateReturns: [{ id: "inv_one" }] });
+    expect(
+      await claim(
+        fake,
+        { envelope: null, password: null, totpCode: null },
+        { authenticatedSub: INVITEE },
+      ),
+    ).toEqual({ ok: true, sub: INVITEE, roles: ["reviewer"] });
+    expect(fake.inserts.map((entry) => entry.table)).toEqual([MEMBERS, EVENTS]);
+  });
+
+  it("requires enrolment when the signed-in identity is different from the invited subject", async () => {
+    const fake = fakeDb({ answers: claimAnswers() });
+    expect(await claim(fake, { envelope: null }, { authenticatedSub: ADMIN })).toEqual({
+      ok: false,
+      code: "invalid_enrollment",
+    });
+    expect(fake.inserts).toEqual([]);
+  });
+
   it("refuses a link another submission spent while this one was in flight", async () => {
     const claimed = fakeDb({
       answers: [
@@ -837,6 +863,7 @@ describe("claimInvite", () => {
       "begin",
       `select:${INVITES}`,
       `insert:${ACCOUNTS}`,
+      `insert:${MEMBERS}`,
       `update:${INVITES}`,
       `select:${EVENTS}`,
       `insert:${EVENTS}`,

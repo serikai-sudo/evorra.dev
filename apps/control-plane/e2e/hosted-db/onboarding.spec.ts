@@ -10,6 +10,7 @@ import {
   INVITED_PASSWORD,
   INVITED_SUB,
   registerRow,
+  memberRow,
   totpCodeFor,
 } from "./fixture";
 
@@ -152,7 +153,7 @@ test("the invitee sets their own password and enrols their own key from the link
     provider: "password",
     mfaRequired: true,
     hasSeed: true,
-    roles: ["operator"],
+    roles: ["reviewer"],
     active: true,
   });
 });
@@ -304,7 +305,7 @@ test("an admin takes a member's access away, and the chain records who did it", 
     page.getByTestId("member-row").filter({ hasText: INVITED_SUB }).getByTestId("member-blocked"),
   ).toContainText("already deactivated");
 
-  const stored = await registerRow(INVITED_SUB);
+  const stored = await memberRow(INVITED_SUB);
   expect(stored?.active).toBe(false);
 
   // The row and its entry were one transaction, and the entry is in the same chain as the
@@ -316,11 +317,9 @@ test("an admin takes a member's access away, and the chain records who did it", 
     trail.types.indexOf("operator_activated"),
   );
 
-  // And the member's own secrets no longer open the console: `active` is checked at both factors.
-  await signInWithPassword(page, INVITED_SUB, INVITED_PASSWORD);
-  await expect(page.getByTestId("sign-in-problem")).toHaveText(
-    "Those details did not match. Check them and try again.",
-  );
+  expect((await registerRow(INVITED_SUB))?.active).toBe(true);
+  await signInFully(page, INVITED_SUB, INVITED_PASSWORD, seed);
+  await expect(page).toHaveURL(/\/signin\/organization$/u);
 
   // The admin cannot do it to themselves: the control is not on their own row, because the only
   // screen that could switch them back on is this one.

@@ -1,5 +1,6 @@
 "use server";
 
+import { inWorkspace } from "@/lib/workspace-context";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -53,15 +54,6 @@ export type StageState =
   | { readonly status: "invalid" }
   | { readonly status: "outcome"; readonly outcome: StageOutcome };
 
-/** A session of any role. A reader that throws (no request context) counts as no session. */
-async function signedIn(): Promise<boolean> {
-  try {
-    return (await readSession()).kind === "signed_in";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * "Analyze": compiles the rule with the model this deployment has, and shows the policy.
  *
@@ -72,14 +64,17 @@ export async function analyzePolicy(
   _previous: AnalyzeState,
   formData: FormData,
 ): Promise<AnalyzeState> {
-  if (!(await signedIn())) {
+  const state = await readSession();
+  if (state.kind !== "signed_in") {
     return { status: "forbidden" };
   }
   const requirement = parseRequirement(formData);
   if (requirement === undefined) {
     return { status: "invalid" };
   }
-  const result = await analyzeOnce(requirement, { modelConfig: readModelConfig(process.env) });
+  const result = await inWorkspace(state.session.workspaceId, () =>
+    analyzeOnce(requirement, { modelConfig: readModelConfig(process.env) }),
+  );
   switch (result.source) {
     case "busy":
       return { status: "busy" };
@@ -95,7 +90,8 @@ export async function analyzePolicy(
 
 /** "Run this stage": the corpus, the prover, the coverage map or the passport. Never writes. */
 export async function computeStage(_previous: StageState, formData: FormData): Promise<StageState> {
-  if (!(await signedIn())) {
+  const state = await readSession();
+  if (state.kind !== "signed_in") {
     return { status: "forbidden" };
   }
   const stage = STAGES.find((candidate) => candidate === formData.get("stage"));
@@ -103,7 +99,7 @@ export async function computeStage(_previous: StageState, formData: FormData): P
   if (stage === undefined || typeof policy !== "string" || !IR_ID.test(policy)) {
     return { status: "invalid" };
   }
-  const outcome = await runStage(policy, stage);
+  const outcome = await inWorkspace(state.session.workspaceId, () => runStage(policy, stage));
   revalidatePath(SANDBOX_PATH, "page");
   return { status: "outcome", outcome };
 }

@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { Card } from "@mcpshield/ui/components/card";
 import { MonoLabel } from "@mcpshield/ui/components/mono-label";
 import { RoleChip } from "@mcpshield/ui/components/role-chip";
@@ -74,7 +75,7 @@ export const dynamic = "force-dynamic";
  * streams a 200 into the response before the page has decided whether this role may see the screen
  * at all, and the 403 the reviewer suite pins would arrive as a 200 with a spinner in it.
  */
-export default async function TeamPage({
+async function TeamPage({
   searchParams,
 }: {
   readonly searchParams: Promise<{ readonly before?: string }>;
@@ -588,3 +589,5 @@ function AccountEventRowView({ event }: { readonly event: AccountEventView }): J
     </tr>
   );
 }
+
+export default workspacePage(TeamPage);

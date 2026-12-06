@@ -68,13 +68,16 @@ beforeAll(async () => {
   url = target.toString();
 
   const handle = createDatabase(url);
-  db = handle.db;
+  db = handle.forWorkspace("test-workspace");
   close = handle.close;
   await migrate(handle.db, {
     migrationsFolder: MIGRATIONS,
     migrationsSchema: "drizzle",
     migrationsTable: "__drizzle_migrations",
   });
+  await handle.db.execute(
+    sql`insert into workspaces (id, name) values ('test-workspace', 'Test workspace')`,
+  );
   // The author is a foreign key, so the register cannot name somebody who is not an operator.
   // The hash and the seed are shaped, not real: nothing in this file signs in.
   await handle.db.insert(operatorAccounts).values({
@@ -85,6 +88,8 @@ beforeAll(async () => {
     roles: ["operator"],
     active: true,
   });
+  await handle.db.execute(sql`insert into operator_memberships (workspace_id, sub, roles)
+    select 'test-workspace', sub, roles from operator_accounts`);
 }, 120_000);
 
 afterAll(async () => {
@@ -130,7 +135,14 @@ function passingCheck(irHash: string): CheckState {
 function session(sub: string): SessionState {
   return {
     kind: "signed_in",
-    session: { sub, email: sub, roles: ["operator"], role: "operator" },
+    session: {
+      workspaceId: "test-workspace",
+      workspaceName: "Test workspace",
+      sub,
+      email: sub,
+      roles: ["operator"],
+      role: "operator",
+    },
   };
 }
 
@@ -140,7 +152,7 @@ function proposerFor(sub: string, irHash: string) {
     database: { kind: "present", value: url ?? "" },
     check: () => Promise.resolve(passingCheck(irHash)),
     parseRequirement: () => REQUIREMENT,
-    openRegister: () => postgresPolicyRegister(url ?? ""),
+    openRegister: () => postgresPolicyRegister(url ?? "", "test-workspace"),
   });
 }
 
@@ -229,7 +241,7 @@ describe("proposing against a real register", () => {
           gate: { ...GATE, passed: false, defeated: 19 },
         }),
       parseRequirement: () => REQUIREMENT,
-      openRegister: () => postgresPolicyRegister(url ?? ""),
+      openRegister: () => postgresPolicyRegister(url ?? "", "test-workspace"),
     }).propose(new FormData());
     expect(outcome).toEqual({ status: "not_ready" });
     expect(await database().select().from(policyVersions)).toHaveLength(before.length);

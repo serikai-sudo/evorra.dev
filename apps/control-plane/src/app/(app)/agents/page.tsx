@@ -1,3 +1,4 @@
+import { workspacePage } from "@/lib/workspace-request";
 import { buttonClassName } from "@mcpshield/ui/components/button";
 import { Card } from "@mcpshield/ui/components/card";
 import { CosmosPanel } from "@mcpshield/ui/components/cosmos-panel";
@@ -26,7 +27,7 @@ export const dynamic = "force-dynamic";
  * screen says that, and backs it with the real row counts rather than an empty list a reader could
  * mistake for a live workspace with no traffic. `operator` and above may see it.
  */
-export default async function AgentsPage(): Promise<JSX.Element> {
+async function AgentsPage(): Promise<JSX.Element> {
   const state = await readSession();
   const session = state.kind === "signed_in" ? state.session : undefined;
   if (session === undefined || !hasRole(session, "operator")) {
@@ -104,3 +105,5 @@ function Tables({ counts }: { readonly counts: AgentTableCounts }): JSX.Element 
     </div>
   );
 }
+
+export default workspacePage(AgentsPage);

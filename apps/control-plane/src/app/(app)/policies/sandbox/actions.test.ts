@@ -1,3 +1,5 @@
+import { aroundAll } from "vitest";
+import { inWorkspace } from "@/lib/workspace-context";
 import { describe, expect, it } from "vitest";
 
 import { resetSandbox, samplePolicy, stageSnapshot } from "@/lib/sandbox";
@@ -35,3 +37,5 @@ describe("the sandbox actions", () => {
     expect(snapshot.running).toBeUndefined();
   }, 30_000);
 });
+
+aroundAll((run) => inWorkspace("test-workspace", run));

@@ -75,6 +75,7 @@ const FAILURE_STEP: Readonly<Record<LiveServerUnavailableCode, string>> = {
   policy_lift_failed: "the rule could not be lifted into a policy",
   policy_lowering_failed: "the policy could not be lowered to Cedar",
   policy_compile_failed: "the compiler did not produce a policy for this rule",
+  policy_unapproved: "this workspace needs an approved policy",
   policy_mismatch: "the compiled policy and the lowered one are not the same",
   manifest_build_failed: "a tool manifest could not be built for this policy",
   manifest_seal_failed: "the tool manifest could not be signed",
