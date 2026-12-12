@@ -32,6 +32,11 @@ export {
   type NewRoleChangeProposalRow,
   type RoleChangeProposalRow,
 } from "./role-change-proposals";
+export {
+  tenantApplications,
+  type NewTenantApplicationRow,
+  type TenantApplicationRow,
+} from "./tenant-applications";
 export { toolRuns, type NewToolRunRow, type ToolRunRow } from "./tool-runs";
 export { workspaces, type NewWorkspaceRow, type WorkspaceRow } from "./workspaces";
 export { organizationApplications } from "./organization-applications";
