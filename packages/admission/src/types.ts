@@ -1,0 +1,93 @@
+import type { DatabaseTransaction } from "@mcpshield/db";
+
+/**
+ * The contract of an admission signal collector.
+ *
+ * A collector takes one claim an applicant organisation made about itself, checks it against one
+ * source, and records the reading in `tenant_application_signals` as a row an admission policy can
+ * later read as attributes. It decides nothing: `match` means the claim was found in the source and
+ * `no_match` means it was not, and which of those two may become a workspace is a question for a
+ * policy, not for the code that does the looking up.
+ *
+ * Three properties hold for every collector here, and all three are why the shape below looks the
+ * way it does.
+ *
+ * The transaction is the caller's. `collect` receives a `DatabaseTransaction` and never commits,
+ * never rolls back and never opens one of its own: an orchestrator runs several collectors for one
+ * application, and a reading that committed on its own would leave the application half-screened if
+ * a later collector failed. Refusals are returned, not thrown, for the same reason — a caller that
+ * wants the whole screening to fail can abort its own transaction, and a caller that wants to
+ * record the other signals anyway can carry on.
+ *
+ * The result is a closed set of codes carrying no text. `DrizzleQueryError` puts the statement and
+ * its bound parameters in its message, and the driver's `detail` puts the offending row in its own,
+ * so a refusal that forwarded any of that would hand the applicant's data to whatever reads the
+ * result. `unavailable` is deliberately the same answer for a database that is down and for a
+ * collector whose own configuration is broken: both mean no reading was taken, and neither is
+ * something the caller can act on differently.
+ *
+ * Clock and id are injected. A collector writes two timestamps and one identifier that a decision
+ * is later reconstructed from, so a test must be able to state all three and get the same row
+ * twice. There is no default for `signalTtlMs`: `expires_at` has no database default either (see
+ * the column's own doc comment), because a stale screening accepted as fresh is a false approval
+ * and the lifetime differs per source. The caller states it.
+ */
+
+/** A reading of the Kazakh second-tier bank registry for one application. */
+export type CollectKzBvuRegistryInput = Readonly<{
+  /** `tenant_applications.id`, which must match `^app_[A-Za-z0-9_-]{22}$`. */
+  applicationId: string;
+  /**
+   * The BIN the applicant stated about itself — twelve digits, the business identification number
+   * Kazakhstan assigns to a legal entity. It is not a secret and not personal data: it is the
+   * public key of the state register, printed on invoices and company letterheads.
+   */
+  bin: string;
+}>;
+
+export type CollectKzBvuRegistryOk = Readonly<{
+  ok: true;
+  /** `tenant_application_signals.id`, matching `^sig_[A-Za-z0-9_-]{22}$`. */
+  signalId: string;
+  outcome: "match" | "no_match";
+  /** The registry's legal name for the matched bank; `null` on `no_match`. */
+  bankName: string | null;
+  collectedAt: Date;
+  expiresAt: Date;
+}>;
+
+export type CollectKzBvuRegistryRefusalCode =
+  | "invalid_input"
+  | "application_not_found"
+  | "application_not_collecting"
+  | "already_active"
+  | "unavailable";
+
+export type CollectKzBvuRegistryRefused = Readonly<{
+  ok: false;
+  code: CollectKzBvuRegistryRefusalCode;
+}>;
+
+export type CollectKzBvuRegistryResult = CollectKzBvuRegistryOk | CollectKzBvuRegistryRefused;
+
+export type Clock = () => Date;
+
+/** Returns a fresh `sig_` + 22 base64url characters. Injected so a test can state the id. */
+export type IdSource = () => string;
+
+export type CollectorConfig = Readonly<{
+  clock: Clock;
+  idSource: IdSource;
+  /**
+   * How long the reading stays usable, measured from `collectedAt`. No default here on purpose: a
+   * lifetime chosen by the library would be a lifetime nobody decided.
+   */
+  signalTtlMs: number;
+}>;
+
+export type KzBvuRegistryCollector = Readonly<{
+  collect(
+    tx: DatabaseTransaction,
+    input: CollectKzBvuRegistryInput,
+  ): Promise<CollectKzBvuRegistryResult>;
+}>;

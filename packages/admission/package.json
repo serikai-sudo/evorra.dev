@@ -1,0 +1,27 @@
+{
+  "name": "@mcpshield/admission",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Admission signal collectors: readings about an applicant organisation, recorded append-only for an admission policy to judge",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mcpshield/db": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@mcpshield/config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
