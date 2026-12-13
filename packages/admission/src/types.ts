@@ -91,3 +91,72 @@ export type KzBvuRegistryCollector = Readonly<{
     input: CollectKzBvuRegistryInput,
   ): Promise<CollectKzBvuRegistryResult>;
 }>;
+
+/** A screening of one application's legal name against the OFAC Specially Designated Nationals list. */
+export type CollectOfacSdnInput = Readonly<{
+  /** `tenant_applications.id`, which must match `^app_[A-Za-z0-9_-]{22}$`. */
+  applicationId: string;
+  /**
+   * The legal name to screen. Usually `tenant_applications.org_legal_name`, and the collector does
+   * not assume that source: an orchestrator may screen a trading name or a former name against the
+   * same list, and the reading is about the name it was given. 1..256 characters, the parent
+   * column's own bound, and it must not normalise away to nothing.
+   */
+  legalName: string;
+}>;
+
+/**
+ * One entry of the Treasury's SDN list, reduced to what a decision needs.
+ *
+ * Everything here is published by OFAC. What is deliberately absent is everything else it publishes
+ * about a listing — address, date of birth, place of birth, passport and tax identifiers — because
+ * none of it changes the answer to "is this name on the list", and a signal payload is read by
+ * people who have no reason to see it.
+ */
+export type SdnEntry = Readonly<{
+  /** The Treasury's own unique identifier for the listing, digits. Unique within the list. */
+  sdnUid: string;
+  /** The primary name exactly as the Treasury list states it. */
+  primaryName: string;
+  /** The listing's strong aliases, in the list's own spelling. Empty when none was confirmed. */
+  aliases: readonly string[];
+  /** The Treasury list's own split between a person and an organisation. */
+  entityType: "individual" | "entity";
+  /** The sanctions programs the listing falls under, such as `RUSSIA-EO14024`. Never empty. */
+  programs: readonly string[];
+  /** ISO 3166-1 alpha-2 where the list states a country, otherwise `null`. */
+  country: string | null;
+}>;
+
+export type CollectOfacSdnOk = Readonly<{
+  ok: true;
+  /** `tenant_application_signals.id`, matching `^sig_[A-Za-z0-9_-]{22}$`. */
+  signalId: string;
+  outcome: "match" | "no_match";
+  /**
+   * The matched listing on `match`, `null` on `no_match`. It is the frozen entry out of the
+   * snapshot, so a caller cannot rename a listing in place and change what a past reading appears
+   * to have said.
+   */
+  sdnEntry: SdnEntry | null;
+  collectedAt: Date;
+  expiresAt: Date;
+}>;
+
+export type CollectOfacSdnRefusalCode =
+  | "invalid_input"
+  | "application_not_found"
+  | "application_not_collecting"
+  | "already_active"
+  | "unavailable";
+
+export type CollectOfacSdnRefused = Readonly<{
+  ok: false;
+  code: CollectOfacSdnRefusalCode;
+}>;
+
+export type CollectOfacSdnResult = CollectOfacSdnOk | CollectOfacSdnRefused;
+
+export type OfacSdnCollector = Readonly<{
+  collect(tx: DatabaseTransaction, input: CollectOfacSdnInput): Promise<CollectOfacSdnResult>;
+}>;
