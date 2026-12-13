@@ -33,6 +33,11 @@ export {
   type RoleChangeProposalRow,
 } from "./role-change-proposals";
 export {
+  tenantApplicationSignals,
+  type NewTenantApplicationSignalRow,
+  type TenantApplicationSignalRow,
+} from "./tenant-application-signals";
+export {
   tenantApplications,
   type NewTenantApplicationRow,
   type TenantApplicationRow,
