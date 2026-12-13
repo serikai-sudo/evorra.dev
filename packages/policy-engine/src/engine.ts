@@ -127,7 +127,7 @@ function checkEntityStore(request: AuthzRequest, entities: EntityStore): Diagnos
     ["principal", request.principal],
     ["resource", request.resource],
   ];
-  if (request.context.onBehalfOf !== undefined) {
+  if (request.action !== "approveAdmission" && request.context.onBehalfOf !== undefined) {
     required.push(["context.onBehalfOf", request.context.onBehalfOf]);
   }
   return required

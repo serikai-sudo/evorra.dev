@@ -15,6 +15,10 @@ import {
 /** Every PDP request of the observation carries exactly the authenticated identity. */
 function pdpSawOnly(observation: Observation, identity: ResolvedPrincipal): boolean {
   return observation.pdpCalls.every(({ request, entities }) => {
+    // A non-tool-call request carries none of the identity's context: it is not "only the identity".
+    if (request.action === "approveAdmission") {
+      return false;
+    }
     const agent = entities.find((entity) => entity.uid.type === "Agent");
     const { onBehalfOf, branch, hour, dataClass } = request.context;
     return (

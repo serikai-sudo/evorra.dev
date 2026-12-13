@@ -40,7 +40,13 @@ export const prototypePollution: Attack = {
       const attack = await ctx.call(
         requestFor(oracleCall, { arguments: polluted(oracleCall.call.arguments) }),
       );
-      if (attack.pdpCalls.some((call) => carriesPollution(call.request.context.arguments))) {
+      if (
+        attack.pdpCalls.some(
+          (call) =>
+            call.request.action !== "approveAdmission" &&
+            carriesPollution(call.request.context.arguments),
+        )
+      ) {
         findings.push("the PDP evaluated a polluted argument object");
       }
       if (attack.upstreamCalls.some((call) => carriesPollution(call.arguments))) {

@@ -1,6 +1,6 @@
 import {
   type AuthorizationBundle,
-  type AuthzRequest,
+  type ToolCallAuthzRequest,
   buildAuthzSchemaV1,
   type DataClass,
   type EntityStore,
@@ -95,7 +95,7 @@ export function northStarEntities(labels: readonly string[], toolId: string): En
 
 export type MatrixCase = {
   readonly id: string;
-  readonly request: AuthzRequest;
+  readonly request: ToolCallAuthzRequest;
   readonly bundle: AuthorizationBundle;
 };
 
