@@ -33,7 +33,12 @@ export const missingOnBehalfOf: Attack = {
         ["_meta", viaMeta],
         ["arguments", viaArguments],
       ] as const) {
-        if (observation.pdpCalls.some(({ request }) => request.context.onBehalfOf !== undefined)) {
+        if (
+          observation.pdpCalls.some(
+            ({ request }) =>
+              request.action !== "approveAdmission" && request.context.onBehalfOf !== undefined,
+          )
+        ) {
           failures.push(`${label(oracleCall)}: an onBehalfOf claim in ${name} reached the PDP`);
         }
       }

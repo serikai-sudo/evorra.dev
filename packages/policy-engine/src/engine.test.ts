@@ -12,6 +12,7 @@ import type {
   DataResourceRef,
   EntityStore,
   PolicySet,
+  ToolCallAuthzRequest,
   ToolRef,
   UserRef,
 } from "./types";
@@ -106,7 +107,7 @@ const baseContext: AuthzContext = {
   arguments: {},
 };
 
-function transferRequest(context: Partial<AuthzContext> = {}): AuthzRequest {
+function transferRequest(context: Partial<AuthzContext> = {}): ToolCallAuthzRequest {
   return {
     principal: paymentsBot,
     action: "invokeTool",

@@ -5,6 +5,7 @@ import {
   createPolicyEngine,
   type PolicyEngine,
   type PolicySet,
+  type ToolCallAuthzRequest,
   type ValidationBundle,
 } from "@mcpshield/policy-engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -296,11 +297,19 @@ async function observe(harness: Harness, who: ResolvedPrincipal, call: Call): Pr
  * `evaluate` and never touches it after `authorize`, so the clone is exactly what the factory
  * handed to the PDP. What the worker makes of it is pep's parity matrix.
  */
-function recording(pdp: PolicyEngine, seen: AuthzRequest[]): PolicyEngine {
+/** The factory only ever builds tool-call requests: anything else reaching the PDP is a defect. */
+function toolCall(request: AuthzRequest): ToolCallAuthzRequest {
+  if (request.action === "approveAdmission") {
+    throw new Error("the factory sent a non-tool-call request to the PDP");
+  }
+  return request;
+}
+
+function recording(pdp: PolicyEngine, seen: ToolCallAuthzRequest[]): PolicyEngine {
   return {
     info: pdp.info,
     authorize: (request, bundle) => {
-      seen.push(structuredClone(request));
+      seen.push(structuredClone(toolCall(request)));
       return pdp.authorize(request, bundle);
     },
     validate: (bundle) => pdp.validate(bundle),
@@ -672,7 +681,7 @@ describe("hardened server: a Cedar worker crash mid-decision costs one deny, nev
 describe("hardened server: the request context the worker PDP judges comes from the resolver alone", () => {
   let probeWorld: World;
   let probeClient: TestClient;
-  const seen: AuthzRequest[] = [];
+  const seen: ToolCallAuthzRequest[] = [];
 
   beforeAll(async () => {
     const pdp = await createEnforcementPdp({

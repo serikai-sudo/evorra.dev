@@ -118,6 +118,17 @@ function toCedarAttrs(attrs: Entity["attrs"]): Record<string, CedarValueJson> {
   if ("server" in attrs) {
     return { server: attrs.server, sensitivity: attrs.sensitivity };
   }
+  if ("kzBvuOutcome" in attrs) {
+    return {
+      bin: attrs.bin,
+      country: attrs.country,
+      kzBvuOutcome: attrs.kzBvuOutcome,
+      ofacOutcome: attrs.ofacOutcome,
+    };
+  }
+  if ("deploymentId" in attrs) {
+    return { deploymentId: attrs.deploymentId };
+  }
   return { dataClass: attrs.dataClass, branch: attrs.branch };
 }
 
@@ -126,6 +137,9 @@ function toCedarEntity(entity: Entity): EntityJson {
 }
 
 function toCedarContext(request: AuthzRequest): Context {
+  if (request.action === "approveAdmission") {
+    return { snapshotDate: request.context.snapshotDate };
+  }
   const { onBehalfOf, branch, hour, dataClass } = request.context;
   const args: Record<string, CedarValueJson> = {};
   for (const [name, value] of Object.entries(request.context.arguments).sort(byKey)) {

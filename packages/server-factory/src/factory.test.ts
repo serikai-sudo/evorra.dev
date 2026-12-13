@@ -7,6 +7,7 @@ import type {
   AuthzRequest,
   PolicyEngine,
   PolicySet,
+  ToolCallAuthzRequest,
 } from "@mcpshield/policy-engine";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,14 @@ import type {
   UpstreamToolExecutor,
   UpstreamToolResult,
 } from "./types";
+
+/** The factory only ever builds tool-call requests: anything else reaching the PDP is a defect. */
+function toolCall(request: AuthzRequest): ToolCallAuthzRequest {
+  if (request.action === "approveAdmission") {
+    throw new Error("the factory sent a non-tool-call request to the PDP");
+  }
+  return request;
+}
 
 // --- Fixtures ------------------------------------------------------------------------------
 
@@ -131,7 +140,7 @@ type UpstreamInput = Parameters<UpstreamToolExecutor["execute"]>[0];
 
 type Fakes = {
   readonly log: string[];
-  readonly pdpCalls: { request: AuthzRequest; bundle: AuthorizationBundle }[];
+  readonly pdpCalls: { request: ToolCallAuthzRequest; bundle: AuthorizationBundle }[];
   readonly upstreamCalls: UpstreamInput[];
   readonly events: AuditEvent[];
   readonly contexts: unknown[];
@@ -201,7 +210,7 @@ function fakes(options: FakeOptions = {}): Fakes {
   const pdp: PolicyEngine = {
     info: { backend: "cedar", backendVersion: "fake", languageVersion: "fake" },
     authorize: (request, bundle) => {
-      pdpCalls.push({ request, bundle });
+      pdpCalls.push({ request: toolCall(request), bundle });
       const decision = decide(request);
       log.push(`pdp:${decision.decision}`);
       return decision;

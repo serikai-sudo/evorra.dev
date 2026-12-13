@@ -82,6 +82,39 @@ const agentRef = z.strictObject({ type: z.literal("Agent"), id: text });
 const userRef = z.strictObject({ type: z.literal("User"), id: text });
 const toolRef = z.strictObject({ type: z.literal("Tool"), id: text });
 const dataResourceRef = z.strictObject({ type: z.literal("DataResource"), id: text });
+/** Bidi controls and invisible characters: text that renders differently from what it does. */
+const INVISIBLE_OR_BIDI: readonly (readonly [number, number])[] = [
+  [0x061c, 0x061c],
+  [0x200b, 0x200f],
+  [0x202a, 0x202e],
+  [0x2060, 0x2069],
+  [0xfeff, 0xfeff],
+];
+
+/**
+ * No C0/C1 controls, bidi or invisible characters: the rule of policy-compiler and security-ir,
+ * copied because neither may be a dependency of the engine. Applied to the admission model only.
+ * Cedar compares these attributes byte for byte and accepts any of these characters, so a
+ * `bin` with a NUL or a `country` with U+202E reaches the policy, and the example policy, which
+ * reads only the two outcomes, would allow it (measured against the pinned Cedar build).
+ */
+function isAdmissionSafe(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+    if (INVISIBLE_OR_BIDI.some(([from, to]) => code >= from && code <= to)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const admissionText = text.refine(isAdmissionSafe);
+
+const applicationRef = z.strictObject({ type: z.literal("Application"), id: text });
+const platformRef = z.strictObject({ type: z.literal("Platform"), id: text });
 
 const argumentValue = z.union([
   z.string().max(LIMITS.maxStringLength),
@@ -109,6 +142,8 @@ const context = z.strictObject({
   arguments: argumentsRecord,
 });
 
+const admissionContext = z.strictObject({ snapshotDate: admissionText });
+
 export const authzRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({
     principal: agentRef,
@@ -122,6 +157,12 @@ export const authzRequestSchema = z.discriminatedUnion("action", [
     resource: dataResourceRef,
     context,
   }),
+  z.strictObject({
+    principal: applicationRef,
+    action: z.literal("approveAdmission"),
+    resource: platformRef,
+    context: admissionContext,
+  }),
 ]) satisfies z.ZodType<AuthzRequest>;
 
 const entity = z.union([
@@ -132,6 +173,16 @@ const entity = z.union([
     uid: dataResourceRef,
     attrs: z.strictObject({ dataClass: z.enum(DATA_CLASSES), branch: text }),
   }),
+  z.strictObject({
+    uid: applicationRef,
+    attrs: z.strictObject({
+      bin: admissionText,
+      country: admissionText,
+      kzBvuOutcome: admissionText,
+      ofacOutcome: admissionText,
+    }),
+  }),
+  z.strictObject({ uid: platformRef, attrs: z.strictObject({ deploymentId: admissionText }) }),
 ]);
 
 const policySet = z

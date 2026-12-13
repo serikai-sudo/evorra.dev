@@ -1,7 +1,8 @@
 /**
  * Public, engine-neutral contract of the evorra Policy Decision Point.
- * Mirrors the authorization model v1 (see schema-v1.ts). No Cedar types appear here:
- * consumers (policy-compiler, pep) depend only on these shapes.
+ * Mirrors the authorization models v1: tool-call (schema-v1.ts) and admission
+ * (admission-schema-v1.ts). No Cedar types appear here: consumers (policy-compiler, pep) depend
+ * only on these shapes.
  */
 
 // --- Entity references -------------------------------------------------------
@@ -10,7 +11,12 @@ export type AgentRef = { readonly type: "Agent"; readonly id: string };
 export type UserRef = { readonly type: "User"; readonly id: string };
 export type ToolRef = { readonly type: "Tool"; readonly id: string };
 export type DataResourceRef = { readonly type: "DataResource"; readonly id: string };
-export type EntityRef = AgentRef | UserRef | ToolRef | DataResourceRef;
+/** Tenant application under admission review: principal of `approveAdmission`. */
+export type ApplicationRef = { readonly type: "Application"; readonly id: string };
+/** The evorra deployment admitting the tenant: resource of `approveAdmission`. */
+export type PlatformRef = { readonly type: "Platform"; readonly id: string };
+export type EntityRef =
+  AgentRef | UserRef | ToolRef | DataResourceRef | ApplicationRef | PlatformRef;
 
 export type DataClass = "public" | "internal" | "pii" | "banking_secrecy";
 
@@ -40,7 +46,32 @@ export type DataResourceEntity = {
   readonly attrs: { readonly dataClass: DataClass; readonly branch: string };
 };
 
-export type Entity = AgentEntity | UserEntity | ToolEntity | DataResourceEntity;
+/**
+ * Outcome vocabulary of an admission signal collector. Documentation of the expected values: the
+ * entity attributes stay `string`, so an unknown outcome reaches the policy and is denied by it
+ * instead of failing the request.
+ */
+export type AdmissionOutcome = "match" | "no_match" | "inconclusive" | "error" | "unknown";
+
+/** Tenant application: principal of `approveAdmission` (admission model v1). */
+export type ApplicationEntity = {
+  readonly uid: ApplicationRef;
+  readonly attrs: {
+    readonly bin: string;
+    readonly country: string;
+    readonly kzBvuOutcome: string;
+    readonly ofacOutcome: string;
+  };
+};
+
+/** The admitting deployment: resource of `approveAdmission` (admission model v1). */
+export type PlatformEntity = {
+  readonly uid: PlatformRef;
+  readonly attrs: { readonly deploymentId: string };
+};
+
+export type Entity =
+  AgentEntity | UserEntity | ToolEntity | DataResourceEntity | ApplicationEntity | PlatformEntity;
 
 /** All entities known for one decision. UIDs must be unique. */
 export type EntityStore = readonly Entity[];
@@ -63,7 +94,8 @@ export type AuthzContext = {
 
 export type AuthzAction = "invokeTool" | "readData" | "writeData";
 
-export type AuthzRequest =
+/** Requests of the tool-call model v1 (the members `AuthzRequest` had before admission). */
+export type ToolCallAuthzRequest =
   | {
       readonly principal: AgentRef;
       readonly action: "invokeTool";
@@ -76,6 +108,26 @@ export type AuthzRequest =
       readonly resource: DataResourceRef;
       readonly context: AuthzContext;
     };
+
+/** Context of the admission model v1 (`AdmissionContext` in admission-schema-v1.ts). */
+export type AdmissionAuthzContext = { readonly snapshotDate: string };
+
+/**
+ * Action of the admission model v1. Kept out of `AuthzAction` on purpose: that union is the action
+ * vocabulary of the tool-call model, which policy-compiler mirrors exhaustively, and the compiler
+ * must never propose an admission rule.
+ */
+export type AdmissionAction = "approveAdmission";
+
+export type AdmissionAuthzRequest = {
+  readonly principal: ApplicationRef;
+  readonly action: AdmissionAction;
+  readonly resource: PlatformRef;
+  readonly context: AdmissionAuthzContext;
+};
+
+/** Every request the engine judges: tool-call model v1 or admission model v1. */
+export type AuthzRequest = ToolCallAuthzRequest | AdmissionAuthzRequest;
 
 // --- Bundles -----------------------------------------------------------------
 
