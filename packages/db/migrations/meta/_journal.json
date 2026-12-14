@@ -99,6 +99,13 @@
       "when": 1797079962116,
       "tag": "0013_tenant_application_signals",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797263590527,
+      "tag": "0014_admission_role",
+      "breakpoints": true
     }
   ]
 }

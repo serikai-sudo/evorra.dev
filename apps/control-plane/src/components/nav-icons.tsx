@@ -1,14 +1,22 @@
 import type { JSX, ReactNode } from "react";
 
 /**
- * The eight navigation icons, drawn inline. No icon font and no icon package: an air-gapped
- * install cannot fetch one, and eight shapes are cheaper to keep here than a dependency.
+ * The nine navigation icons, drawn inline. No icon font and no icon package: an air-gapped
+ * install cannot fetch one, and nine shapes are cheaper to keep here than a dependency.
  *
  * Stroke is `currentColor`, so an item takes the color of its own state.
  */
 
 export type NavIconName =
-  "policies" | "servers" | "evidence" | "agents" | "governance" | "team" | "activity" | "docs";
+  | "policies"
+  | "servers"
+  | "evidence"
+  | "agents"
+  | "governance"
+  | "team"
+  | "admissions"
+  | "activity"
+  | "docs";
 
 function Svg({ children }: { readonly children: ReactNode }): JSX.Element {
   return (
@@ -69,6 +77,14 @@ const SHAPES: Readonly<Record<NavIconName, ReactNode>> = {
       <circle cx="9" cy="8" r="3.2" />
       <path d="M3 19.5a6 6 0 0 1 12 0" />
       <path d="M16 5.5a3.2 3.2 0 0 1 0 6M17.5 19.5a6 6 0 0 0-2-4.4" />
+    </>
+  ),
+  // A building with a door: a company asking to come in.
+  admissions: (
+    <>
+      <path d="M4 20.5V7l8-3.5L20 7v13.5" />
+      <path d="M2.5 20.5h19" />
+      <path d="M10 20.5v-5h4v5M8 9.5h.01M12 9.5h.01M16 9.5h.01" />
     </>
   ),
   // A pulse: what happened, in order.

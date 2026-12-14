@@ -20,6 +20,11 @@ export type DatabaseTransaction = Parameters<Parameters<Database["transaction"]>
 export type DatabaseHandle = {
   readonly db: Database;
   readonly identity: Database;
+  /**
+   * Admission decisions (0014): every transaction runs as `evorra_admission`, which reaches the
+   * tenant application register and its signals and nothing a tenant or the sign-in path owns.
+   */
+  readonly admission: Database;
   readonly close: () => Promise<void>;
   readonly forWorkspace: (workspaceId: string) => Database;
 };
@@ -39,6 +44,7 @@ export function createDatabase(databaseUrl: string, workspaceId?: string): Datab
   return {
     db: workspaceId === undefined ? platform : forWorkspace(workspaceId),
     identity: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_identity"),
+    admission: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_admission"),
     forWorkspace,
     close: () => pool.end(),
   };

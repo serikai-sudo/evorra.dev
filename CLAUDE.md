@@ -1204,6 +1204,74 @@ claim-пути» не тронут.
   - матрица в payload рендера — около 2 КБ текста на страницу; rect-ы считаются в браузере чистой
     функцией без импортов, то есть экономия не в вычислении, а в том, что энкодера в бандле нет.
 
+### admissions: экран `/admissions` (шаг 3c-ui, миграция `0014`)
+
+Конвейер 3b (два коллектора → оркестратор → Cedar) был смёрджен, но его результат никто не видел, и
+`deferred`-заявку нечем было закрыть. Шаг даёт экран очереди заявок `tenant_applications` с пятью
+вкладками, повторный прогон оркестратора и ручное решение `manual_approve`/`manual_decline`.
+`packages/admission` и `packages/policy-engine` не тронуты; audit-событий, подписанного evidence,
+four-eyes и provisioning шаг не добавляет.
+
+- **Доступ — роль плюс список, а не роль.** `tenant_applications` — платформенная таблица, а
+  `admin` есть у админа каждого арендатора, поэтому одна роль давала бы cross-tenant чтение и
+  решение. Экран и re-run: роль ≥ `operator` **и** адрес в `EVORRA_ORGANIZATION_REVIEWERS` (тот же
+  список, что у review заявок организаций, `configuredReviewer`); ручное решение — дополнительно
+  `admin`. Пустой/незаданный список → 403 всем (fail closed), пустой адрес не бывает в списке.
+  Три слоя: пункт `Admissions` в NAV отсутствует в HTML, страница зовёт `forbidden()` до любого
+  лоадера (свой `forbidden.tsx`: «Admissions reviewers only»), **каждый** action проверяет сам.
+- **Миграция `0014`, NOLOGIN-роль `evorra_admission`.** Ни `evorra_workspace`, ни `evorra_identity`
+  до заявок не дотягиваются. Права минимальны и проверены живым SQL: `SELECT` + `UPDATE (state,
+decision_outcome, decided_at)` на `tenant_applications`, `SELECT, INSERT` на сигналах,
+  `SELECT (sub, active, mfa_required, roles)` на `operator_accounts` + политика RLS
+  `admission_reviewer`. Отказано: `password_hash`, `totp_secret`, `provisioned_workspace_id`,
+  правка идентифицирующих колонок, UPDATE сигналов, `workspaces`, `audit_events`. DELETE сигнала
+  молча съедает append-only rule. `createDatabase` отдаёт хэндл `admission`
+  (`SET LOCAL ROLE evorra_admission`), control-plane — `admissionDatabase(url)` на том же пуле.
+- **Writer `recordManualDecision`** (`lib/admissions.ts`): гейт актора (admin + список) до любой
+  записи → zod (`note` 1..1024 + `isSafeText`) → часы → SERIALIZABLE-транзакция: перечитать
+  аккаунт (`active`, `mfa_required`, `admin`; без `FOR SHARE` — у роли нет UPDATE на таблицу,
+  а Postgres требует его для блокировки) → `SELECT … FOR UPDATE` заявки → `UPDATE … WHERE id AND
+state='collecting' RETURNING`, rowcount ≠ 1 → `PostWriteRefusal` и откат. Коды `forbidden |
+invalid_input | not_found | not_collecting | already_decided | unavailable`. Заметка в БД не
+  хранится (колонки нет): одна stderr-строка **после** commit, `note` обрезан до 256. Ошибка БД →
+  только SQLSTATE.
+- **PDP-вкладка пересчитывает, а не показывает сохранённое**: оркестратор хранит исход, а не ответ
+  движка. Вкладка зовёт настоящий `createPolicyEngine()` (один на процесс, `processState`; провал
+  загрузки забывается) над свежими активными сигналами обоих видов и говорит об этом словами; без
+  полного набора свежих сигналов решения нет. `routingOf` — копия `mapPdpToOutcome` (не экспортирован
+  из пакета), закреплена таблицей 25 пар исходов на настоящем Cedar против оригинала из исходника.
+- **Очередь**: фильтры `all | deferred | collecting | approved` (deferred = `collecting` с
+  несуперсиднутыми сигналами), поиск ILIKE с экранированием `%`/`_` по заявителю, BIN, названию,
+  slug; лимит 100, открытые первыми, затем `created_at DESC`. Выбор и вкладка — в query
+  (`?id=&tab=&filter=&q=`), очередь и вкладки — серверные ссылки; клиентский только
+  `admission-actions.tsx`. `MCPSHIELD_ADMISSION_PLATFORM_ID` (slug, по умолчанию `evorra`; заданный
+  невалидный → pipeline не запускается).
+- **Две находки собственных проверок.** (1) Счётчик сигналов в подзапросе: внутри однотабличного
+  select drizzle рендерит `${tenantApplications.id}` как голый `"id"`, и `s.application_id = "id"`
+  сравнивал с id самого сигнала — очередь показывала `Collecting` у заявки с сигналами (найдено
+  скриншотом, закреплено hosted-db e2e по фильтрам). (2) Кнопка `Approve` (type=button) и кнопка
+  подтверждения (type=submit) были одним DOM-элементом для React: тип менялся внутри клика, и
+  activation behaviour отправлял форму с первого нажатия. Разные `key`.
+- **Тесты (+91 unit в control-plane, всего 884; db +6; e2e гейт +3; hosted-db +3, всего 28).**
+  `admissions.test.ts` (41) — фейк drizzle с упорядоченным логом, точный `.set`, лок только на
+  заявке, 8 отказов `forbidden` до БД, 4 по состоянию аккаунта, 10 `invalid_input`, 4 состояния
+  заявки, rowcount 0 → rollback, SQLSTATE, часы, пины исходника (нет audit/evidence);
+  `admissions-view.test.ts` (42) — 25 пар на Cedar, атрибуты из свежих сигналов, очередь, адрес,
+  копирайт; `admissions/actions.test.ts` (6); `backend.test.ts` (+2); `admission-role.test.ts` (6).
+  E2E: reviewer → 403; admin без списка (гейт) → 403 и нет пункта; hosted-db — admin в списке
+  видит очередь, re-run → `deferred` с двумя `no_match`, PDP `deny`/`incomplete_signals`, ручное
+  одобрение в два нажатия → `decided/manual_approve`, цепочка валидна и не получила admission-записей;
+  Kaspi → `auto_approve`; operator вне списка → 403.
+- **Мутационные пробы** (9, все красные): снятие проверки `admin`/`mfa_required` под локом, rowcount
+  guard, проверки `state`, роли актора, пустого адреса, `admissionAdmin` в action, двух веток
+  `routingOf`.
+- **Ограничения 3c-ui:** решения не пишутся в audit-цепочку (типа `admission_events` нет; вкладка
+  Audit — заглушка); ручное решение принимает один админ, four-eyes нет; заметка живёт только в
+  stderr; провиженинг workspace после approve — отдельный шаг; Export evidence — disabled; аккаунт
+  актора перечитывается без блокировки строки (окно деактивации внутри транзакции); список
+  ревьюеров — env процесса, без аудита изменений; PDP-вкладка показывает ответ движка на момент
+  просмотра, не на момент решения; e2e-гейт без БД доказывает только отказ, полный путь — hosted-db.
+
 ### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
 
 Фундамент под A1b (runtime), A1c (inbox/outbox) и A1d (экраны): операционного состояния в схеме не

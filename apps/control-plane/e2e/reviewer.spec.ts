@@ -16,7 +16,7 @@ test("the navigation offers no screen that changes anything", async ({ page }) =
   }
   // Missing from the HTML, not disabled in it: a disabled item still tells a reviewer that a
   // governance screen exists, and is one devtools edit away from being pressed.
-  for (const label of ["Agents", "Governance", "Team"]) {
+  for (const label of ["Agents", "Governance", "Team", "Admissions"]) {
     await expect(nav.getByRole("link", { name: label, exact: true })).toHaveCount(0);
   }
   await expect(page.getByText("reviewer", { exact: true })).toBeVisible();
@@ -96,4 +96,17 @@ test("the report can be read, but not produced", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Report for your regulator" }),
   ).toBeVisible();
   await expect(page.getByTestId("build-passport")).toHaveCount(0);
+});
+
+test("the admissions screen is not reachable by its URL either", async ({ page }) => {
+  // Operator and a place on the reviewer list, and a reviewer has neither. The boundary says what
+  // it wants, and nothing of the register comes through it.
+  const response = await page.goto("/admissions");
+  expect(response?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Admissions reviewers only" }),
+  ).toBeVisible();
+  for (const id of ["admissions-queue", "admission-detail", "run-orchestrate", "manual-approve"]) {
+    await expect(page.getByTestId(id), id).toHaveCount(0);
+  }
 });

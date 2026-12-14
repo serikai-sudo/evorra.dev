@@ -192,3 +192,22 @@ export function readInviteTtlMs(source: EnvSource): OptionalConfig<number> {
   const parsed = inviteTtlField.safeParse(raw);
   return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
 }
+
+/** The shape `workspaces.id` and every slug of this deployment take. */
+const PLATFORM_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * `MCPSHIELD_ADMISSION_PLATFORM_ID`: the `Platform` resource an admission decision is about, and
+ * its `deploymentId`. One per deployment.
+ *
+ * `evorra` when unset, because a single deployment needs no name for itself. Set but unreadable is
+ * `invalid`, not the default: a deployment that meant to name itself and mistyped it must not decide
+ * admissions as somebody else.
+ */
+export function readAdmissionPlatformId(source: EnvSource): OptionalConfig<string> {
+  const raw = nonEmpty(source["MCPSHIELD_ADMISSION_PLATFORM_ID"]);
+  if (raw === undefined) {
+    return { kind: "present", value: "evorra" };
+  }
+  return PLATFORM_ID.test(raw) ? { kind: "present", value: raw } : { kind: "invalid" };
+}

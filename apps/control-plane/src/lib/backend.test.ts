@@ -499,3 +499,42 @@ describe("who may change a policy", () => {
     expect(loaded).toEqual({ source: "live", data: { operators: [], unreadable: 0 } });
   });
 });
+
+describe("the admission register", () => {
+  const APP = "app_AAAAAAAAAAAAAAAAAAAAAA";
+
+  it("never answers from a fixture", async () => {
+    const demo = createBackend({ database: { kind: "absent" } });
+    await expect(demo.admissions("all")).resolves.toEqual(NOT_CONFIGURED);
+    await expect(demo.admission(APP)).resolves.toEqual(NOT_CONFIGURED);
+    await expect(demo.admissionSignals(APP)).resolves.toEqual(NOT_CONFIGURED);
+    const broken = createBackend({ database: { kind: "invalid" } });
+    await expect(broken.admissions("deferred")).resolves.toEqual(MISCONFIGURED);
+    await expect(broken.admission(APP)).resolves.toEqual(MISCONFIGURED);
+    await expect(broken.admissionSignals(APP)).resolves.toEqual(MISCONFIGURED);
+  });
+
+  it("passes the filter and the search through, and says when the read failed", async () => {
+    const seen: unknown[] = [];
+    const backend = createBackend({
+      database: DATABASE,
+      readAdmissions: (_url, filter, search) => {
+        seen.push([filter, search]);
+        return Promise.resolve([]);
+      },
+      readAdmission: () => Promise.resolve(undefined),
+      readAdmissionSignals: () => Promise.reject(new Error("down")),
+    });
+    await expect(backend.admissions("approved", "Kaspi")).resolves.toEqual({
+      source: "live",
+      data: [],
+    });
+    expect(seen).toEqual([["approved", "Kaspi"]]);
+    // No such application is an answer, not a failure.
+    await expect(backend.admission(APP)).resolves.toEqual({ source: "live", data: undefined });
+    await expect(backend.admissionSignals(APP)).resolves.toEqual({
+      source: "unavailable",
+      reason: "did_not_answer",
+    });
+  });
+});
