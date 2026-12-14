@@ -1,4 +1,5 @@
-import type { DatabaseTransaction } from "@mcpshield/db";
+import type { Database, DatabaseTransaction } from "@mcpshield/db";
+import type { PolicyEngine } from "@mcpshield/policy-engine";
 
 /**
  * The contract of an admission signal collector.
@@ -159,4 +160,68 @@ export type CollectOfacSdnResult = CollectOfacSdnOk | CollectOfacSdnRefused;
 
 export type OfacSdnCollector = Readonly<{
   collect(tx: DatabaseTransaction, input: CollectOfacSdnInput): Promise<CollectOfacSdnResult>;
+}>;
+
+/**
+ * The admission orchestrator: one call, one application, one decision or none.
+ *
+ * It runs both collectors inside one serializable transaction, hands their outcomes to the admission
+ * PDP, and moves the application to `decided` only when the PDP allowed it or the sanctions screening
+ * found a positive match. Everything else leaves the application `collecting` for an operator: an
+ * automatic refusal needs positive evidence, and "not in the bank register" is not evidence of
+ * anything wrong.
+ */
+export type OrchestratorConfig = Readonly<{
+  clock: Clock;
+  /** Mints the `sig_` id of every reading either collector records in a run. */
+  idSource: IdSource;
+  /** Applied to both collectors; a lifetime per kind is separate work. */
+  signalTtlMs: number;
+  /** An engine already awaited. Pure and synchronous: the orchestrator never waits on it. */
+  policyEngine: PolicyEngine;
+  /** `AdmissionAuthzRequest.resource.id` and the platform's `deploymentId`. One per deployment. */
+  platformId: string;
+  /** The admission policy set, by id. In the MVP, `{ "admission-example": ADMISSION_EXAMPLE_POLICY }`. */
+  policies: Readonly<Record<string, string>>;
+}>;
+
+export type OrchestrateInput = Readonly<{
+  /** `tenant_applications.id`, which must match `^app_[A-Za-z0-9_-]{22}$`. */
+  applicationId: string;
+}>;
+
+export type SignalSummary = Readonly<{
+  kind: "kz_bvu_registry" | "ofac_sdn";
+  outcome: "match" | "no_match" | "inconclusive" | "error" | "not_collected";
+  /** `null` exactly when `outcome` is `not_collected`. */
+  signalId: string | null;
+}>;
+
+export type OrchestrateDecided = Readonly<{
+  kind: "decided";
+  applicationId: string;
+  outcome: "auto_approve" | "auto_decline";
+  decidedAt: Date;
+  /** The sorted policy ids the PDP named. Empty on a deny no policy matched. */
+  pdpReasons: readonly string[];
+  signals: readonly SignalSummary[];
+}>;
+
+export type OrchestrateDeferred = Readonly<{
+  kind: "deferred";
+  applicationId: string;
+  reason: "incomplete_signals" | "collector_unavailable" | "pdp_error" | "non_kz_identifier";
+  signals: readonly SignalSummary[];
+}>;
+
+export type OrchestrateRefused = Readonly<{
+  kind: "refused";
+  code: "invalid_input" | "application_not_found" | "application_not_collecting" | "unavailable";
+}>;
+
+export type OrchestrateResult = OrchestrateDecided | OrchestrateDeferred | OrchestrateRefused;
+
+export type AdmissionOrchestrator = Readonly<{
+  /** Opens its own transaction on `db`. Never throws. */
+  orchestrate(db: Database, input: OrchestrateInput): Promise<OrchestrateResult>;
 }>;
