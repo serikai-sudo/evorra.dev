@@ -14,14 +14,22 @@ import {
   policyVersions,
   roleChangeProposals,
   slugSchema,
+  tenantApplications,
+  tenantApplicationSignals,
   type Database,
   type DatabaseHandle,
 } from "@mcpshield/db";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 
 import { readDatabaseConfig, type OptionalConfig } from "@/env";
 
 import { readActivity, type ActivityRead, type EventRow } from "./activity";
+import type {
+  AdmissionFilter,
+  AdmissionRow,
+  AdmissionSummaryRow,
+  SignalRow,
+} from "./admissions-view";
 import { AGENT_TABLE_NAMES, type AgentTableCounts } from "./agents-view";
 import { readDecisions as groupDecisions, type AuditRow, type DecisionsRead } from "./decisions";
 import { getEvidenceKeys } from "./evidence-keys";
@@ -139,6 +147,10 @@ const ACCOUNT_EVENTS_LIMIT = 25;
  * subject, so this is a ceiling on living admins-in-waiting, not on history.
  */
 const PROPOSALS_LIMIT = 100;
+/** The applications one queue shows; the register grows without bound. */
+export const ADMISSIONS_LIMIT = 100;
+/** Readings about one application: two kinds, re-collected at most every thirty days. */
+const ADMISSION_SIGNALS_LIMIT = 100;
 const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_DEADLINE_MS = 35_000;
 
@@ -458,6 +470,149 @@ async function readPendingInvites(db: Database): Promise<readonly PendingInviteR
   );
 }
 
+/** Readings not superseded, fresh or not: whether the orchestrator has run on an application. */
+// Qualified by hand: inside a single-table select drizzle renders a column without its table, and
+// `s.application_id = "id"` would then compare against the signal's own id and count nothing.
+const liveSignalCount = sql<number>`(select count(*)::int from tenant_application_signals s
+  where s.application_id = "tenant_applications"."id" and s.superseded_at is null)`;
+
+/** `%` and `_` are pattern characters to ILIKE; the search box means them literally. */
+function containsPattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+function admissionFilter(filter: AdmissionFilter): SQL | undefined {
+  switch (filter) {
+    case "deferred":
+      return and(eq(tenantApplications.state, "collecting"), sql`${liveSignalCount} > 0`);
+    case "collecting":
+      return and(
+        inArray(tenantApplications.state, ["submitted", "collecting"]),
+        sql`${liveSignalCount} = 0`,
+      );
+    case "approved":
+      return inArray(tenantApplications.decisionOutcome, ["auto_approve", "manual_approve"]);
+    case "all":
+      return undefined;
+  }
+}
+
+/**
+ * The queue: open applications first — they are the ones somebody has to act on — then newest.
+ * `id` breaks the tie, because `created_at` is truncated to the millisecond.
+ */
+async function readAdmissions(
+  db: Database,
+  filter: AdmissionFilter,
+  search: string | undefined,
+): Promise<readonly AdmissionSummaryRow[]> {
+  return db.transaction(
+    async (tx) => {
+      // A constant, not input: SET takes no bind parameters.
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      const pattern = search === undefined ? undefined : containsPattern(search);
+      return tx
+        .select({
+          id: tenantApplications.id,
+          applicantSub: tenantApplications.applicantSub,
+          orgLegalName: tenantApplications.orgLegalName,
+          orgIdentifierType: tenantApplications.orgIdentifierType,
+          orgIdentifierValue: tenantApplications.orgIdentifierValue,
+          state: tenantApplications.state,
+          decisionOutcome: tenantApplications.decisionOutcome,
+          createdAt: tenantApplications.createdAt,
+          liveSignals: liveSignalCount,
+        })
+        .from(tenantApplications)
+        .where(
+          and(
+            admissionFilter(filter),
+            pattern === undefined
+              ? undefined
+              : or(
+                  ilike(tenantApplications.applicantSub, pattern),
+                  ilike(tenantApplications.orgLegalName, pattern),
+                  ilike(tenantApplications.orgIdentifierValue, pattern),
+                  ilike(tenantApplications.requestedWorkspaceSlug, pattern),
+                ),
+          ),
+        )
+        .orderBy(
+          sql`case when ${tenantApplications.state} in ('submitted', 'collecting') then 0 else 1 end`,
+          desc(tenantApplications.createdAt),
+          asc(tenantApplications.id),
+        )
+        .limit(ADMISSIONS_LIMIT);
+    },
+    { accessMode: "read only" },
+  );
+}
+
+async function readAdmission(
+  db: Database,
+  applicationId: string,
+): Promise<AdmissionRow | undefined> {
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      const rows = await tx
+        .select({
+          id: tenantApplications.id,
+          applicantSub: tenantApplications.applicantSub,
+          orgLegalName: tenantApplications.orgLegalName,
+          orgCountry: tenantApplications.orgCountry,
+          orgIdentifierType: tenantApplications.orgIdentifierType,
+          orgIdentifierValue: tenantApplications.orgIdentifierValue,
+          requestedWorkspaceSlug: tenantApplications.requestedWorkspaceSlug,
+          state: tenantApplications.state,
+          decisionOutcome: tenantApplications.decisionOutcome,
+          decidedAt: tenantApplications.decidedAt,
+          provisionedWorkspaceId: tenantApplications.provisionedWorkspaceId,
+          createdAt: tenantApplications.createdAt,
+          expiresAt: tenantApplications.expiresAt,
+        })
+        .from(tenantApplications)
+        .where(eq(tenantApplications.id, applicationId))
+        .limit(1);
+      return rows[0];
+    },
+    { accessMode: "read only" },
+  );
+}
+
+async function readAdmissionSignals(
+  db: Database,
+  applicationId: string,
+): Promise<readonly SignalRow[]> {
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(
+        sql.raw(`SET LOCAL statement_timeout = ${String(POLICIES_STATEMENT_TIMEOUT_MS)}`),
+      );
+      return tx
+        .select({
+          id: tenantApplicationSignals.id,
+          signalKind: tenantApplicationSignals.signalKind,
+          outcome: tenantApplicationSignals.outcome,
+          payload: tenantApplicationSignals.payload,
+          source: tenantApplicationSignals.source,
+          collectedAt: tenantApplicationSignals.collectedAt,
+          expiresAt: tenantApplicationSignals.expiresAt,
+          supersededAt: tenantApplicationSignals.supersededAt,
+        })
+        .from(tenantApplicationSignals)
+        .where(eq(tenantApplicationSignals.applicationId, applicationId))
+        .orderBy(desc(tenantApplicationSignals.collectedAt), asc(tenantApplicationSignals.id))
+        .limit(ADMISSION_SIGNALS_LIMIT);
+    },
+    { accessMode: "read only" },
+  );
+}
+
 /**
  * The role changes waiting for a second admin, oldest first.
  *
@@ -623,6 +778,19 @@ export function sharedDatabase(databaseUrl: string, workspaceId?: string): Datab
   return workspaceId === undefined ? handle.identity : handle.forWorkspace(workspaceId);
 }
 
+/**
+ * The admissions handle (0014): every transaction runs as `evorra_admission`, the one role that
+ * reaches the tenant application register. Same pool as `sharedDatabase`.
+ */
+export function admissionDatabase(databaseUrl: string): Database {
+  let handle = pools.get(databaseUrl);
+  if (!handle) {
+    handle = createDatabase(databaseUrl);
+    pools.set(databaseUrl, handle);
+  }
+  return handle.admission;
+}
+
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
   const db = sharedDatabase(databaseUrl, currentWorkspace());
@@ -649,6 +817,19 @@ export type BackendDeps = {
     limit: number,
     before: number | undefined,
   ) => Promise<readonly AccountEventRow[]>;
+  readonly readAdmissions?: (
+    databaseUrl: string,
+    filter: AdmissionFilter,
+    search: string | undefined,
+  ) => Promise<readonly AdmissionSummaryRow[]>;
+  readonly readAdmission?: (
+    databaseUrl: string,
+    applicationId: string,
+  ) => Promise<AdmissionRow | undefined>;
+  readonly readAdmissionSignals?: (
+    databaseUrl: string,
+    applicationId: string,
+  ) => Promise<readonly SignalRow[]>;
   /**
    * Epoch milliseconds, for the one read whose shape depends on the time: whether an invitation
    * has lapsed is a comparison, and a comparison a test cannot fix is a test that passes for a day.
@@ -712,6 +893,19 @@ export type Backend = {
   checkpointHead(): Promise<Sourced<CheckpointHead>>;
   /** A row count for each of the eight agent tables; `unavailable`, never zeros, with no database. */
   agentTables(): Promise<Sourced<AgentTableCounts>>;
+  /**
+   * The tenant application register, open ones first, then newest. No fixture: a sample company
+   * waiting for admission would be a sample button to press. Read as `evorra_admission`; the
+   * screen that calls this is the one that decides who may.
+   */
+  admissions(
+    filter: AdmissionFilter,
+    search?: string,
+  ): Promise<Sourced<readonly AdmissionSummaryRow[]>>;
+  /** One application; `live` with `undefined` is "no such application". */
+  admission(applicationId: string): Promise<Sourced<AdmissionRow | undefined>>;
+  /** Every reading recorded about one application, newest first, superseded ones included. */
+  admissionSignals(applicationId: string): Promise<Sourced<readonly SignalRow[]>>;
 };
 
 export function createBackend(deps: BackendDeps): Backend {
@@ -947,6 +1141,58 @@ export function createBackend(deps: BackendDeps): Backend {
           POLICIES_DEADLINE_MS,
         );
         return { source: "live", data: counts };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    admissions: async (filter, search) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readAdmissions ??
+          ((url: string, which: AdmissionFilter, q: string | undefined) =>
+            readAdmissions(admissionDatabase(url), which, q));
+        const rows = await withDeadline(
+          read(deps.database.value, filter, search),
+          POLICIES_DEADLINE_MS,
+        );
+        return { source: "live", data: rows };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    admission: async (applicationId) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readAdmission ??
+          ((url: string, id: string) => readAdmission(admissionDatabase(url), id));
+        const row = await withDeadline(
+          read(deps.database.value, applicationId),
+          POLICIES_DEADLINE_MS,
+        );
+        return { source: "live", data: row };
+      } catch {
+        return DID_NOT_ANSWER;
+      }
+    },
+    admissionSignals: async (applicationId) => {
+      if (deps.database.kind !== "present") {
+        return unavailableFor(deps.database);
+      }
+      try {
+        const read =
+          deps.readAdmissionSignals ??
+          ((url: string, id: string) => readAdmissionSignals(admissionDatabase(url), id));
+        const rows = await withDeadline(
+          read(deps.database.value, applicationId),
+          POLICIES_DEADLINE_MS,
+        );
+        return { source: "live", data: rows };
       } catch {
         return DID_NOT_ANSWER;
       }

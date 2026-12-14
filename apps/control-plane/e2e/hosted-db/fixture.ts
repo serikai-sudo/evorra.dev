@@ -6,6 +6,8 @@ import {
   operatorMemberships,
   workspaces,
   roleChangeProposals,
+  tenantApplications,
+  tenantApplicationSignals,
   type Database,
 } from "@mcpshield/db";
 import { hashPassword, wrapTotpSecret } from "@mcpshield/identity";
@@ -286,4 +288,70 @@ export async function grantSecondWorkspace(sub: string) {
       .insert(operatorMemberships)
       .values({ workspaceId: "second", sub, roles: ["reviewer"] });
   });
+}
+
+/** A company the bank register does not know: the orchestrator can only defer it to a person. */
+export const DEFERRED_APPLICATION = "app_e2eDeferredAAAAAAAAAAA";
+/** Kaspi's BIN and a name the sanctions snapshot does not hold: the policy approves it. */
+export const APPROVABLE_APPLICATION = "app_e2eApprovableAAAAAAAAA";
+
+/**
+ * Two applications waiting in `collecting`, inserted as the owner the way a submission path will.
+ * `expires_at` is whole milliseconds, which the CHECK of 0009 asks for.
+ */
+export async function seedApplications(): Promise<void> {
+  const expiresAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 7 * 86_400_000);
+  await withRegister(async (db) => {
+    await db.insert(tenantApplications).values([
+      {
+        id: DEFERRED_APPLICATION,
+        applicantSub: "founder@unknown-co.example",
+        orgLegalName: "Unknown Trading LLP",
+        orgCountry: "KZ",
+        orgIdentifierType: "kz_bin",
+        orgIdentifierValue: "123456789012",
+        requestedWorkspaceSlug: "unknown-trading",
+        state: "collecting",
+        expiresAt,
+      },
+      {
+        id: APPROVABLE_APPLICATION,
+        applicantSub: "it@kaspi-e2e.example",
+        orgLegalName: "Kaspi Bank",
+        orgCountry: "KZ",
+        orgIdentifierType: "kz_bin",
+        orgIdentifierValue: "971240001315",
+        requestedWorkspaceSlug: "kaspi-e2e",
+        state: "collecting",
+        expiresAt,
+      },
+    ]);
+  });
+}
+
+export async function applicationRow(id: string) {
+  return withRegister(async (db) => {
+    const [row] = await db
+      .select({
+        state: tenantApplications.state,
+        decisionOutcome: tenantApplications.decisionOutcome,
+        decidedAt: tenantApplications.decidedAt,
+      })
+      .from(tenantApplications)
+      .where(eq(tenantApplications.id, id));
+    return row;
+  });
+}
+
+export async function applicationSignals(id: string) {
+  return withRegister(async (db) =>
+    db
+      .select({
+        kind: tenantApplicationSignals.signalKind,
+        outcome: tenantApplicationSignals.outcome,
+      })
+      .from(tenantApplicationSignals)
+      .where(eq(tenantApplicationSignals.applicationId, id))
+      .orderBy(asc(tenantApplicationSignals.signalKind)),
+  );
 }

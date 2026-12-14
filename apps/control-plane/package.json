@@ -21,6 +21,7 @@
     "@fontsource/inter": "catalog:",
     "@fontsource/jetbrains-mono": "catalog:",
     "@fontsource/space-grotesk": "catalog:",
+    "@mcpshield/admission": "workspace:*",
     "@mcpshield/audit": "workspace:*",
     "@mcpshield/config": "workspace:*",
     "@mcpshield/db": "workspace:*",

@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Workspace packages ship TypeScript source (step 0); Next compiles them.
   transpilePackages: [
+    "@mcpshield/admission",
     "@mcpshield/audit",
     "@mcpshield/config",
     "@mcpshield/db",

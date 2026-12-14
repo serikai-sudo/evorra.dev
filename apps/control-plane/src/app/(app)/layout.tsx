@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 
 import { AppShell, type NavEntry, type ShellOperator } from "@/components/app-shell";
+import { isAdmissionReviewer, reviewerAllowlist } from "@/lib/admissions";
 import { hasRole, readOperatorIdentity, readSession } from "@/lib/session";
 import type { OperatorRoleName } from "@mcpshield/ui/components/role-chip";
 
@@ -28,6 +29,8 @@ const NAV: readonly (NavEntry & { readonly needs: OperatorRoleName })[] = [
   // Admin, not operator: everything on it changes who can sign in, so there is no in-page role
   // branch anywhere on that screen — an item that is not here is not in the HTML.
   { id: "team", label: "Team", href: "/team", needs: "admin" },
+  // Operator, and on top of the role a place on the admissions reviewer list: see below.
+  { id: "admissions", label: "Admissions", href: "/admissions", needs: "operator" },
   { id: "activity", label: "Activity", href: "/activity", needs: "reviewer" },
   { id: "docs", label: "Docs", href: "/docs", needs: "reviewer" },
 ];
@@ -42,7 +45,12 @@ export default async function AppLayout({
   }
   const session = state.session;
 
-  const nav = NAV.filter((item) => hasRole(session, item.needs)).map(({ id, label, href }) => ({
+  // The admission register belongs to the platform, not to a workspace, so a workspace role is not
+  // enough to be shown it: every tenant's own admin holds `admin`. The page asks the same question.
+  const admissions = isAdmissionReviewer(session, reviewerAllowlist());
+  const nav = NAV.filter(
+    (item) => hasRole(session, item.needs) && (item.id !== "admissions" || admissions),
+  ).map(({ id, label, href }) => ({
     id,
     label,
     href,
