@@ -1272,6 +1272,78 @@ invalid_input | not_found | not_collecting | already_decided | unavailable`. З�
   ревьюеров — env процесса, без аудита изменений; PDP-вкладка показывает ответ движка на момент
   просмотра, не на момент решения; e2e-гейт без БД доказывает только отказ, полный путь — hosted-db.
 
+### admissions: ручной provisioning workspace (миграция `0015`)
+
+`provisionWorkspace` (`apps/control-plane/src/lib/admission-provisioning.ts`) переводит заявку
+`decided` + `manual_approve` в `provisioned`. Одна SERIALIZABLE-транзакция под `evorra_admission`
+делает три вещи: создаёт строку `workspaces` (`id` = `requested_workspace_slug`, `name` =
+`org_legal_name`), ставит `provisioned_workspace_id` и пишет `tenant_provisioned` в аудит-цепочку.
+UI, роута и auto-пути нет.
+
+- **Отдельный модуль, а не `admissions.ts`.** Пин «writes no audit event» у `recordManualDecision`
+  запрещает `@mcpshield/audit` в том файле. Кроме того, `admissions.ts` через `session.ts` тянет
+  `next/headers`. Новый модуль импортирует только audit, db, drizzle, zod и `./chain-write`,
+  `./operator-accounts`, `./organization-applications`, `./sql-errors`, поэтому hosted-db e2e
+  вызывает его напрямую.
+- **Порядок.** До БД:
+  1. роль `admin` + канонический адрес в `EVORRA_ORGANIZATION_REVIEWERS` → `forbidden`;
+  2. `app_` + 22 символа → `invalid_input`;
+  3. часы → `unavailable`.
+
+  Затем транзакция:
+  1. первым оператором `beginChainWrite`;
+  2. актор перечитывается: `active`, `mfa_required`, `admin`;
+  3. один `SELECT … FOR UPDATE` заявки приносит всё нужное, включая `org_legal_name`;
+  4. `provisioned` → `{ok: true, already: true}` без записи;
+  5. `≠ decided` → `not_decided`, `≠ manual_approve` → `not_manual_approval`;
+  6. INSERT `workspaces`: 23505 → `throw PostWriteRefusal(slug_taken)`;
+  7. один UPDATE `state` + `provisioned_workspace_id` с предикатом решения, строк ≠ 1 →
+     `throw PostWriteRefusal(unavailable)`;
+  8. `createTransactionalAuditAppender("operator")` на том же `tx`.
+
+  Прочие ошибки — одна stderr-строка `admission_unavailable` + SQLSTATE.
+
+- **Платформенная цепочка.** `tenant_provisioned` пишется в строки с `workspace_id IS NULL`, а не
+  в цепочку workspace админа: provisioning делается над арендатором, а не арендатором. 0015
+  ограничивает роль этой цепочкой политиками `admission_platform_chain_read`/`_write`. Голова,
+  которую читает appender, и `verifyAuditChain` под admission-хэндлом — только платформенные.
+- **Событие** (`@mcpshield/audit`): `TENANT_EVENT_KINDS = ["tenant_provisioned"]` — четвёртая
+  группа `UngroupedOperatorKind`. Это strictObject из 7 ключей: `applicationId` `^app_…{22}$`,
+  `workspaceId` — slug ≤ 63. `subjectSub` нет: у компании ещё нет аккаунта. `buildOperatorEvent`
+  отвергает tenant-поля на прочих видах и наоборот. `tool_name` NULL — оба CHECK `audit_events`
+  расширены (13 и 9 значений).
+- **Миграция `0015_tenant_provisioning`.**
+  - CHECK-и сгенерированы `db:generate`.
+  - Ручной хвост — grant-ы `evorra_admission`:
+    - `SELECT, INSERT ON workspaces` — table-level;
+    - `UPDATE (provisioned_workspace_id) ON tenant_applications` — колонка, которую 0014 оставил
+      «до этого шага»;
+    - `SELECT, INSERT ON audit_events`;
+    - `UPDATE ON audit_chain_lock` — нужен для `LOCK … EXCLUSIVE`.
+  - Четыре политики RLS: `workspaces` INSERT/SELECT `true`, `audit_events` SELECT/INSERT
+    `workspace_id IS NULL`.
+  - `0000`–`0014` не тронуты.
+- **Тесты.**
+  - db +5: статический пин 0015 (`src/tenant-provisioning.test.ts`).
+  - audit unit +8: форма, канонизация, отказы в обе стороны, битые id и slug, `@ts-expect-error`
+    на `subjectSub`, цепочка из трёх записей, guard полноты групп.
+  - audit integration +1: платформенная цепочка под настоящей ролью, отдельная от цепочки `bank`.
+  - control-plane unit +21: фейк drizzle с упорядоченным логом, 5 refusal-семейств, три
+    `rollback`-пути, пины исходника.
+  - hosted-db e2e +3 (`provisioning.spec.ts`): provisioning, повтор `already`, `slug_taken` с тем
+    же slug.
+
+  Мутационно проверено: `return` вместо `throw` для `slug_taken`, снятый `beginChainWrite` и
+  `slug_taken` → `unavailable` — каждая мутация красная.
+
+- **Ограничения.**
+  - Кнопки нет: writer вызывается только из тестов.
+  - Auto-путь (`auto_approve` → provisioned) не реализован.
+  - Первого администратора нового workspace шаг не создаёт: в `operator_memberships` ничего не
+    пишется.
+  - Платформенная цепочка не покрыта чекпойнтами.
+  - На экране `/activity` её не видно (он читает цепочку текущего workspace).
+
 ### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
 
 Фундамент под A1b (runtime), A1c (inbox/outbox) и A1d (экраны): операционного состояния в схеме не

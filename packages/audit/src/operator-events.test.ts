@@ -487,6 +487,159 @@ describe("account events: who may sign in at all", () => {
   });
 });
 
+describe("tenant events: a workspace provisioned from an application", () => {
+  const ADMIN = "director@bank.example";
+  const APPLICATION = "app_AAAAAAAAAAAAAAAAAAAAAA";
+  const WORKSPACE = "kaspi-bank";
+
+  function provisioned(overrides: Record<string, unknown> = {}): OperatorEvent {
+    return buildOperatorEvent({
+      kind: "tenant_provisioned",
+      operatorSub: ADMIN,
+      outcome: "success",
+      applicationId: APPLICATION,
+      workspaceId: WORKSPACE,
+      now: () => FIXED,
+      ...overrides,
+    });
+  }
+
+  it("builds the record with exactly seven fields and no subject", () => {
+    expect(Object.keys(provisioned()).sort()).toEqual(
+      [
+        "applicationId",
+        "kind",
+        "operatorSub",
+        "outcome",
+        "requestId",
+        "timestamp",
+        "workspaceId",
+      ].sort(),
+    );
+  });
+
+  it("canonicalizes with a null tool column, naming the application and the workspace", () => {
+    const prepared = prepareEvent(provisioned());
+    expect(prepared.columns.toolName).toBeNull();
+    expect(prepared.columns.eventType).toBe("tenant_provisioned");
+    expect(JSON.parse(prepared.canonical)).toEqual({
+      kind: "tenant_provisioned",
+      operatorSub: ADMIN,
+      outcome: "success",
+      requestId: prepared.columns.requestId,
+      applicationId: APPLICATION,
+      workspaceId: WORKSPACE,
+      timestamp: new Date(FIXED).toISOString(),
+    });
+  });
+
+  it("refuses a person or a policy named on a tenant record", () => {
+    for (const extra of [
+      { subjectSub: "someone@bank.example" },
+      { roles: ["admin"] },
+      { fromRoles: ["reviewer"], toRoles: ["admin"] },
+      { versionNumber: 1, irHash: "a".repeat(32) },
+    ]) {
+      expect(() => provisioned(extra)).toThrow(AuditError);
+    }
+    expect(() => provisioned({ applicationId: undefined })).toThrow(AuditError);
+    expect(() => provisioned({ workspaceId: undefined })).toThrow(AuditError);
+  });
+
+  it("refuses a tenant field on every other kind", () => {
+    const tenant = { applicationId: APPLICATION, workspaceId: WORKSPACE };
+    expect(() =>
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: ADMIN,
+        outcome: "success",
+        ...tenant,
+      }),
+    ).toThrow(AuditError);
+    expect(() =>
+      buildOperatorEvent({
+        kind: "policy_approved",
+        operatorSub: ADMIN,
+        outcome: "success",
+        versionNumber: 7,
+        irHash: "a".repeat(32),
+        ...tenant,
+      }),
+    ).toThrow(AuditError);
+    expect(() =>
+      buildOperatorEvent({
+        kind: "operator_deactivated",
+        operatorSub: ADMIN,
+        subjectSub: "newcomer@bank.example",
+        outcome: "success",
+        applicationId: APPLICATION,
+      }),
+    ).toThrow(AuditError);
+  });
+
+  it("refuses an application id or a workspace slug of the wrong form", () => {
+    for (const applicationId of [
+      "app_short",
+      "APP_AAAAAAAAAAAAAAAAAAAAAA",
+      "app_AAAAAAAAAAAAAAAAAAAAA!",
+      `app_${"A".repeat(23)}`,
+    ]) {
+      expect(() => prepareEvent(provisioned({ applicationId }))).toThrow(AuditError);
+    }
+    for (const workspaceId of [
+      "",
+      "Kaspi",
+      "kaspi--bank",
+      "-kaspi",
+      "kaspi_bank",
+      "a".repeat(64),
+    ]) {
+      expect(() => prepareEvent(provisioned({ workspaceId }))).toThrow(AuditError);
+    }
+    expect(prepareEvent(provisioned({ workspaceId: "a".repeat(63) })).columns.eventType).toBe(
+      "tenant_provisioned",
+    );
+  });
+
+  it("does not type a tenant record that names a subject", () => {
+    const base = {
+      kind: "tenant_provisioned",
+      requestId: operatorRequestId(),
+      operatorSub: ADMIN,
+      outcome: "success",
+      applicationId: APPLICATION,
+      workspaceId: WORKSPACE,
+      timestamp: new Date(FIXED),
+    } as const;
+    const typed: OperatorEvent = base;
+    // @ts-expect-error a tenant record has no subject: the company it provisions has no account
+    const withSubject: OperatorEvent = { ...base, subjectSub: "someone@bank.example" };
+    expect(() => prepareEvent(withSubject)).toThrow(AuditError);
+    expect(prepareEvent(typed).columns.toolName).toBeNull();
+  });
+
+  it("links into one chain between two logins", () => {
+    const at = (offset: number) => () => FIXED + offset;
+    const login = (offset: number) =>
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: ADMIN,
+        outcome: "success",
+        now: at(offset),
+      });
+    const rows = buildChain([login(1_000), provisioned({ now: at(2_000) }), login(3_000)]);
+    const segment = checkChainSegment(rows, { nextSequence: 1n, prevHash: genesisHash() });
+    expect(segment.hardBreak).toBeUndefined();
+    expect(segment.checked).toBe(3);
+    expect(rows.map((row) => row.eventType)).toEqual([
+      "operator_login",
+      "tenant_provisioned",
+      "operator_login",
+    ]);
+    expect(rows.every((row) => row.toolName === null)).toBe(true);
+  });
+});
+
 describe("recordOperatorAction", () => {
   it("builds and writes in one call, returning the record it wrote", async () => {
     const written: OperatorEvent[] = [];

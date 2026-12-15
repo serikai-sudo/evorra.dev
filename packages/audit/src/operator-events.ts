@@ -7,12 +7,14 @@ import {
   OPERATOR_OUTCOMES,
   OPERATOR_ROLES,
   POLICY_EVENT_KINDS,
+  TENANT_EVENT_KINDS,
   type AccountEventKind,
   type AuditSinkConfig,
   type OperatorEvent,
   type OperatorOutcome,
   type OperatorRoleName,
   type PolicyEventKind,
+  type TenantEventKind,
 } from "./types";
 
 /**
@@ -52,7 +54,8 @@ type ActionBase = {
 
 /**
  * The shapes of the event itself: a login names nothing further, a policy action always names a
- * version, and an account action always names the account it concerns. An approval of nothing, a
+ * version, an account action always names the account it concerns, and a tenant action always
+ * names the application and the workspace it became. An approval of nothing, a
  * login that claims a version, or a role change that names one side only is an incoherent record,
  * and a reader of the trail cannot tell an incoherent record from a true one.
  */
@@ -77,6 +80,11 @@ export type OperatorActionInput =
   | ({
       readonly kind: "operator_deactivated";
       readonly subjectSub: string;
+    } & ActionBase)
+  | ({
+      readonly kind: TenantEventKind;
+      readonly applicationId: string;
+      readonly workspaceId: string;
     } & ActionBase);
 
 const MAX_INSTANT = 8_640_000_000_000_000;
@@ -87,6 +95,10 @@ function isPolicyKind(value: unknown): value is PolicyEventKind {
 
 function isAccountKind(value: unknown): value is AccountEventKind {
   return typeof value === "string" && ACCOUNT_EVENT_KINDS.includes(value as AccountEventKind);
+}
+
+function isTenantKind(value: unknown): value is TenantEventKind {
+  return typeof value === "string" && TENANT_EVENT_KINDS.includes(value as TenantEventKind);
 }
 
 function isOutcome(value: unknown): value is OperatorOutcome {
@@ -130,12 +142,15 @@ export function buildOperatorEvent(input: unknown): OperatorEvent {
   const roles: unknown = Reflect.get(input, "roles");
   const fromRoles: unknown = Reflect.get(input, "fromRoles");
   const toRoles: unknown = Reflect.get(input, "toRoles");
+  const applicationId: unknown = Reflect.get(input, "applicationId");
+  const workspaceId: unknown = Reflect.get(input, "workspaceId");
   const now: unknown = Reflect.get(input, "now");
   const isLogin = kind === "operator_login";
   const isPolicy = isPolicyKind(kind);
   const isAccount = isAccountKind(kind);
+  const isTenant = isTenantKind(kind);
   if (
-    (!isLogin && !isPolicy && !isAccount) ||
+    (!isLogin && !isPolicy && !isAccount && !isTenant) ||
     !isOutcome(outcome) ||
     typeof operatorSub !== "string" ||
     operatorSub.length === 0 ||
@@ -154,11 +169,12 @@ export function buildOperatorEvent(input: unknown): OperatorEvent {
   const namesSubject = subjectSub !== undefined;
   const namesRoles = roles !== undefined;
   const namesChange = fromRoles !== undefined || toRoles !== undefined;
-  if (isLogin && (namesVersion || namesSubject || namesRoles || namesChange)) {
+  const namesTenant = applicationId !== undefined || workspaceId !== undefined;
+  if (isLogin && (namesVersion || namesSubject || namesRoles || namesChange || namesTenant)) {
     throw new AuditError("invalid_event");
   }
   if (isPolicy) {
-    if (namesSubject || namesRoles || namesChange) {
+    if (namesSubject || namesRoles || namesChange || namesTenant) {
       throw new AuditError("invalid_event");
     }
     // A policy action names exactly one version, with the IR address of the policy it concerns.
@@ -171,12 +187,27 @@ export function buildOperatorEvent(input: unknown): OperatorEvent {
     const wantsChange = kind === "role_changed";
     if (
       namesVersion ||
+      namesTenant ||
       typeof subjectSub !== "string" ||
       subjectSub.length === 0 ||
       namesRoles !== wantsRoles ||
       namesChange !== wantsChange ||
       (wantsRoles && !isRoleList(roles)) ||
       (wantsChange && (!isRoleList(fromRoles) || !isRoleList(toRoles)))
+    ) {
+      throw new AuditError("invalid_event");
+    }
+  }
+  if (isTenant) {
+    // The application and the workspace it became, and nothing about a person or a policy: the
+    // subject is a company, which has no account yet.
+    if (
+      namesVersion ||
+      namesSubject ||
+      namesRoles ||
+      namesChange ||
+      typeof applicationId !== "string" ||
+      typeof workspaceId !== "string"
     ) {
       throw new AuditError("invalid_event");
     }
@@ -213,6 +244,15 @@ export function buildOperatorEvent(input: unknown): OperatorEvent {
       ...base,
       versionNumber: versionNumber as number,
       irHash: irHash as string,
+    };
+  }
+  if (isTenant) {
+    // The shapes above guarantee both strings; the schema in `event.ts` decides their form.
+    return {
+      kind,
+      ...base,
+      applicationId: applicationId as string,
+      workspaceId: workspaceId as string,
     };
   }
   const subject = subjectSub as string;

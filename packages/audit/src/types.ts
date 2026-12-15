@@ -77,6 +77,7 @@ export const OPERATOR_EVENT_KINDS = [
   "operator_activated",
   "role_changed",
   "operator_deactivated",
+  "tenant_provisioned",
 ] as const;
 
 export type OperatorEventKind = (typeof OPERATOR_EVENT_KINDS)[number];
@@ -118,6 +119,17 @@ export const ACCOUNT_EVENT_KINDS = [
 ] as const;
 
 export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
+
+/**
+ * The kind that is about a tenant rather than a person or a policy: an admin on the reviewer list
+ * provisioning a workspace from an application decided by hand (migration 0015). It names the
+ * application and the workspace it became, and no `subjectSub` — the subject is a company, which
+ * has no account yet. It is written to the platform chain, the rows with no workspace, because
+ * provisioning is done to a tenant and not by one.
+ */
+export const TENANT_EVENT_KINDS = ["tenant_provisioned"] as const;
+
+export type TenantEventKind = (typeof TENANT_EVENT_KINDS)[number];
 
 /**
  * The roles an account can hold. Written out here rather than imported, for the reason the
@@ -176,6 +188,13 @@ export type OperatorEvent =
   | ({
       readonly kind: "operator_deactivated";
       readonly subjectSub: string;
+    } & OperatorEventBase)
+  | ({
+      readonly kind: TenantEventKind;
+      /** The application decided by hand, `app_` and 22 base64url characters. */
+      readonly applicationId: string;
+      /** The workspace it became: the slug the applicant requested. */
+      readonly workspaceId: string;
     } & OperatorEventBase);
 
 /** Everything the chain carries. The sink port stays agent-only; the writer accepts both. */

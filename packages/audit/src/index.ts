@@ -61,6 +61,7 @@ export {
   OPERATOR_OUTCOMES,
   OPERATOR_ROLES,
   POLICY_EVENT_KINDS,
+  TENANT_EVENT_KINDS,
 } from "./types";
 export type {
   AccountEventKind,
@@ -74,6 +75,7 @@ export type {
   OperatorEventKind,
   OperatorOutcome,
   OperatorRoleName,
+  TenantEventKind,
   UpstreamErrorCode,
   VerifyBreak,
   VerifyBreakReason,
