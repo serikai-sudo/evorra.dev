@@ -355,3 +355,94 @@ export async function applicationSignals(id: string) {
       .orderBy(asc(tenantApplicationSignals.signalKind)),
   );
 }
+
+/** Two applications asking for the same slug, both approved by hand: only one can become it. */
+export const PROVISIONABLE_APPLICATION = "app_e2eProvisionAAAAAAAAAA";
+export const SAME_SLUG_APPLICATION = "app_e2eSameSlugAAAAAAAAAAA";
+export const PROVISIONED_SLUG = "steppe-logistics";
+
+/**
+ * Two applications already decided `manual_approve`, inserted as the owner the way a decision
+ * would leave them. Separate from `seedApplications` so the admissions journey keeps the two rows
+ * it counts.
+ */
+export async function seedDecidedApplications(): Promise<void> {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const decided = {
+    applicantSub: "founder@steppe-logistics.example",
+    orgCountry: "KZ",
+    orgIdentifierType: "kz_bin",
+    requestedWorkspaceSlug: PROVISIONED_SLUG,
+    state: "decided",
+    decisionOutcome: "manual_approve",
+    decidedAt: new Date(now),
+    expiresAt: new Date(now + 7 * 86_400_000),
+  } as const;
+  await withRegister(async (db) => {
+    await db.insert(tenantApplications).values([
+      {
+        ...decided,
+        id: PROVISIONABLE_APPLICATION,
+        orgLegalName: "Steppe Logistics LLP",
+        orgIdentifierValue: "210440012345",
+      },
+      {
+        ...decided,
+        id: SAME_SLUG_APPLICATION,
+        applicantSub: "founder@steppe-logistics-two.example",
+        orgLegalName: "Steppe Logistics Two LLP",
+        orgIdentifierValue: "210440054321",
+      },
+    ]);
+  });
+}
+
+/**
+ * The `evorra_admission` handle on the run's register, the role the provisioning writer is given
+ * in production. The caller closes it.
+ */
+export function admissionHandle(): { readonly db: Database; close(): Promise<void> } {
+  const handle = createDatabase(required("E2E_DATABASE_URL"));
+  return { db: handle.admission, close: () => handle.close() };
+}
+
+/** The platform chain as `evorra_admission` sees it: event types in order and the verdict. */
+export async function platformTrail(): Promise<{
+  readonly types: readonly string[];
+  readonly valid: boolean;
+}> {
+  const handle = admissionHandle();
+  try {
+    const rows = await handle.db
+      .select({ eventType: auditEvents.eventType })
+      .from(auditEvents)
+      .orderBy(asc(auditEvents.sequenceNumber));
+    const report = await verifyAuditChain({ db: handle.db, timeoutMs: 30_000 });
+    return { types: rows.map((row) => row.eventType), valid: report.valid };
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function provisionedRow(id: string) {
+  return withRegister(async (db) => {
+    const [row] = await db
+      .select({
+        state: tenantApplications.state,
+        provisionedWorkspaceId: tenantApplications.provisionedWorkspaceId,
+      })
+      .from(tenantApplications)
+      .where(eq(tenantApplications.id, id));
+    return row;
+  });
+}
+
+export async function workspaceRow(id: string) {
+  return withRegister(async (db) => {
+    const [row] = await db
+      .select({ name: workspaces.name, status: workspaces.status })
+      .from(workspaces)
+      .where(eq(workspaces.id, id));
+    return row;
+  });
+}

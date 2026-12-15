@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AuditError } from "./errors";
-import { prepareEvent } from "./event";
+import { EVENT_CODES_COMPLETE, prepareEvent } from "./event";
 import { canonicalize } from "./hash";
 import type { AuditEvent } from "./types";
 
@@ -127,5 +127,12 @@ describe("prepareEvent", () => {
       expect(error).toBeInstanceOf(AuditError);
       expect(String(error)).toBe("AuditError: non_canonicalizable_payload");
     }
+  });
+});
+
+describe("operator kind groups", () => {
+  it("leaves no operator kind outside the four groups the schema writes out", () => {
+    // `tsc` fails before this runs if a kind is ungrouped; the value is the type's witness.
+    expect(EVENT_CODES_COMPLETE).toBe(true);
   });
 });

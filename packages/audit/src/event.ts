@@ -8,6 +8,7 @@ import {
   POLICY_EVENT_KINDS,
   OPERATOR_OUTCOMES,
   OPERATOR_ROLES,
+  TENANT_EVENT_KINDS,
   type AuditRecord,
   type AuthorizeDenyCode,
   type OperatorEventKind,
@@ -48,20 +49,27 @@ const UPSTREAM_ERROR_CODES = [
 const OPERATOR_REQUEST_ID_PATTERN =
   /^op-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IR_HASH_PATTERN = /^[0-9a-f]{32}$/;
+/** `tenant_applications.id`: `app_` and 22 base64url characters (migration 0012). */
+const APPLICATION_ID_PATTERN = /^app_[A-Za-z0-9_-]{22}$/;
+/** `workspaces.id`: the slug rule of `workspaces_id_slug`, at most 63 characters. */
+const WORKSPACE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Compile-time completeness: every union member has a literal above. */
 type MissingDenyCode = Exclude<AuthorizeDenyCode, (typeof AUTHORIZE_DENY_CODES)[number]>;
 type MissingUpstreamCode = Exclude<UpstreamErrorCode, (typeof UPSTREAM_ERROR_CODES)[number]>;
 type MissingOperatorKind = Exclude<OperatorEventKind, (typeof OPERATOR_EVENT_KINDS)[number]>;
 /**
- * Every operator kind belongs to one of the three groups the schema below writes out: the login,
- * a policy action, or an account action. Add a kind to `OPERATOR_EVENT_KINDS` and forget to give
+ * Every operator kind belongs to one of the four groups the schema below writes out: the login,
+ * a policy action, an account action, or a tenant action. Add a kind to `OPERATOR_EVENT_KINDS` and forget to give
  * it a home and this stops being `never`, so `tsc` fails here rather than the chain silently
  * refusing a kind at run time.
  */
 type UngroupedOperatorKind = Exclude<
   OperatorEventKind,
-  "operator_login" | (typeof POLICY_EVENT_KINDS)[number] | (typeof ACCOUNT_EVENT_KINDS)[number]
+  | "operator_login"
+  | (typeof POLICY_EVENT_KINDS)[number]
+  | (typeof ACCOUNT_EVENT_KINDS)[number]
+  | (typeof TENANT_EVENT_KINDS)[number]
 >;
 export const EVENT_CODES_COMPLETE: [
   MissingDenyCode,
@@ -223,6 +231,20 @@ const eventSchema = z.discriminatedUnion("kind", [
     outcome: z.enum(OPERATOR_OUTCOMES),
     timestamp,
   }),
+  // Tenant actions (migration 0015). A workspace provisioned from an application decided by hand:
+  // which application, and the workspace it became. No `subjectSub` — the subject is a company
+  // with no account yet — and no tool.
+  ...TENANT_EVENT_KINDS.map((kind) =>
+    z.strictObject({
+      kind: z.literal(kind),
+      requestId: operatorRequestId,
+      operatorSub: operatorSubject,
+      outcome: z.enum(OPERATOR_OUTCOMES),
+      applicationId: z.string().regex(APPLICATION_ID_PATTERN),
+      workspaceId: z.string().max(63).regex(WORKSPACE_ID_PATTERN),
+      timestamp,
+    }),
+  ),
 ]) satisfies z.ZodType<AuditRecord>;
 
 export type PreparedEvent = {

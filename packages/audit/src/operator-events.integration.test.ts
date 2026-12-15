@@ -5,7 +5,13 @@ import {
   verify as nodeVerify,
 } from "node:crypto";
 
-import { auditEvents, operatorAccounts, policyVersions } from "@mcpshield/db";
+import {
+  auditEvents,
+  createDatabase,
+  operatorAccounts,
+  policyVersions,
+  workspaces,
+} from "@mcpshield/db";
 import { asc, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -354,5 +360,68 @@ describe("findings of the step 20a review", () => {
       .orderBy(asc(auditEvents.sequenceNumber));
     expect(rows.map((row) => row.eventType)).toEqual(["authorize", "operator_login"]);
     expect((await verifyAuditChain({ db: database.db })).valid).toBe(true);
+  });
+});
+
+describe("tenant_provisioned on the platform chain (migration 0015)", () => {
+  it("links between two logins under evorra_admission, apart from every tenant chain", async () => {
+    const database = await createTestDatabase("tenant_provisioned");
+    databases.push(database);
+    const handle = createDatabase(database.url);
+    try {
+      // A tenant with a chain of its own, written the way the console writes one.
+      await database.db.insert(workspaces).values({ id: "bank", name: "Test Bank" });
+      await createOperatorAuditWriter({ db: handle.forWorkspace("bank") }).record(
+        buildOperatorEvent({ kind: "operator_login", operatorSub: SUB_AUTHOR, outcome: "success" }),
+      );
+
+      const platform = createOperatorAuditWriter({ db: handle.admission });
+      const login = () =>
+        buildOperatorEvent({
+          kind: "operator_login",
+          operatorSub: SUB_APPROVER,
+          outcome: "success",
+        });
+      await platform.record(login());
+      await platform.record(
+        buildOperatorEvent({
+          kind: "tenant_provisioned",
+          operatorSub: SUB_APPROVER,
+          outcome: "success",
+          applicationId: "app_AAAAAAAAAAAAAAAAAAAAAA",
+          workspaceId: "kaspi-bank",
+        }),
+      );
+      await platform.record(login());
+
+      // The admission role sees the platform chain and nothing else: three rows, numbered from 1.
+      const seen = await handle.admission
+        .select({
+          sequenceNumber: auditEvents.sequenceNumber,
+          eventType: auditEvents.eventType,
+          toolName: auditEvents.toolName,
+          workspaceId: auditEvents.workspaceId,
+        })
+        .from(auditEvents)
+        .orderBy(asc(auditEvents.sequenceNumber));
+      expect(seen).toEqual([
+        { sequenceNumber: 1n, eventType: "operator_login", toolName: null, workspaceId: null },
+        { sequenceNumber: 2n, eventType: "tenant_provisioned", toolName: null, workspaceId: null },
+        { sequenceNumber: 3n, eventType: "operator_login", toolName: null, workspaceId: null },
+      ]);
+      const payload = await database.run(
+        "select payload->>'applicationId' as application, payload->>'workspaceId' as workspace from audit_events where event_type = 'tenant_provisioned'",
+      );
+      expect(payload.rows).toEqual([
+        { application: "app_AAAAAAAAAAAAAAAAAAAAAA", workspace: "kaspi-bank" },
+      ]);
+
+      expect((await verifyAuditChain({ db: handle.admission })).valid).toBe(true);
+      const tenant = await verifyAuditChain({ db: handle.forWorkspace("bank") });
+      expect(tenant.valid).toBe(true);
+      expect(tenant.head?.sequenceNumber).toBe(1n);
+    } finally {
+      await handle.close();
+    }
   });
 });
