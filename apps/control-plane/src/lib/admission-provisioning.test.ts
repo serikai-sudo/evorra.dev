@@ -1,3 +1,4 @@
+import { PLATFORM_ADMISSION_PRINCIPAL } from "@mcpshield/audit";
 import {
   auditEvents,
   operatorAccounts,
@@ -8,7 +9,12 @@ import {
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { provisionWorkspace, type ProvisionResult } from "./admission-provisioning";
+import {
+  autoProvisionWorkspace,
+  provisionWorkspace,
+  type AutoProvisionResult,
+  type ProvisionResult,
+} from "./admission-provisioning";
 
 /**
  * Provisioning a workspace from a hand-approved application, with the register faked.
@@ -100,13 +106,19 @@ function fakeDb(
     readonly updateReturns?: readonly Row[];
     readonly failAt?: string;
     readonly error?: Error;
+    /** The pipeline's door reads no account: the first read it makes is the application. */
+    readonly noAccountRead?: boolean;
   } = {},
 ): Fake {
   const queue: { table: string; rows: readonly Row[] }[] = [
-    {
-      table: ACCOUNTS,
-      rows: options.account ?? [{ active: true, mfaRequired: true, roles: ["admin"] }],
-    },
+    ...(options.noAccountRead === true
+      ? []
+      : [
+          {
+            table: ACCOUNTS,
+            rows: options.account ?? [{ active: true, mfaRequired: true, roles: ["admin"] }],
+          },
+        ]),
     { table: APPLICATIONS, rows: options.application ?? [DECIDED] },
     { table: EVENTS, rows: [] },
   ];
@@ -430,8 +442,215 @@ describe("provisionWorkspace, by its source", () => {
       /\.set\(\{ state: "provisioned", provisionedWorkspaceId: workspaceId \}\)/u,
     );
     expect(update).toMatch(/eq\(tenantApplications\.state, "decided"\)/u);
-    expect(update).toMatch(/eq\(tenantApplications\.decisionOutcome, "manual_approve"\)/u);
+    // The core is shared, so the outcome is a parameter here; which door passes which outcome is
+    // pinned below, where the two calls are.
+    expect(update).toMatch(/eq\(tenantApplications\.decisionOutcome, requiredOutcome\)/u);
     expect(body.match(/\.update\(/gu)).toHaveLength(1);
     expect(body.match(/\.from\(tenantApplications\)/gu)).toHaveLength(1);
+  });
+});
+
+// --- the pipeline's door -------------------------------------------------------------------------
+
+const AUTO_DECIDED: Row = { ...DECIDED, decisionOutcome: "auto_approve" };
+
+/** The same write without the account read: the pipeline asks no person. */
+const AUTO_HAPPY_LOG = HAPPY_LOG.filter((entry) => entry !== `select:${ACCOUNTS}`);
+
+function autoFake(
+  options: Omit<Parameters<typeof fakeDb>[0] & object, "noAccountRead" | "account"> = {},
+): Fake {
+  return fakeDb({ application: [AUTO_DECIDED], ...options, noAccountRead: true });
+}
+
+function autoProvision(
+  fake: Fake,
+  input: Record<string, unknown> = { applicationId: APP },
+  clock: () => number = () => NOW,
+): Promise<AutoProvisionResult> {
+  return autoProvisionWorkspace({ db: fake.db, clock }, input);
+}
+
+describe("autoProvisionWorkspace", () => {
+  it("provisions a policy-approved application, signed by the platform principal", async () => {
+    const fake = autoFake();
+    await expect(autoProvision(fake)).resolves.toEqual({
+      ok: true,
+      workspaceId: SLUG,
+      already: false,
+    });
+    expect(fake.log).toEqual(AUTO_HAPPY_LOG);
+    expect(fake.locks).toEqual([`${APPLICATIONS}:update`]);
+    expect(fake.sets).toEqual([{ state: "provisioned", provisionedWorkspaceId: SLUG }]);
+    expect(fake.inserts[0]).toEqual({ table: WORKSPACES, values: { id: SLUG, name: NAME } });
+
+    const entry = fake.inserts[1];
+    expect(entry?.table).toBe(EVENTS);
+    expect(entry?.values["eventType"]).toBe("tenant_provisioned");
+    expect(entry?.values["toolName"]).toBeNull();
+    const payload = JSON.stringify(entry?.values["payload"]);
+    expect(payload).toContain(`\\"operatorSub\\":\\"${PLATFORM_ADMISSION_PRINCIPAL}\\"`);
+    expect(payload).toContain(`\\"applicationId\\":\\"${APP}\\"`);
+    expect(payload).toContain(`\\"workspaceId\\":\\"${SLUG}\\"`);
+    expect(stderr).toEqual([]);
+  });
+
+  it("reads no account, whatever the input claims about an actor", async () => {
+    const fake = autoFake();
+    await expect(
+      autoProvision(fake, { applicationId: APP, actorSub: ADMIN, actorRoles: ["reviewer"] }),
+    ).resolves.toMatchObject({ ok: true, already: false });
+    expect(fake.log).not.toContain(`select:${ACCOUNTS}`);
+    expect(JSON.stringify(fake.inserts[1]?.values["payload"])).not.toContain(ADMIN);
+  });
+
+  it("refuses an id that is not an application id, before touching the register", async () => {
+    for (const applicationId of ["app_short", "APP_AAAAAAAAAAAAAAAAAAAAAA", 42, undefined]) {
+      const fake = autoFake();
+      await expect(autoProvision(fake, { applicationId })).resolves.toEqual({
+        ok: false,
+        code: "invalid_input",
+      });
+      expect(fake.log).toEqual([]);
+    }
+  });
+
+  it("refuses an application that does not exist", async () => {
+    const fake = autoFake({ application: [] });
+    await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "not_found" });
+    expect(fake.inserts).toEqual([]);
+    expect(fake.sets).toEqual([]);
+  });
+
+  it("refuses an application that was never decided, without writing", async () => {
+    for (const state of ["collecting", "submitted", "archived"]) {
+      const fake = autoFake({ application: [{ ...AUTO_DECIDED, state, decisionOutcome: null }] });
+      await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "not_decided" });
+      expect(fake.inserts).toEqual([]);
+      expect(fake.sets).toEqual([]);
+      expect(fake.log.at(-1)).toBe("commit");
+    }
+  });
+
+  it("refuses an application a person approved, or any declined one: not the pipeline's", async () => {
+    for (const decisionOutcome of ["manual_approve", "manual_decline", "auto_decline"]) {
+      const fake = autoFake({ application: [{ ...AUTO_DECIDED, decisionOutcome }] });
+      await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "not_auto_approval" });
+      expect(fake.log, decisionOutcome).not.toContain(`insert:${WORKSPACES}`);
+      expect(fake.sets).toEqual([]);
+      expect(fake.log).not.toContain(`insert:${EVENTS}`);
+    }
+  });
+
+  it("and the human door refuses what the policy approved", async () => {
+    const fake = fakeDb({ application: [AUTO_DECIDED] });
+    await expect(provision(fake)).resolves.toEqual({ ok: false, code: "not_manual_approval" });
+    expect(fake.inserts).toEqual([]);
+  });
+
+  it("answers already for a provisioned application and writes nothing", async () => {
+    const fake = autoFake({
+      application: [{ ...AUTO_DECIDED, state: "provisioned", provisionedWorkspaceId: SLUG }],
+    });
+    await expect(autoProvision(fake)).resolves.toEqual({
+      ok: true,
+      workspaceId: SLUG,
+      already: true,
+    });
+    expect(fake.inserts).toEqual([]);
+    expect(fake.sets).toEqual([]);
+    expect(fake.log).not.toContain(`update:${APPLICATIONS}`);
+    expect(fake.log).not.toContain(`select:${EVENTS}`);
+  });
+
+  it("answers slug_taken on a duplicate workspace and rolls back with no entry", async () => {
+    const fake = autoFake({ failAt: `insert:${WORKSPACES}`, error: new SqlError("23505") });
+    await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "slug_taken" });
+    expect(fake.log.at(-1)).toBe("rollback");
+    expect(fake.log).not.toContain(`update:${APPLICATIONS}`);
+    expect(fake.log).not.toContain(`insert:${EVENTS}`);
+    expect(stderr).toEqual([]);
+  });
+
+  it("rolls back when the UPDATE touched no row, after the workspace was inserted", async () => {
+    const fake = autoFake({ updateReturns: [] });
+    await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "unavailable" });
+    expect(fake.log).toContain(`insert:${WORKSPACES}`);
+    expect(fake.log).not.toContain(`insert:${EVENTS}`);
+    expect(fake.log.at(-1)).toBe("rollback");
+  });
+
+  it("rolls the workspace and the application back when the chain refuses the entry", async () => {
+    const fake = autoFake({ failAt: `insert:${EVENTS}`, error: new SqlError("40001") });
+    await expect(autoProvision(fake)).resolves.toEqual({ ok: false, code: "unavailable" });
+    expect(fake.log.slice(-2)).toEqual([`insert:${EVENTS}`, "rollback"]);
+    expect(stderr.join("")).not.toMatch(/Kaspi|kaspi-bank|app_|platform:/u);
+  });
+
+  it("answers unavailable on a clock that is not one, without touching the register", async () => {
+    for (const clock of [
+      () => Number.NaN,
+      () => -1,
+      () => 1.5,
+      () => 9e15,
+      () => {
+        throw new Error("clock");
+      },
+    ]) {
+      const fake = autoFake();
+      await expect(autoProvision(fake, { applicationId: APP }, clock)).resolves.toEqual({
+        ok: false,
+        code: "unavailable",
+      });
+      expect(fake.log).toEqual([]);
+    }
+  });
+
+  it("answers in fixed codes, frozen", async () => {
+    const result = await autoProvision(autoFake({ application: [] }));
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(JSON.stringify(result)).toBe('{"ok":false,"code":"not_found"}');
+    const done = await autoProvision(autoFake());
+    expect(Object.isFrozen(done)).toBe(true);
+  });
+});
+
+describe("the two doors, by their source", () => {
+  const human = SOURCE.slice(
+    SOURCE.indexOf("export async function provisionWorkspace"),
+    SOURCE.indexOf("export async function autoProvisionWorkspace"),
+  );
+  const pipeline = SOURCE.slice(
+    SOURCE.indexOf("export async function autoProvisionWorkspace"),
+    SOURCE.indexOf("async function provisionCore"),
+  );
+
+  it("names each door's approval once, in its call to the core", () => {
+    expect(human).toMatch(/requiredOutcome: "manual_approve",\s*operatorSub: actorSub,/u);
+    expect(pipeline).toMatch(
+      /requiredOutcome: "auto_approve",\s*operatorSub: PLATFORM_ADMISSION_PRINCIPAL,/u,
+    );
+    expect(human).not.toMatch(/"auto_approve"/u);
+    expect(pipeline).not.toMatch(/"manual_approve"/u);
+  });
+
+  it("signs the pipeline's entries with the imported principal, never a literal", () => {
+    expect(SOURCE).toMatch(/PLATFORM_ADMISSION_PRINCIPAL,\n\} from "@mcpshield\/audit";/u);
+    expect(SOURCE).not.toMatch(/"platform:/u);
+  });
+
+  it("gates the pipeline's door by nobody: no role, no list, no account", () => {
+    expect(pipeline.length).toBeGreaterThan(0);
+    expect(pipeline).not.toMatch(
+      /operatorAccounts|allowlist|configuredReviewer|canonicalSubject|actorRoles|actorSub/u,
+    );
+  });
+
+  it("takes the chain lock first and runs serializable, as the human door does", () => {
+    const transaction = pipeline.slice(pipeline.indexOf("deps.db.transaction("));
+    const first = transaction.indexOf("await ");
+    expect(transaction.slice(first)).toMatch(/^await beginChainWrite\(tx\);/u);
+    expect(pipeline).toMatch(/isolationLevel: "serializable"/u);
+    expect(pipeline).toMatch(/return settle\(error\);/u);
   });
 });

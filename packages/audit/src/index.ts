@@ -32,7 +32,13 @@ export {
   type SignedCheckpoint,
 } from "./checkpoints";
 export { AuditError } from "./errors";
-export { MAX_PAYLOAD_BYTES, prepareEvent, storedPayload, type PreparedEvent } from "./event";
+export {
+  MAX_PAYLOAD_BYTES,
+  PLATFORM_ADMISSION_PRINCIPAL,
+  prepareEvent,
+  storedPayload,
+  type PreparedEvent,
+} from "./event";
 export { canonicalize, computeEventHash, GENESIS_HASH, genesisHash } from "./hash";
 export {
   buildOperatorEvent,

@@ -10,6 +10,7 @@ import {
   ADMISSION_TABS,
   DEFAULT_TAB,
   MANUAL_REFUSAL_TEXT,
+  PROVISION_FAILURE_TEXT,
   RUN_DEFERRED_TEXT,
   RUN_REFUSAL_TEXT,
   STATUS_LABEL,
@@ -17,6 +18,8 @@ import {
   admissionsHref,
   ageText,
   entityAttrsOf,
+  isOpen,
+  mayRunPipeline,
   parseApplicationId,
   parseFilter,
   parseSearch,
@@ -264,6 +267,24 @@ describe("copy", () => {
     );
   });
 
+  it("says the workspace is missing for every way the pipeline's door can refuse", () => {
+    expect(Object.keys(PROVISION_FAILURE_TEXT).sort()).toEqual(
+      [
+        "invalid_input",
+        "not_auto_approval",
+        "not_decided",
+        "not_found",
+        "slug_taken",
+        "unavailable",
+      ].sort(),
+    );
+    for (const text of Object.values(PROVISION_FAILURE_TEXT)) {
+      expect(text).toMatch(/^Auto-approved, but the workspace was not created: /u);
+      expect(text).not.toMatch(/app_|platform:|sqlstate/iu);
+    }
+    expect(Object.isFrozen(PROVISION_FAILURE_TEXT)).toBe(true);
+  });
+
   it("indents a payload and cuts a long one", () => {
     expect(payloadText({ a: 1 })).toBe('{\n  "a": 1\n}');
     expect(payloadText(undefined)).toBe("null");
@@ -278,5 +299,34 @@ describe("copy", () => {
   it("mints a signal id the register accepts", () => {
     expect(mintSignalId()).toMatch(/^sig_[A-Za-z0-9_-]{22}$/u);
     expect(mintSignalId(() => Buffer.alloc(16))).toBe("sig_AAAAAAAAAAAAAAAAAAAAAA");
+  });
+});
+
+describe("mayRunPipeline", () => {
+  it("offers the pipeline on an open application, and on a policy approval with no workspace", () => {
+    const outcomes = [null, "auto_approve", "auto_decline", "manual_approve", "manual_decline"];
+    const states = ["submitted", "collecting", "decided", "provisioned", "archived"];
+    const offered: string[] = [];
+    for (const state of states) {
+      for (const decisionOutcome of outcomes) {
+        if (mayRunPipeline({ state, decisionOutcome })) {
+          offered.push(`${state}/${String(decisionOutcome)}`);
+        }
+      }
+    }
+    expect(offered).toEqual([
+      "collecting/null",
+      "collecting/auto_approve",
+      "collecting/auto_decline",
+      "collecting/manual_approve",
+      "collecting/manual_decline",
+      "decided/auto_approve",
+    ]);
+  });
+
+  it("leaves a person's decision to a person: the manual cards stay on isOpen alone", () => {
+    expect(isOpen("decided")).toBe(false);
+    expect(mayRunPipeline({ state: "decided", decisionOutcome: "manual_approve" })).toBe(false);
+    expect(mayRunPipeline({ state: "provisioned", decisionOutcome: "auto_approve" })).toBe(false);
   });
 });

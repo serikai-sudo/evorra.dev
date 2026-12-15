@@ -1344,6 +1344,72 @@ UI, роута и auto-пути нет.
   - Платформенная цепочка не покрыта чекпойнтами.
   - На экране `/activity` её не видно (он читает цепочку текущего workspace).
 
+### admissions: авто-провиженинг из решения политики (без миграции)
+
+Зеркало ручного пути: заявка `decided` + `auto_approve` (её ставит только оркестратор) становится
+`provisioned` той же SERIALIZABLE-транзакцией под `evorra_admission`, в ту же платформенную цепочку.
+Отличий два: человеческого гейта нет, а актор записи — платформенный принципал
+`PLATFORM_ADMISSION_PRINCIPAL` из `@mcpshield/audit`, а не тот, кто нажал кнопку.
+
+- **Платформенный актор допустим только на tenant-событии.** В `packages/audit/src/event.ts`:
+  - `PLATFORM_SUBJECT = /^platform:[a-z][a-z0-9-]{0,63}$/u`;
+  - `tenantActorSubject` = `OPERATOR_SUBJECT || PLATFORM_SUBJECT` плюс те же lowercase, NFC и
+    unsafe-проверки;
+  - применяется только к `operatorSub` схемы `TENANT_EVENT_KINDS`. Login, policy и account остаются
+    на `operatorSubject`: платформа не входит в систему, не утверждает политику и не трогает
+    операторов. Закреплено тестом на каждый из восьми человеческих видов, с позитивным контролем
+    тем же событием от человека.
+
+  Константа объявлена в одном месте; писатель и тесты её импортируют. Миграции нет: `operatorSub`
+  живёт в payload jsonb, а CHECK на его форму в `audit_events` нет.
+
+- **Две двери, одно ядро** (`admission-provisioning.ts`). `provisionCore(tx, {applicationId,
+requiredOutcome, operatorSub, now})` делает всё от `SELECT … FOR UPDATE` до append. Исход
+  проверяется дважды: до записи и в предикате UPDATE. Несовпадение даёт код двери из
+  `OUTCOME_MISMATCH` (`not_manual_approval` | `not_auto_approval`).
+  - Конверт (`deps.db.transaction` + `beginChainWrite` первым + `settle`) свой в каждой публичной
+    функции.
+  - `provisionWorkspace` — прежний гейт без изменений: admin, allowlist, перечитка
+    `operator_accounts`. Его 16 поведенческих тестов прошли без правок. Правлен один пин по
+    исходнику: он искал литерал `"manual_approve"` в UPDATE, а теперь там `requiredOutcome`. Какая
+    дверь передаёт какой исход, пинится отдельно.
+  - `autoProvisionWorkspace(deps: {db, clock}, input)` не читает ни ролей, ни списка, ни
+    аккаунтов; его авторитет — само решение в строке.
+  - Разделение жёсткое: ни одна дверь не провиженит чужой исход.
+- **Проводка в `runOrchestrateAction`.**
+  - `decided` + `auto_approve` → `autoProvisionWorkspace` на том же admission-хэндле. Ответ —
+    `RunState` `provisioned`, а при отказе — `unprovisioned {code}`: решение остаётся, а
+    `PROVISION_FAILURE_TEXT` говорит, что workspace не создан и почему (`role="alert"`). Тихого
+    успеха нет.
+  - **Straggler**: оркестратор отвечает `application_not_collecting` и исход не называет, поэтому
+    action на этот отказ всё равно зовёт авто-дверь. Она сама читает решение под локом.
+    Возможные ответы:
+    - `provisioned` — дошли до конца;
+    - `slug_taken` или `unavailable` → `unprovisioned`;
+    - всё прочее (`already`, чужой исход) → прежний отказ.
+  - Чтобы это было достижимо, кнопка «Re-run orchestrate» показывается и на `decided` +
+    `auto_approve` (`mayRunPipeline`). Иначе straggler не восстановить, а статус ошибки
+    размонтировался бы вместе с кнопкой после `revalidatePath`. Карточки ручного решения остаются
+    на `isOpen`.
+- **Тесты.**
+  - audit unit 202 → 225;
+  - control-plane unit 905 → 928, из них 17 на авто-дверь и пины двух дверей;
+  - hosted-db e2e: +5 в `provisioning.spec.ts` —
+    - Kaspi нажатием доходит до `provisioned` с платформенным актором;
+    - `already`;
+    - ни одна дверь не берёт чужой исход;
+    - straggler доводится повторным нажатием;
+    - занятый slug виден как `unprovisioned`, заявка остаётся `decided`.
+  - Кейс 2 `admissions.spec.ts` приведён к новому поведению: после нажатия заявка `provisioned`.
+- **Ограничения.**
+  - Провиженинг идёт синхронно в server action, а не фоновой работой. Straggler восстанавливается
+    только нажатием reviewer-а: если нажатия нет, заявка лежит `decided` без workspace.
+  - Обе двери отвечают `already: true` на `provisioned`-заявку любого исхода, как в #15, где
+    short-circuit стоит до проверки исхода. Ничего не пишется, но ответ не говорит, кто провиженил.
+  - Платформенный принципал — строка, а не подписанная личность: доказательство того, что одобрил
+    PDP, — исход в строке заявки, а не подпись.
+  - В цепочку по-прежнему не пишется само решение оркестратора (типа `admission_events` нет).
+
 ### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
 
 Фундамент под A1b (runtime), A1c (inbox/outbox) и A1d (экраны): операционного состояния в схеме не

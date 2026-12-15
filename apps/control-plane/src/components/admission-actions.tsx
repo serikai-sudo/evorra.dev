@@ -13,6 +13,7 @@ import {
   IDLE_MANUAL,
   IDLE_RUN,
   MANUAL_REFUSAL_TEXT,
+  PROVISION_FAILURE_TEXT,
   RUN_DEFERRED_TEXT,
   RUN_REFUSAL_TEXT,
   STATUS_LABEL,
@@ -35,7 +36,16 @@ function runResultText(state: RunState): string | undefined {
       return RUN_DEFERRED_TEXT[state.reason];
     case "refused":
       return RUN_REFUSAL_TEXT[state.code];
+    case "provisioned":
+      return `Ran. Auto-approved and provisioned as ${state.workspaceId}.`;
+    case "unprovisioned":
+      return PROVISION_FAILURE_TEXT[state.code];
   }
+}
+
+/** A refusal or a workspace that did not land is read out at once; the rest is a status. */
+function isAlert(state: RunState): boolean {
+  return state.status === "refused" || state.status === "unprovisioned";
 }
 
 export function RunOrchestrate({
@@ -44,7 +54,7 @@ export function RunOrchestrate({
   size = "md",
 }: {
   readonly applicationId: string;
-  /** The application is not `collecting`; the orchestrator would refuse it. */
+  /** The pipeline is not offered for this application; the orchestrator would refuse it. */
   readonly disabled?: boolean;
   readonly size?: "sm" | "md";
 }): JSX.Element {
@@ -65,11 +75,11 @@ export function RunOrchestrate({
       </Button>
       {text === undefined ? null : (
         <span
-          role={state.status === "refused" ? "alert" : "status"}
+          role={isAlert(state) ? "alert" : "status"}
           data-testid="run-result"
           data-status={state.status}
           className={
-            state.status === "refused"
+            isAlert(state)
               ? "max-w-[44ch] text-sm text-err-fg"
               : "max-w-[44ch] text-sm text-ink-muted"
           }

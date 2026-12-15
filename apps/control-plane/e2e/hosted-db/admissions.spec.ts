@@ -24,8 +24,9 @@ import {
  * The admin is on the reviewer list this config sets (`EVORRA_ORGANIZATION_REVIEWERS`); the
  * operator is not. One application has a BIN the bank register does not know, so the pipeline can
  * only hand it to a person, and the admin approves it by hand; the other is Kaspi's, so the policy
- * approves it on its own. Neither writes to the audit chain — no admission event type exists yet —
- * and the chain must come out of the run exactly as valid as it went in.
+ * approves it on its own and the pipeline provisions it. Neither decision writes to the bank's audit
+ * chain — no admission event type exists yet, and the provisioning goes to the platform chain —
+ * and the bank's chain must come out of the run exactly as valid as it went in.
  *
  * Serial: one register for the file, and each case builds on the decisions of the one before.
  */
@@ -144,19 +145,22 @@ test("a reviewer on the list sees the queue, re-runs a deferred application and 
   expect(after.types.filter((type) => type.startsWith("admission"))).toEqual([]);
 });
 
-test("the pipeline approves an application the policy allows, on its own", async ({ page }) => {
+test("the pipeline approves an application the policy allows, on its own, and provisions it", async ({
+  page,
+}) => {
   await signInFully(page, ADMIN_SUB, ADMIN_PASSWORD, ADMIN_SEED);
   await page.goto(`/admissions?id=${APPROVABLE_APPLICATION}`);
   await page.getByTestId("admission-detail").getByTestId("run-orchestrate").first().click();
-  // Decided, so the page reads the register again and the button is gone with its result.
+  // Approved and provisioned in one press, so the page reads the register again and the button is
+  // gone with its result. The provisioning itself is proved in `provisioning.spec.ts`.
   const detail = page.getByTestId("admission-detail");
-  await expect(detail).toHaveAttribute("data-state", "decided");
-  await expect(detail).toContainText("Auto-approved");
+  await expect(detail).toHaveAttribute("data-state", "provisioned");
+  await expect(detail).toContainText("Provisioned");
   const row = await applicationRow(APPROVABLE_APPLICATION);
-  expect(row?.state).toBe("decided");
+  expect(row?.state).toBe("provisioned");
   expect(row?.decisionOutcome).toBe("auto_approve");
 
-  // A decided application offers nothing more to press.
+  // A provisioned application offers nothing more to press.
   await page.goto(`/admissions?id=${APPROVABLE_APPLICATION}&tab=actions`);
   await expect(page.getByTestId("run-orchestrate")).toHaveCount(0);
   await expect(page.getByTestId("manual-approve")).toHaveCount(0);

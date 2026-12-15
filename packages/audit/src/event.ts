@@ -97,7 +97,21 @@ const text = z.string().min(1).max(4_096);
  * behind a predicate would be the wrong edge. A failed login carries an attacker-chosen subject,
  * so bounding it is what keeps the trail readable.
  */
-const OPERATOR_SUBJECT = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export const OPERATOR_SUBJECT = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/**
+ * A principal of the platform itself rather than a person: `platform:` and a lowercase name. It
+ * may act on a tenant (a workspace provisioned from an application the admission policy approved
+ * on its own) and on nothing else — it cannot sign in, propose or approve a policy, or invite,
+ * promote or deactivate an operator. So it is accepted on the tenant kinds alone, below.
+ */
+export const PLATFORM_SUBJECT = /^platform:[a-z][a-z0-9-]{0,63}$/u;
+
+/**
+ * The admission pipeline as an actor: who provisioned a workspace when the PDP, not a person,
+ * approved the application. The one place this name is written; the writer imports it from here.
+ */
+export const PLATFORM_ADMISSION_PRINCIPAL = "platform:admission-pipeline";
 
 /** Ranges of invisibles and bidi controls, written out by code point rather than as a class. */
 const UNSAFE_RANGES: readonly (readonly [number, number])[] = [
@@ -127,6 +141,23 @@ const operatorSubject = z
   .refine(
     (value) =>
       OPERATOR_SUBJECT.test(value) &&
+      value === value.toLowerCase() &&
+      value === value.normalize("NFC") &&
+      !hasUnsafeCharacter(value),
+  );
+
+/**
+ * Who provisioned a tenant: an operator, in the same spelling as everywhere else, or a principal
+ * of the platform. Used on the tenant kinds only — widening `operatorSubject` itself would let the
+ * pipeline stand where only a person may.
+ */
+export const tenantActorSubject = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) =>
+      (OPERATOR_SUBJECT.test(value) || PLATFORM_SUBJECT.test(value)) &&
       value === value.toLowerCase() &&
       value === value.normalize("NFC") &&
       !hasUnsafeCharacter(value),
@@ -231,14 +262,15 @@ const eventSchema = z.discriminatedUnion("kind", [
     outcome: z.enum(OPERATOR_OUTCOMES),
     timestamp,
   }),
-  // Tenant actions (migration 0015). A workspace provisioned from an application decided by hand:
-  // which application, and the workspace it became. No `subjectSub` — the subject is a company
-  // with no account yet — and no tool.
+  // Tenant actions (migration 0015). A workspace provisioned from an approved application: which
+  // application, and the workspace it became. No `subjectSub` — the subject is a company with no
+  // account yet — and no tool. The actor is the admin who approved it by hand, or the platform
+  // principal when the policy approved it on its own: the only kinds a platform principal may sign.
   ...TENANT_EVENT_KINDS.map((kind) =>
     z.strictObject({
       kind: z.literal(kind),
       requestId: operatorRequestId,
-      operatorSub: operatorSubject,
+      operatorSub: tenantActorSubject,
       outcome: z.enum(OPERATOR_OUTCOMES),
       applicationId: z.string().regex(APPLICATION_ID_PATTERN),
       workspaceId: z.string().max(63).regex(WORKSPACE_ID_PATTERN),
