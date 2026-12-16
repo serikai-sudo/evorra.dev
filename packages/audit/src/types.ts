@@ -121,8 +121,9 @@ export const ACCOUNT_EVENT_KINDS = [
 export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
 
 /**
- * The kind that is about a tenant rather than a person or a policy: an admin on the reviewer list
- * provisioning a workspace from an application decided by hand (migration 0015). It names the
+ * The kind that is about a tenant rather than a person or a policy: a workspace provisioned from an
+ * approved application (migration 0015) — by an admin on the reviewer list when a person approved
+ * it, or by the admission pipeline's platform principal when the policy did. It names the
  * application and the workspace it became, and no `subjectSub` — the subject is a company, which
  * has no account yet. It is written to the platform chain, the rows with no workspace, because
  * provisioning is done to a tenant and not by one.

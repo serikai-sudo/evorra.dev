@@ -63,6 +63,36 @@ describe("the admissions actions", () => {
     expect(database).toBeLessThan(write);
   });
 
+  it("provisions through the pipeline's door after a policy approval, on the same handle", () => {
+    const run = bodyOf("runOrchestrateAction");
+    const orchestrate = run.indexOf(".orchestrate(");
+    const approved = run.indexOf('result.outcome === "auto_approve"');
+    expect(orchestrate).toBeGreaterThan(-1);
+    expect(approved).toBeGreaterThan(orchestrate);
+    expect(run).toMatch(/await provisionApproved\(db, applicationId\)/u);
+    expect(run).toMatch(/const db = admissionDatabase\(database\.value\);/u);
+    expect(bodyOf("provisionApproved")).toMatch(
+      /autoProvisionWorkspace\(\{ db, clock: Date\.now \}, \{ applicationId \}\)/u,
+    );
+    // Never the human door from here: the pipeline signs its own approvals.
+    expect(SOURCE).not.toMatch(/provisionWorkspace\(/u);
+  });
+
+  it("finishes a decided application whose workspace never came, on the orchestrator's refusal", () => {
+    const run = bodyOf("runOrchestrateAction");
+    expect(run).toMatch(
+      /result\.code === "application_not_collecting"\s*\?\s*await finishStraggler\(db, applicationId\)/u,
+    );
+    expect(bodyOf("finishStraggler")).toMatch(/autoProvisionWorkspace\(/u);
+  });
+
+  it("says a provisioning that did not land, rather than reporting success", () => {
+    expect(bodyOf("provisionApproved")).toMatch(
+      /status: "unprovisioned", code: provisioned\.code/u,
+    );
+    expect(bodyOf("finishStraggler")).toMatch(/status: "unprovisioned", code: provisioned\.code/u);
+  });
+
   it("takes the actor from the verified session, never from the form", () => {
     const decide = bodyOf("decide");
     expect(decide).toMatch(/actorSub: admin\.sub/u);

@@ -5,13 +5,15 @@ import type {
 } from "@mcpshield/policy-engine";
 import type { StatusTone } from "@mcpshield/ui/components/status-pill";
 
+import type { AutoProvisionRefusal } from "./admission-provisioning";
+
 /**
  * The view model of the admissions screen: what one row of the tenant application register, and
  * the signals recorded about it, look like on a page.
  *
  * Pure and without a runtime import, because the action buttons are a client component and read
  * their phrases from here; `client-graph.test.ts` fails the gate if a browser path reaches a server
- * package. The policy-engine import is a type and is erased by the compiler.
+ * package. The policy-engine and provisioning imports are types and are erased by the compiler.
  */
 
 export const ADMISSION_STATES = [
@@ -158,9 +160,22 @@ export function queueStatus(row: {
   }
 }
 
-/** Undecided and still waiting: the only applications any action on this screen can change. */
+/** Undecided and still waiting: the only applications a person can decide on this screen. */
 export function isOpen(state: string): boolean {
   return state === "collecting";
+}
+
+/**
+ * Where the pipeline button is offered: an open application, and one the policy approved that has
+ * no workspace yet. The second is a run whose provisioning did not land — a crash between the
+ * decision and the workspace, or a slug somebody else holds — and pressing again finishes it. A
+ * person's approval is not offered here: its workspace is theirs to provision.
+ */
+export function mayRunPipeline(row: {
+  readonly state: string;
+  readonly decisionOutcome: string | null;
+}): boolean {
+  return isOpen(row.state) || (row.state === "decided" && row.decisionOutcome === "auto_approve");
 }
 
 export function parseFilter(value: unknown): AdmissionFilter {
@@ -413,7 +428,11 @@ export type RunState =
       readonly reason:
         "incomplete_signals" | "collector_unavailable" | "pdp_error" | "non_kz_identifier";
     }
-  | { readonly status: "refused"; readonly code: RunRefusal };
+  | { readonly status: "refused"; readonly code: RunRefusal }
+  /** The policy approved it and the workspace now exists. */
+  | { readonly status: "provisioned"; readonly workspaceId: string }
+  /** The policy approved it and the decision stands, but the workspace was not created. */
+  | { readonly status: "unprovisioned"; readonly code: AutoProvisionRefusal };
 
 export const RUN_REFUSAL_TEXT: Readonly<Record<RunRefusal, string>> = Object.freeze({
   forbidden: "Only an admissions reviewer can run the pipeline.",
@@ -429,6 +448,26 @@ export const RUN_DEFERRED_TEXT: Readonly<Record<string, string>> = Object.freeze
   pdp_error: "Ran. The policy engine gave no usable answer; nothing was decided.",
   non_kz_identifier: "Ran. Only a Kazakh BIN can be screened today; nothing was recorded.",
 });
+
+/**
+ * The decision is recorded either way; these say that the workspace is what is missing, and why.
+ * Read beside the button, which stays offered while the application is approved without one.
+ */
+export const PROVISION_FAILURE_TEXT: Readonly<Record<AutoProvisionRefusal, string>> = Object.freeze(
+  {
+    invalid_input:
+      "Auto-approved, but the workspace was not created: that is not an application id.",
+    not_found: "Auto-approved, but the workspace was not created: the application is gone.",
+    not_decided:
+      "Auto-approved, but the workspace was not created: the application is no longer decided.",
+    not_auto_approval:
+      "Auto-approved, but the workspace was not created: the decision on record is not the policy's.",
+    slug_taken:
+      "Auto-approved, but the workspace was not created: another workspace already holds the slug this application asked for.",
+    unavailable:
+      "Auto-approved, but the workspace was not created: the register did not answer. Run again to finish it.",
+  },
+);
 
 export type ManualRefusal =
   | "forbidden"

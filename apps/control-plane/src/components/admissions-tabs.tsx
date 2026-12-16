@@ -27,6 +27,7 @@ import {
   admissionsHref,
   ageText,
   isOpen,
+  mayRunPipeline,
   payloadText,
   queueStatus,
   routingText,
@@ -74,6 +75,7 @@ export function AdmissionDetail({
     signals.source === "live" ? signals.data.filter((s) => s.supersededAt === null).length : 0;
   const status = queueStatus({ ...application, liveSignals });
   const open = isOpen(application.state);
+  const runnable = mayRunPipeline(application);
   const routing = pdp.kind === "evaluated" && open ? pdp.routing : undefined;
 
   return (
@@ -111,7 +113,7 @@ export function AdmissionDetail({
             ) : null}
           </div>
         </div>
-        {open ? <RunOrchestrate applicationId={application.id} /> : null}
+        {runnable ? <RunOrchestrate applicationId={application.id} /> : null}
       </div>
 
       <nav
@@ -417,7 +419,7 @@ function ActionsTab({
     <div className="flex flex-col gap-4">
       {decided === undefined ? null : (
         <Alert
-          tone={STATUS_TONE[decided] === "ok" ? "success" : "err"}
+          tone={STATUS_TONE[decided] === "err" ? "err" : "success"}
           data-testid="action-decided"
         >
           Decided: {STATUS_LABEL[decided]}, {instant(application.decidedAt)}.
@@ -427,9 +429,13 @@ function ActionsTab({
         <ActionCard
           testid="action-card-run"
           title="Re-run orchestrate"
-          body="Runs both collectors and the policy engine again. A reading that is still fresh is reused, not taken again. A decision is written only on an automatic approval or a sanctions match."
+          body="Runs both collectors and the policy engine again. A reading that is still fresh is reused, not taken again. A decision is written only on an automatic approval or a sanctions match, and an automatic approval provisions the workspace in the same press — or finishes one that did not land."
         >
-          {open ? <RunOrchestrate applicationId={application.id} size="sm" /> : closed}
+          {mayRunPipeline(application) ? (
+            <RunOrchestrate applicationId={application.id} size="sm" />
+          ) : (
+            closed
+          )}
         </ActionCard>
         <ActionCard
           testid="action-card-approve"

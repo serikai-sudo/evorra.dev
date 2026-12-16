@@ -446,3 +446,68 @@ export async function workspaceRow(id: string) {
     return row;
   });
 }
+
+/** Approved by the policy, its workspace never created: a run that crashed between the two. */
+export const STRAGGLER_APPLICATION = "app_e2eStragglerAAAAAAAAAA";
+export const STRAGGLER_SLUG = "halyk-straggler";
+/** Approved by the policy, asking for a slug another tenant already holds. */
+export const STRAGGLER_TAKEN_APPLICATION = "app_e2eStragglerTakenAAAAA";
+
+/**
+ * Two applications already decided `auto_approve` with no workspace, inserted as the owner the way
+ * an orchestrator run would leave them if the provisioning after it never landed. The second asks
+ * for `PROVISIONED_SLUG`, which the hand-approved journey takes first.
+ */
+export async function seedAutoDecidedApplications(): Promise<void> {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const decided = {
+    orgCountry: "KZ",
+    orgIdentifierType: "kz_bin",
+    state: "decided",
+    decisionOutcome: "auto_approve",
+    decidedAt: new Date(now),
+    expiresAt: new Date(now + 7 * 86_400_000),
+  } as const;
+  await withRegister(async (db) => {
+    await db.insert(tenantApplications).values([
+      {
+        ...decided,
+        id: STRAGGLER_APPLICATION,
+        applicantSub: "it@halyk-straggler.example",
+        orgLegalName: "Halyk Straggler JSC",
+        orgIdentifierValue: "940140000385",
+        requestedWorkspaceSlug: STRAGGLER_SLUG,
+      },
+      {
+        ...decided,
+        id: STRAGGLER_TAKEN_APPLICATION,
+        applicantSub: "it@steppe-again.example",
+        orgLegalName: "Steppe Again LLP",
+        orgIdentifierValue: "210440099999",
+        requestedWorkspaceSlug: PROVISIONED_SLUG,
+      },
+    ]);
+  });
+}
+
+/** Who signed each `tenant_provisioned` entry of the platform chain, in chain order. */
+export async function platformActors(): Promise<readonly string[]> {
+  const handle = admissionHandle();
+  try {
+    const rows = await handle.db
+      .select({ payload: sql<string>`${auditEvents.payload}::text` })
+      .from(auditEvents)
+      .where(eq(auditEvents.eventType, "tenant_provisioned"))
+      .orderBy(asc(auditEvents.sequenceNumber));
+    return rows.map((row) => {
+      const payload: unknown = JSON.parse(row.payload);
+      const actor: unknown =
+        typeof payload === "object" && payload !== null
+          ? Reflect.get(payload, "operatorSub")
+          : undefined;
+      return typeof actor === "string" ? actor : "[unreadable]";
+    });
+  } finally {
+    await handle.close();
+  }
+}

@@ -5,11 +5,25 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import { AuditError } from "./errors";
-import { prepareEvent, storedPayload } from "./event";
+import {
+  OPERATOR_SUBJECT,
+  PLATFORM_ADMISSION_PRINCIPAL,
+  PLATFORM_SUBJECT,
+  prepareEvent,
+  storedPayload,
+  tenantActorSubject,
+} from "./event";
 import { computeEventHash, genesisHash } from "./hash";
 import { buildOperatorEvent, operatorRequestId, recordOperatorAction } from "./operator-events";
 import { buildChain } from "./test-chain";
-import type { AuditEvent, AuditRecord, AuditSink, OperatorEvent } from "./types";
+import type {
+  AuditEvent,
+  AuditRecord,
+  AuditSink,
+  OperatorEvent,
+  OperatorEventKind,
+  TenantEventKind,
+} from "./types";
 import { checkChainSegment, type ChainRow } from "./verify";
 
 /** Mutual assignability, as in `types.test.ts`: a drift is a type error, not a failing test. */
@@ -732,5 +746,150 @@ describe("findings of the step 20a review", () => {
     const prepared = prepareEvent(operatorEvent({ operatorSub: "caf\u00e9@bank.example" }));
     expect(prepared.columns.eventType).toBe("policy_approved");
     expect(prepared.columns.toolName).toBeNull();
+  });
+});
+
+describe("the platform principal: a tenant's provisioner and nothing else", () => {
+  const APPLICATION = "app_AAAAAAAAAAAAAAAAAAAAAA";
+  const WORKSPACE = "kaspi-bank";
+
+  /** A record as the writer hands it to the chain, bypassing the builder: the schema is the gate. */
+  function tenantRecord(operatorSub: string): Record<string, unknown> {
+    return {
+      kind: "tenant_provisioned",
+      requestId: operatorRequestId(),
+      operatorSub,
+      outcome: "success",
+      applicationId: APPLICATION,
+      workspaceId: WORKSPACE,
+      timestamp: new Date(FIXED),
+    };
+  }
+
+  /**
+   * Every kind a person signs, each in a shape the chain accepts from a person. Keyed by the
+   * kinds themselves, so a new human kind is a type error here until it is given a case.
+   */
+  const HUMAN_KINDS: Readonly<
+    Record<Exclude<OperatorEventKind, TenantEventKind>, Readonly<Record<string, unknown>>>
+  > = {
+    operator_login: {},
+    policy_proposed: { versionNumber: 7, irHash: "a".repeat(32) },
+    policy_approved: { versionNumber: 7, irHash: "a".repeat(32) },
+    policy_deployed: { versionNumber: 7, irHash: "a".repeat(32) },
+    operator_invited: { subjectSub: "joiner@bank.example", roles: ["reviewer"] },
+    operator_activated: { subjectSub: "joiner@bank.example", roles: ["reviewer"] },
+    role_changed: {
+      subjectSub: "joiner@bank.example",
+      fromRoles: ["reviewer"],
+      toRoles: ["operator"],
+    },
+    operator_deactivated: { subjectSub: "joiner@bank.example" },
+  };
+
+  function humanRecord(
+    kind: string,
+    fields: Readonly<Record<string, unknown>>,
+    operatorSub: string,
+  ): Record<string, unknown> {
+    return {
+      kind,
+      requestId: operatorRequestId(),
+      operatorSub,
+      outcome: "success",
+      timestamp: new Date(FIXED),
+      ...fields,
+    };
+  }
+
+  it("accepts the pipeline as the actor of a provisioning, and a person too", () => {
+    const pipeline = prepareEvent(tenantRecord(PLATFORM_ADMISSION_PRINCIPAL));
+    expect(JSON.parse(pipeline.canonical)).toMatchObject({
+      kind: "tenant_provisioned",
+      operatorSub: PLATFORM_ADMISSION_PRINCIPAL,
+    });
+    expect(pipeline.columns.toolName).toBeNull();
+    expect(() => prepareEvent(tenantRecord("director@bank.example"))).not.toThrow();
+    expect(() =>
+      buildOperatorEvent({
+        kind: "tenant_provisioned",
+        operatorSub: PLATFORM_ADMISSION_PRINCIPAL,
+        outcome: "success",
+        applicationId: APPLICATION,
+        workspaceId: WORKSPACE,
+        now: () => FIXED,
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    "platform:",
+    "platform:UPPER",
+    "platform:with space",
+    `platform:${"a".repeat(65)}`,
+    "platform:ok:extra",
+    `P${PLATFORM_ADMISSION_PRINCIPAL.slice(1)}`,
+    "platform:-leading",
+    "platform:9digit",
+    `${PLATFORM_ADMISSION_PRINCIPAL}\u200b`,
+    "platform:admission\u202epipeline",
+    "platform-admission-pipeline",
+  ])("refuses a platform principal of the wrong form on a tenant record: %j", (operatorSub) => {
+    expect(() => prepareEvent(tenantRecord(operatorSub))).toThrow(AuditError);
+  });
+
+  it.each(Object.entries(HUMAN_KINDS))(
+    "refuses the platform principal as the actor of %s",
+    (kind, fields) => {
+      // The control: the same record signed by a person is accepted, so the refusal is the actor's.
+      expect(() => prepareEvent(humanRecord(kind, fields, SUB))).not.toThrow();
+      expect(() => prepareEvent(humanRecord(kind, fields, PLATFORM_ADMISSION_PRINCIPAL))).toThrow(
+        AuditError,
+      );
+    },
+  );
+
+  it("covers every human kind there is", () => {
+    expect(Object.keys(HUMAN_KINDS).sort()).toEqual(
+      [
+        "operator_activated",
+        "operator_deactivated",
+        "operator_invited",
+        "operator_login",
+        "policy_approved",
+        "policy_deployed",
+        "policy_proposed",
+        "role_changed",
+      ].sort(),
+    );
+  });
+
+  it("is a platform subject and a tenant actor, and not an operator", () => {
+    expect(PLATFORM_SUBJECT.test(PLATFORM_ADMISSION_PRINCIPAL)).toBe(true);
+    expect(tenantActorSubject.safeParse(PLATFORM_ADMISSION_PRINCIPAL).success).toBe(true);
+    expect(OPERATOR_SUBJECT.test(PLATFORM_ADMISSION_PRINCIPAL)).toBe(false);
+  });
+
+  it("chains a pipeline provisioning between a person's logins", () => {
+    const at = (offset: number) => () => FIXED + offset;
+    const login = (offset: number): OperatorEvent =>
+      buildOperatorEvent({
+        kind: "operator_login",
+        operatorSub: SUB,
+        outcome: "success",
+        now: at(offset),
+      });
+    const pipeline = buildOperatorEvent({
+      kind: "tenant_provisioned",
+      operatorSub: PLATFORM_ADMISSION_PRINCIPAL,
+      outcome: "success",
+      applicationId: APPLICATION,
+      workspaceId: WORKSPACE,
+      now: at(2_000),
+    });
+    const rows = buildChain([login(1_000), pipeline, login(3_000)]);
+    const segment = checkChainSegment(rows, { nextSequence: 1n, prevHash: genesisHash() });
+    expect(segment.hardBreak).toBeUndefined();
+    expect(segment.checked).toBe(3);
   });
 });
