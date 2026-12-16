@@ -193,6 +193,40 @@ export function readInviteTtlMs(source: EnvSource): OptionalConfig<number> {
   return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
 }
 
+/** One hour to one year. Below the floor an application could lapse before anybody screens it. */
+const APPLICATION_TTL_MIN_MS = 3_600_000;
+const APPLICATION_TTL_MAX_MS = 31_536_000_000;
+
+/** Thirty days: long enough for a reviewer to reach an application the policy could not clear. */
+export const DEFAULT_APPLICATION_TTL_MS = 2_592_000_000;
+
+const applicationTtlField = z
+  .string()
+  .regex(/^\d{1,11}$/)
+  .transform((raw) => Number.parseInt(raw, 10))
+  .refine(
+    (value) =>
+      Number.isSafeInteger(value) &&
+      value >= APPLICATION_TTL_MIN_MS &&
+      value <= APPLICATION_TTL_MAX_MS,
+  );
+
+/**
+ * `MCPSHIELD_APPLICATION_TTL_MS`: how long a public application stays undecided before it lapses.
+ *
+ * `absent` when unset, and the caller takes `DEFAULT_APPLICATION_TTL_MS`. Set but unreadable is
+ * `invalid`, not the default: a deployment that meant to shorten the window and mistyped it must
+ * not quietly get thirty days.
+ */
+export function readApplicationTtlMs(source: EnvSource): OptionalConfig<number> {
+  const raw = nonEmpty(source["MCPSHIELD_APPLICATION_TTL_MS"]);
+  if (raw === undefined) {
+    return { kind: "absent" };
+  }
+  const parsed = applicationTtlField.safeParse(raw);
+  return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
+}
+
 /** The shape `workspaces.id` and every slug of this deployment take. */
 const PLATFORM_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

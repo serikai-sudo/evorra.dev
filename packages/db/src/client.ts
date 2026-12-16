@@ -25,6 +25,11 @@ export type DatabaseHandle = {
    * tenant application register and its signals and nothing a tenant or the sign-in path owns.
    */
   readonly admission: Database;
+  /**
+   * Public intake (0016): every transaction runs as `evorra_intake`, which may INSERT the ten
+   * columns of an undecided application and nothing else — no read, no decision, no rewrite.
+   */
+  readonly intake: Database;
   readonly close: () => Promise<void>;
   readonly forWorkspace: (workspaceId: string) => Database;
 };
@@ -45,6 +50,7 @@ export function createDatabase(databaseUrl: string, workspaceId?: string): Datab
     db: workspaceId === undefined ? platform : forWorkspace(workspaceId),
     identity: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_identity"),
     admission: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_admission"),
+    intake: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_intake"),
     forWorkspace,
     close: () => pool.end(),
   };

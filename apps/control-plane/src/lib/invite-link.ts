@@ -106,13 +106,27 @@ export function newInviteToken(
   return tokenHash === undefined ? undefined : Object.freeze({ token, tokenHash });
 }
 
-function newInviteId(random: (bytes: number) => Uint8Array): string | undefined {
+/**
+ * A register id: `prefix` and 16 random bytes in base64url, 22 characters with no padding — the
+ * shape the `*_id_shape` CHECKs of `operator_invites` (`inv_`) and `tenant_applications` (`app_`)
+ * demand. `undefined` if the random source did not answer with sixteen bytes. One definition, so
+ * two registers cannot drift in how they mint ids.
+ */
+export function prefixedId(
+  prefix: "inv_" | "app_",
+  random: (bytes: number) => Uint8Array = randomBytes,
+): string | undefined {
   const bytes = random(ID_BYTES);
   if (bytes.length !== ID_BYTES) {
     return undefined;
   }
-  const id = `inv_${Buffer.from(bytes).toString("base64url")}`;
-  return ID_PATTERN.test(id) ? id : undefined;
+  const id = `${prefix}${Buffer.from(bytes).toString("base64url")}`;
+  return /^(?:inv|app)_[A-Za-z0-9_-]{22}$/.test(id) ? id : undefined;
+}
+
+function newInviteId(random: (bytes: number) => Uint8Array): string | undefined {
+  const id = prefixedId("inv_", random);
+  return id !== undefined && ID_PATTERN.test(id) ? id : undefined;
 }
 
 /**

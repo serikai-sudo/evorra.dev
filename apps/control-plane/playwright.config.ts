@@ -42,14 +42,18 @@ export default defineConfig({
     // The public page and the gate in front of the console: no session on purpose.
     {
       name: "anonymous",
-      testMatch: /public\.spec\.ts/,
+      // Anchored to the top of `e2e/`: the hosted-db suite has an `apply.spec.ts` of its own.
+      testMatch: /[\\/]e2e[\\/](public|apply)\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "operator",
       // A project's own `testIgnore` replaces the config's, so the hosted suites — which have
       // their own configs, servers and ports — are listed here, not at the top level.
-      testIgnore: [/(public|reviewer|operator-role)\.spec\.ts/, /[\\/]e2e[\\/]hosted(-db)?[\\/]/],
+      testIgnore: [
+        /(public|apply|reviewer|operator-role)\.spec\.ts/,
+        /[\\/]e2e[\\/]hosted(-db)?[\\/]/,
+      ],
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/operator.json" },
     },
     // A session that may read and may not change the register.

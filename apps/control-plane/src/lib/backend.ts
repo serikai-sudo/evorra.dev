@@ -791,6 +791,19 @@ export function admissionDatabase(databaseUrl: string): Database {
   return handle.admission;
 }
 
+/**
+ * The public intake handle (0016): every transaction runs as `evorra_intake`, which can insert an
+ * undecided application and do nothing else. Same pool as `sharedDatabase`.
+ */
+export function intakeDatabase(databaseUrl: string): Database {
+  let handle = pools.get(databaseUrl);
+  if (!handle) {
+    handle = createDatabase(databaseUrl);
+    pools.set(databaseUrl, handle);
+  }
+  return handle.intake;
+}
+
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
   const db = sharedDatabase(databaseUrl, currentWorkspace());
