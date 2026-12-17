@@ -12,7 +12,7 @@ const CLAIMS = ["MFA", "RBAC", "AIR-GAPPED", "FOUR-EYES"];
  * accent of the palette rather than a photo that no longer matches it. `bg-cosmos-bg` stays under
  * it as the flat colour, so a browser that drops the gradient still gets white text on dark blue.
  */
-const COSMOS =
+export const COSMOS =
   "radial-gradient(1100px 520px at 12% 8%, rgba(14,134,219,0.30), transparent 62%)," +
   "radial-gradient(820px 520px at 88% 92%, rgba(10,78,128,0.50), transparent 60%)," +
   "linear-gradient(160deg, #0a1b33 0%, #0a2340 55%, #0c2c4d 100%)";

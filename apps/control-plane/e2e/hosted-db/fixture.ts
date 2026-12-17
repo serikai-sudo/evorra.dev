@@ -511,3 +511,59 @@ export async function platformActors(): Promise<readonly string[]> {
     await handle.close();
   }
 }
+
+/** Every application one address has made, oldest first, as the register holds it. */
+export async function applicationsOf(applicantSub: string) {
+  return withRegister(async (db) =>
+    db
+      .select({
+        id: tenantApplications.id,
+        applicantSub: tenantApplications.applicantSub,
+        orgLegalName: tenantApplications.orgLegalName,
+        orgCountry: tenantApplications.orgCountry,
+        orgIdentifierType: tenantApplications.orgIdentifierType,
+        orgIdentifierValue: tenantApplications.orgIdentifierValue,
+        requestedWorkspaceSlug: tenantApplications.requestedWorkspaceSlug,
+        state: tenantApplications.state,
+        decisionOutcome: tenantApplications.decisionOutcome,
+        createdAt: tenantApplications.createdAt,
+        expiresAt: tenantApplications.expiresAt,
+      })
+      .from(tenantApplications)
+      .where(eq(tenantApplications.applicantSub, applicantSub))
+      .orderBy(asc(tenantApplications.createdAt)),
+  );
+}
+
+/** How many applications the register holds in all. */
+export async function applicationCount(): Promise<number> {
+  return withRegister(async (db) => {
+    const result = await db.execute(sql`select count(*)::int as n from tenant_applications`);
+    const n: unknown = result.rows[0]?.["n"];
+    return typeof n === "number" ? n : -1;
+  });
+}
+
+/**
+ * One statement run as `evorra_intake` (0016), the role the public form writes through: `"ok"`
+ * if it went through, otherwise the SQLSTATE it was refused with.
+ */
+export async function asIntake(statement: string): Promise<string> {
+  const handle = createDatabase(required("E2E_DATABASE_URL"));
+  try {
+    await handle.intake.transaction(async (tx) => {
+      await tx.execute(sql.raw(statement));
+    });
+    return "ok";
+  } catch (error) {
+    for (let current: unknown = error, depth = 0; depth < 4; depth += 1) {
+      if (typeof current !== "object" || current === null) break;
+      const code: unknown = Object.getOwnPropertyDescriptor(current, "code")?.value;
+      if (typeof code === "string") return code;
+      current = Object.getOwnPropertyDescriptor(current, "cause")?.value;
+    }
+    return "unknown";
+  } finally {
+    await handle.close();
+  }
+}

@@ -22,3 +22,23 @@ export function sqlStateOf(error: unknown): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * The constraint a failed query names, read the same way as the SQLSTATE: an own property of the
+ * error or of its cause, never the message. A constraint name is schema, not data, so a writer may
+ * branch on it — which unique index a 23505 came from decides whether it is the applicant's answer
+ * or a fault.
+ */
+export function constraintOf(error: unknown): string | undefined {
+  for (let current: unknown = error, depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) {
+      return undefined;
+    }
+    const constraint: unknown = Object.getOwnPropertyDescriptor(current, "constraint")?.value;
+    if (typeof constraint === "string") {
+      return constraint;
+    }
+    current = Object.getOwnPropertyDescriptor(current, "cause")?.value;
+  }
+  return undefined;
+}

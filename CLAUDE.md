@@ -1410,6 +1410,76 @@ requiredOutcome, operatorSub, now})` делает всё от `SELECT … FOR UP
     PDP, — исход в строке заявки, а не подпись.
   - В цепочку по-прежнему не пишется само решение оркестратора (типа `admission_events` нет).
 
+### admissions: публичная подача `/apply` (миграция `0016`)
+
+До шага заявку в `tenant_applications` создавали только сиды, поэтому пайплайн (#13 экран, #15/#16
+провиженинг) нечем было запустить снаружи. `/apply` — внешняя дверь: компания сама подаёт заявку,
+writer вставляет одну строку `collecting`, и дальше её ведёт существующий оркестратор.
+
+- **Роль `evorra_intake` (0016, `--custom`, снапшот равен 0015).**
+  - NOLOGIN NOINHERIT, ассерт unprivileged по образцу 0014.
+  - Один грант: `INSERT` на 10 колонок нерешённой заявки (`id`, `applicant_sub`, `org_*`,
+    `requested_workspace_slug`, `state`, `created_at`, `expires_at`).
+  - Нет INSERT на `decision_outcome`, `decided_at`, `provisioned_workspace_id`: CHECK
+    `decided_at_matches_state` требует их для `decided`/`provisioned`, поэтому роль физически
+    может создать только нерешённую заявку.
+  - Нет SELECT, UPDATE, DELETE: форма не читает чужие заявки, не переписывает и не отзывает свою.
+  - RLS на таблице нет, политик не нужно. `createDatabase().intake` + `intakeDatabase(url)`.
+- **INSERT — сырым SQL, не drizzle-builder-ом** (измерено в `pg-core/dialect.js`):
+  `insert().values()` перечисляет **все** колонки таблицы и шлёт `DEFAULT` для незаданных, а
+  Postgres проверяет column-privilege на каждой названной колонке, `DEFAULT` тоже. Builder
+  потребовал бы ровно те гранты, которые 0016 не даёт. Writer называет 10 колонок явно, без
+  `RETURNING` (id минтится заранее общим `prefixedId("app_")`, вынесенным из `invite-link.ts`).
+  Закреплено пином по исходнику и живой пробой (drizzle-форма с `DEFAULT` → `42501`).
+- **Writer `lib/application-intake.ts`.**
+  - `parseApplication` — чистая, зеркало CHECK-ов 0012; собирает **все** ошибки полей.
+  - Адрес — `canonicalSubject` (lower, NFC, без пробелов).
+  - `submitApplication` никогда не бросает: `invalid_input` (без БД) | `already_applied` |
+    `unavailable`.
+  - `already_applied` — только 23505 с constraint `tenant_applications_active_applicant_key`
+    (`constraintOf` в `sql-errors.ts`). 23505 по PK и всё прочее → `unavailable` + одна строка
+    stderr с SQLSTATE, без данных заявителя.
+  - `expires_at = created_at + MCPSHIELD_APPLICATION_TTL_MS` (3 600 000..31 536 000 000,
+    по умолчанию 30 дней; заданный невалидный → `unavailable`, не дефолт).
+- **Action `app/apply/actions.ts`**, порядок: лимитер сети (`APPLY_LIMIT` 5/мин по
+  `x-forwarded-for`) → конфиг → разбор → лимитер адреса (`APPLY_ADDRESS_LIMIT` 3/10 мин по
+  каноническому email) → writer. Нечитаемый контекст запроса → `unavailable`. Ни строки в лог.
+  Второй лимитер делает правдой фразу 429 макета «per address and per network» и ограничивает
+  409 как оракул «есть ли у адреса заявка».
+- **Экран** — по артборду Main/Outcomes: `AuthFrame` получил `panel` и ширину `form`,
+  `ApplyPanel` — степпер из четырёх шагов (градиент `COSMOS` переиспользован). Поля в порядке
+  макета, страна — полный ISO 3166-1 (`lib/iso-countries.ts`, 249 кодов, литеральная таблица из
+  `Intl.DisplayNames` на момент написания) плюс «Other…». Сегмент BIN/Other — нативные radio.
+  200 и 409 заменяют форму, 429 и 422 стоят над ней. 422 дополнительно показывает ошибки инлайн
+  и эхом только длину BIN и отвергнутый slug. `unavailable` — `Alert`. Значения возвращаются в
+  состоянии action-а: React сбрасывает форму после action.
+- **Три фразы макета исправлены на правду** (решение пользователя):
+  - подвал панели — «append-only register» вместо «tamper-evident chain»: подача и решение
+    оркестратора в цепочку не пишутся;
+  - 200/409 — без обещания письма: почты в контуре нет, ссылка `app_…` — единственная квитанция;
+  - шаг 1 — «register of Kazakh second-tier banks (BVU)», а не «business register».
+- **Тесты.**
+  - db +7: `application-intake-role.test.ts`.
+  - control-plane unit +57 (928 → 985): writer 38, view 13, action 6.
+  - Гейтовый e2e: `apply.spec.ts` 3 в проекте `anonymous` (его `testMatch` теперь привязан к
+    корню `e2e/`, потому что у hosted-db свой `apply.spec.ts`).
+  - hosted-db +5: подача → строка `collecting` со всеми полями; повтор → 409, строка одна; 422 →
+    строк не прибавилось; админ жмёт Re-run → `auto_approve` → `provisioned` (дверь #16);
+    живые пробы под `evorra_intake`: INSERT `collecting` проходит, решающие колонки и
+    drizzle-форма с `DEFAULT` → `42501`, SELECT и UPDATE → `42501`, повтор адреса → `23505`.
+- **Ограничения.**
+  - лимитеры в памяти процесса, `x-forwarded-for` подделываем — не защита от распределённой
+    подачи;
+  - 409 раскрывает, что у адреса есть живая заявка (ограничено лимитером адреса);
+  - почты нет: заявитель не узнает решение, кроме как от людей;
+  - HTTP-статус server action всегда 200, mono-метки «200 · created» и т. д. — имена классов
+    исхода из макета;
+  - подача в audit-цепочку не пишется;
+  - `generic`-идентификатор оркестратор оставляет `collecting` (`non_kz_identifier`), то есть
+    его решает reviewer;
+  - адрес не подтверждается: любой может подать от чужого адреса и занять его живую заявку до
+    истечения `expires_at`.
+
 ### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
 
 Фундамент под A1b (runtime), A1c (inbox/outbox) и A1d (экраны): операционного состояния в схеме не

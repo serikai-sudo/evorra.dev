@@ -1,0 +1,122 @@
+"use server";
+
+import { headers } from "next/headers";
+
+import { DEFAULT_APPLICATION_TTL_MS, readApplicationTtlMs, readDatabaseConfig } from "@/env";
+import { parseApplication, submitApplication } from "@/lib/application-intake";
+import { type ApplyState, type ApplyValues, OTHER_COUNTRY } from "@/lib/apply-view";
+import { intakeDatabase } from "@/lib/backend";
+import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-limit";
+
+/**
+ * Submitting a public application.
+ *
+ * A POST endpoint with no session in front of it — the applicant is a company nobody here has met,
+ * which is the point — and the first one that writes to the database for anybody. So it is
+ * bounded twice and holds nothing it does not need:
+ * 1. the forwarded address is counted before the form is read;
+ * 2. the configuration is read; a database or lifetime that is missing or malformed is `unavailable`;
+ * 3. the form is parsed, and a malformed one is answered field by field with nothing written;
+ * 4. the canonical address is counted, so asking "does this address have an application" costs
+ *    the asker a slot;
+ * 5. the writer inserts through `evorra_intake`, the role that can do nothing else.
+ *
+ * Nothing here is logged: the address and the registration number are in every request.
+ */
+
+const networkLimiter = createRateLimiter(APPLY_LIMIT);
+const addressLimiter = createRateLimiter(APPLY_ADDRESS_LIMIT);
+
+/** The caller's forwarded address, for the counter only; `undefined` when it cannot be read. */
+async function callerKey(): Promise<string | undefined> {
+  try {
+    const header = await headers();
+    return header.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  } catch {
+    return undefined;
+  }
+}
+
+function text(form: FormData, name: string): string {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+}
+
+/** What was typed, as typed, to put back into the form: React resets it after an action. */
+function valuesOf(form: FormData): ApplyValues {
+  return Object.freeze({
+    applicantSub: text(form, "applicantSub"),
+    orgLegalName: text(form, "orgLegalName"),
+    orgCountryChoice: text(form, "orgCountryChoice"),
+    orgCountryOther: text(form, "orgCountryOther"),
+    orgIdentifierType: text(form, "orgIdentifierType"),
+    orgIdentifierValue: text(form, "orgIdentifierValue"),
+    requestedWorkspaceSlug: text(form, "requestedWorkspaceSlug"),
+  });
+}
+
+/** The writer's input: the country is the typed code only when the list said "Other…". */
+function applicationOf(values: ApplyValues): Record<string, string> {
+  return {
+    applicantSub: values.applicantSub,
+    orgLegalName: values.orgLegalName,
+    orgCountry:
+      values.orgCountryChoice === OTHER_COUNTRY ? values.orgCountryOther : values.orgCountryChoice,
+    orgIdentifierType: values.orgIdentifierType,
+    orgIdentifierValue: values.orgIdentifierValue,
+    requestedWorkspaceSlug: values.requestedWorkspaceSlug,
+  };
+}
+
+export async function submitApplicationAction(
+  _previous: ApplyState,
+  form: FormData,
+): Promise<ApplyState> {
+  const values = valuesOf(form);
+
+  const caller = await callerKey();
+  if (caller === undefined) {
+    // A request this server cannot see is not one more unbounded caller.
+    return Object.freeze({ status: "unavailable", values });
+  }
+  const byNetwork = networkLimiter.take(caller);
+  if (!byNetwork.allowed) {
+    return Object.freeze({ status: "rate_limited", values, retryAfterMs: byNetwork.retryAfterMs });
+  }
+
+  const database = readDatabaseConfig(process.env);
+  const ttl = readApplicationTtlMs(process.env);
+  if (database.kind !== "present" || ttl.kind === "invalid") {
+    return Object.freeze({ status: "unavailable", values });
+  }
+
+  const application = applicationOf(values);
+  const parsed = parseApplication(application);
+  if (!parsed.ok) {
+    return Object.freeze({ status: "invalid_input", values, fieldErrors: parsed.errors });
+  }
+  const byAddress = addressLimiter.take(parsed.application.applicantSub);
+  if (!byAddress.allowed) {
+    return Object.freeze({ status: "rate_limited", values, retryAfterMs: byAddress.retryAfterMs });
+  }
+
+  const outcome = await submitApplication(
+    {
+      db: intakeDatabase(database.value),
+      clock: Date.now,
+      ttlMs: ttl.kind === "present" ? ttl.value : DEFAULT_APPLICATION_TTL_MS,
+    },
+    application,
+  );
+  if (outcome.ok) {
+    return Object.freeze({ status: "submitted", values, applicationId: outcome.applicationId });
+  }
+  switch (outcome.code) {
+    case "invalid_input":
+      return Object.freeze({ status: "invalid_input", values, fieldErrors: outcome.errors });
+    case "already_applied":
+      return Object.freeze({ status: "already_applied", values });
+    case "unavailable":
+      return Object.freeze({ status: "unavailable", values });
+  }
+}

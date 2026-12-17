@@ -69,3 +69,16 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
 
 /** Ten attempts a minute per address, for each of the two login steps. */
 export const LOGIN_LIMIT = Object.freeze({ limit: 10, windowMs: 60_000, maxKeys: 10_000 });
+
+/**
+ * The public application form, per network: five submissions a minute from one forwarded address.
+ * Checked before the form is even read, so a flood costs this server nothing but the counter.
+ */
+export const APPLY_LIMIT = Object.freeze({ limit: 5, windowMs: 60_000, maxKeys: 10_000 });
+
+/**
+ * The same form, per applicant address: three submissions in ten minutes for one canonical email.
+ * Checked after the form parses and before the register is written, so the 409 answer — which says
+ * whether an address already has a live application — cannot be asked about one address for free.
+ */
+export const APPLY_ADDRESS_LIMIT = Object.freeze({ limit: 3, windowMs: 600_000, maxKeys: 10_000 });
