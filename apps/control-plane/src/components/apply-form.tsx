@@ -134,7 +134,7 @@ function SubmittedCard({
       }
     >
       We&apos;re screening <strong className="font-semibold">{values.orgLegalName.trim()}</strong>{" "}
-      now. The decision is recorded against this reference — approval or refusal.
+      now. The decision, approval or refusal, is recorded against this reference.
     </OutcomeCard>
   );
 }
@@ -319,7 +319,7 @@ export function ApplyForm(): JSX.Element {
                 >
                   {ISO_COUNTRIES.map((country) => (
                     <option key={country.code} value={country.code}>
-                      {country.code} — {country.name}
+                      {country.code}, {country.name}
                     </option>
                   ))}
                   <option value={OTHER_COUNTRY}>Other…</option>
@@ -407,7 +407,7 @@ export function ApplyForm(): JSX.Element {
 
         <Field
           label="Requested workspace address"
-          hint="Lower-case letters, digits and single hyphens, up to 63 characters. Asked for, not reserved — the first approved application to use it takes it."
+          hint="Lower-case letters, digits and single hyphens, up to 63 characters. Asked for, not reserved: the first approved application to use it takes it."
           error={errorFor(state, "requestedWorkspaceSlug")}
         >
           {(control) => (

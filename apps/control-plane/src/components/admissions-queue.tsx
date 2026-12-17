@@ -186,7 +186,7 @@ function QueueBody({
                     </span>
                   </td>
                   <td className="px-5 py-3 font-mono text-sm whitespace-nowrap text-ink lg:px-6">
-                    {row.orgIdentifierType === "kz_bin" ? row.orgIdentifierValue : "—"}
+                    {row.orgIdentifierType === "kz_bin" ? row.orgIdentifierValue : "n/a"}
                   </td>
                   <td className="px-5 py-3 lg:px-6">
                     {status === undefined ? (

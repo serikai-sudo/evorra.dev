@@ -92,6 +92,7 @@ test("a reviewer on the list sees the queue, re-runs a deferred application and 
   await expect(page.getByTestId("run-result").first()).toHaveAttribute("data-status", "deferred");
   await expect(page.getByTestId("run-result").first()).toContainText("Still deferred");
   expect(await applicationSignals(DEFERRED_APPLICATION)).toEqual([
+    { kind: "email_domain", outcome: "corporate" },
     { kind: "kz_bvu_registry", outcome: "no_match" },
     { kind: "ofac_sdn", outcome: "no_match" },
   ]);
@@ -105,7 +106,10 @@ test("a reviewer on the list sees the queue, re-runs a deferred application and 
     "incomplete_signals",
   );
   await page.getByTestId("admission-tab-signals").click();
-  await expect(page.getByTestId("signal-row")).toHaveCount(2);
+  await expect(page.getByTestId("signal-row")).toHaveCount(3);
+  await expect(
+    page.getByTestId("signal-row").filter({ hasText: "Contact email domain" }),
+  ).toContainText("corporate");
   await expect(page.getByTestId("ofac-snapshot-note")).toBeVisible();
 
   // The queue tells deferred from collecting by the readings on record: the one that ran is

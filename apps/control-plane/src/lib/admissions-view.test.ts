@@ -13,6 +13,8 @@ import {
   PROVISION_FAILURE_TEXT,
   RUN_DEFERRED_TEXT,
   RUN_REFUSAL_TEXT,
+  SIGNAL_KIND_LABEL,
+  SIGNAL_KINDS,
   STATUS_LABEL,
   STATUS_TONE,
   admissionsHref,
@@ -27,7 +29,9 @@ import {
   payloadText,
   queueStatus,
   routingOf,
+  signalKindLabel,
   signalStatus,
+  signalTone,
   type SignalRow,
 } from "./admissions-view";
 
@@ -36,6 +40,14 @@ const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const OUTCOMES: readonly AdmissionOutcome[] = [
   "match",
   "no_match",
+  "inconclusive",
+  "error",
+  "unknown",
+];
+const DOMAIN_OUTCOMES: readonly AdmissionOutcome[] = [
+  "corporate",
+  "free_webmail",
+  "disposable",
   "inconclusive",
   "error",
   "unknown",
@@ -62,23 +74,31 @@ function signal(overrides: Partial<SignalRow> = {}): SignalRow {
 }
 
 describe("routing mirrors the orchestrator on the real engine", () => {
-  const pairs = OUTCOMES.flatMap((kz) => OUTCOMES.map((ofac) => [kz, ofac] as const));
+  const triples = OUTCOMES.flatMap((kz) =>
+    OUTCOMES.flatMap((ofac) => DOMAIN_OUTCOMES.map((email) => [kz, ofac, email] as const)),
+  );
 
-  it("covers all 25 pairs", () => {
-    expect(pairs).toHaveLength(25);
+  it("covers all 150 triples", () => {
+    expect(triples).toHaveLength(150);
   });
 
-  it.each(pairs)("kz %s, ofac %s", (kz, ofac) => {
+  it.each(triples)("kz %s, ofac %s, email %s", (kz, ofac, email) => {
     const decision = reevaluate(
       engine,
       APP,
       "evorra",
-      { bin: "971240001315", country: "KZ", kzBvuOutcome: kz, ofacOutcome: ofac },
+      {
+        bin: "971240001315",
+        country: "KZ",
+        kzBvuOutcome: kz,
+        ofacOutcome: ofac,
+        emailDomainOutcome: email,
+      },
       NOW,
     );
     const routed = routingOf(decision, ofac);
     expect(routed).toEqual(mapPdpToOutcome(decision, ofac));
-    if (kz === "match" && ofac === "no_match") {
+    if (kz === "match" && ofac === "no_match" && email === "corporate") {
       expect(routed).toEqual({ kind: "decided", outcome: "auto_approve" });
       expect(decision.reasons).toEqual(["admission-example"]);
     } else if (ofac === "match") {
@@ -105,46 +125,74 @@ describe("routing mirrors the orchestrator on the real engine", () => {
 describe("entity attributes from the readings on record", () => {
   const application = { orgIdentifierValue: "971240001315", orgCountry: "KZ" };
 
-  it("takes the fresh reading of each kind", () => {
-    expect(
-      entityAttrsOf(
-        application,
-        [signal(), signal({ id: "sig_B", signalKind: "ofac_sdn", outcome: "no_match" })],
-        NOW,
-      ),
-    ).toEqual({
+  const ofac = signal({ id: "sig_B", signalKind: "ofac_sdn", outcome: "no_match" });
+  const domain = signal({ id: "sig_C", signalKind: "email_domain", outcome: "corporate" });
+
+  it("takes the fresh reading of each of the three kinds", () => {
+    expect(entityAttrsOf(application, [signal(), ofac, domain], NOW)).toEqual({
       bin: "971240001315",
       country: "KZ",
       kzBvuOutcome: "match",
       ofacOutcome: "no_match",
+      emailDomainOutcome: "corporate",
     });
   });
+
+  it.each([["free_webmail"], ["disposable"]])(
+    "passes a %s classification through as the email outcome",
+    (outcome) => {
+      const attrs = entityAttrsOf(application, [signal(), ofac, { ...domain, outcome }], NOW);
+      expect(attrs?.emailDomainOutcome).toBe(outcome);
+    },
+  );
 
   it("is undefined when a kind has no fresh reading", () => {
     expect(entityAttrsOf(application, [signal()], NOW)).toBeUndefined();
     expect(
       entityAttrsOf(
         application,
-        [signal(), signal({ signalKind: "ofac_sdn", expiresAt: new Date(NOW) })],
+        [signal(), domain, signal({ signalKind: "ofac_sdn", expiresAt: new Date(NOW) })],
         NOW,
       ),
     ).toBeUndefined();
     expect(
       entityAttrsOf(
         application,
-        [signal(), signal({ signalKind: "ofac_sdn", supersededAt: new Date(NOW - 1) })],
+        [signal(), domain, signal({ signalKind: "ofac_sdn", supersededAt: new Date(NOW - 1) })],
         NOW,
       ),
     ).toBeUndefined();
   });
 
+  it("is undefined for an application screened before the contact-domain collector existed", () => {
+    expect(entityAttrsOf(application, [signal(), ofac], NOW)).toBeUndefined();
+    expect(
+      entityAttrsOf(application, [signal(), ofac, { ...domain, expiresAt: new Date(NOW) }], NOW),
+    ).toBeUndefined();
+  });
+
   it("reads an outcome the collectors never emit as unknown", () => {
-    const attrs = entityAttrsOf(
-      application,
-      [signal({ outcome: "maybe" }), signal({ signalKind: "ofac_sdn", outcome: "no_match" })],
-      NOW,
-    );
+    const attrs = entityAttrsOf(application, [signal({ outcome: "maybe" }), ofac, domain], NOW);
     expect(attrs?.kzBvuOutcome).toBe("unknown");
+  });
+
+  it("labels every kind, and a kind it does not know by its own name", () => {
+    expect(Object.keys(SIGNAL_KIND_LABEL)).toEqual([...SIGNAL_KINDS]);
+    expect(SIGNAL_KINDS).toEqual(["kz_bvu_registry", "ofac_sdn", "email_domain"]);
+    expect(signalKindLabel("email_domain")).toBe("Contact email domain");
+    expect(signalKindLabel("email_mx")).toBe("email_mx");
+  });
+
+  it("tones the contact-domain outcomes: corporate ok, free webmail info, disposable warn", () => {
+    expect(signalTone("corporate")).toBe("ok");
+    expect(signalTone("free_webmail")).toBe("info");
+    expect(signalTone("disposable")).toBe("warn");
+    expect(signalTone("match")).toBe("info");
+    expect(signalTone("no_match")).toBe("neutral");
+    // None of them reads as a refusal: none of them can refuse an application.
+    for (const outcome of ["corporate", "free_webmail", "disposable"]) {
+      expect(signalTone(outcome)).not.toBe("err");
+    }
   });
 
   it("names a signal's standing", () => {
@@ -200,7 +248,7 @@ describe("the queue", () => {
     expect(ageText(new Date(NOW - 3 * 3_600_000), NOW)).toBe("3h");
     expect(ageText(new Date(NOW - 5 * 86_400_000), NOW)).toBe("5d");
     expect(ageText(new Date(NOW + 60_000), NOW)).toBe("0m");
-    expect(ageText(null, NOW)).toBe("—");
+    expect(ageText(null, NOW)).toBe("n/a");
   });
 });
 

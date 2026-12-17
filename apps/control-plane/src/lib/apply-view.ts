@@ -9,7 +9,7 @@ import type { IntakeField, IntakeFieldError } from "./application-intake";
  *
  * Three sentences differ from the approved artboard on purpose, because the artboard claimed
  * things this deployment does not do: neither the submission nor the policy's decision is written
- * to the tamper-evident chain (only provisioning is — the register is append-only, which is the
+ * to the tamper-evident chain (only provisioning is; the register is append-only, which is the
  * true claim), there is no mail in the perimeter to "hear" a decision by, and BVU is the register
  * of Kazakh second-tier banks rather than a business register.
  */
@@ -99,8 +99,8 @@ export function fieldTag(field: IntakeField, identifierType: string): string {
 }
 
 /**
- * The applicant's own value, said back where it explains the error — how many digits a BIN had,
- * which slug was refused — as the artboard does. Only for those two: an email or a name repeated
+ * The applicant's own value, said back where it explains the error (how many digits a BIN had,
+ * which slug was refused), as the artboard does. Only for those two: an email or a name repeated
  * back explains nothing. Shown only to the browser that typed it.
  */
 export function valueEcho(error: IntakeFieldError, values: ApplyValues): string | undefined {
@@ -147,7 +147,7 @@ export const OUTCOME_COPY = Object.freeze({
   }),
   invalid_input: Object.freeze({
     label: "422 · check the fields",
-    footnote: "Nothing was recorded — the register only accepts a well-formed application.",
+    footnote: "Nothing was recorded: the register only accepts a well-formed application.",
   }),
 });
 

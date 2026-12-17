@@ -51,7 +51,15 @@ export type DataResourceEntity = {
  * entity attributes stay `string`, so an unknown outcome reaches the policy and is denied by it
  * instead of failing the request.
  */
-export type AdmissionOutcome = "match" | "no_match" | "inconclusive" | "error" | "unknown";
+export type AdmissionOutcome =
+  | "match"
+  | "no_match"
+  | "inconclusive"
+  | "error"
+  | "corporate"
+  | "free_webmail"
+  | "disposable"
+  | "unknown";
 
 /** Tenant application: principal of `approveAdmission` (admission model v1). */
 export type ApplicationEntity = {
@@ -61,6 +69,8 @@ export type ApplicationEntity = {
     readonly country: string;
     readonly kzBvuOutcome: string;
     readonly ofacOutcome: string;
+    /** The `email_domain` reading: `corporate`, `free_webmail` or `disposable` from the collector. */
+    readonly emailDomainOutcome: string;
   };
 };
 
