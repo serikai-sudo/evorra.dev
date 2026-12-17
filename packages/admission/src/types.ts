@@ -162,20 +162,70 @@ export type OfacSdnCollector = Readonly<{
   collect(tx: DatabaseTransaction, input: CollectOfacSdnInput): Promise<CollectOfacSdnResult>;
 }>;
 
+/** A classification of the applicant's contact domain against the pinned lists. */
+export type CollectEmailDomainInput = Readonly<{
+  /** `tenant_applications.id`, which must match `^app_[A-Za-z0-9_-]{22}$`. */
+  applicationId: string;
+  /**
+   * The contact address the applicant stated, usually `tenant_applications.applicant_sub`. Only the
+   * part after its last `@` is read. 1..256 characters, the parent column's bound; an address with
+   * no `@`, an empty domain or whitespace in the domain is refused, not classified.
+   */
+  applicantSub: string;
+}>;
+
+/**
+ * `corporate` is "on neither list": the absence of a finding, not evidence that the applicant owns
+ * the domain. See `email-domain-data.ts`.
+ */
+export type EmailDomainOutcome = "corporate" | "free_webmail" | "disposable";
+
+export type CollectEmailDomainOk = Readonly<{
+  ok: true;
+  /** `tenant_application_signals.id`, matching `^sig_[A-Za-z0-9_-]{22}$`. */
+  signalId: string;
+  outcome: EmailDomainOutcome;
+  /** The domain that was looked up: lower case and NFC, exactly as the payload records it. */
+  screenedDomain: string;
+  collectedAt: Date;
+  expiresAt: Date;
+}>;
+
+export type CollectEmailDomainRefusalCode =
+  | "invalid_input"
+  | "application_not_found"
+  | "application_not_collecting"
+  | "already_active"
+  | "unavailable";
+
+export type CollectEmailDomainRefused = Readonly<{
+  ok: false;
+  code: CollectEmailDomainRefusalCode;
+}>;
+
+export type CollectEmailDomainResult = CollectEmailDomainOk | CollectEmailDomainRefused;
+
+export type EmailDomainCollector = Readonly<{
+  collect(
+    tx: DatabaseTransaction,
+    input: CollectEmailDomainInput,
+  ): Promise<CollectEmailDomainResult>;
+}>;
+
 /**
  * The admission orchestrator: one call, one application, one decision or none.
  *
- * It runs both collectors inside one serializable transaction, hands their outcomes to the admission
- * PDP, and moves the application to `decided` only when the PDP allowed it or the sanctions screening
- * found a positive match. Everything else leaves the application `collecting` for an operator: an
- * automatic refusal needs positive evidence, and "not in the bank register" is not evidence of
- * anything wrong.
+ * It runs the three collectors inside one serializable transaction, hands their outcomes to the
+ * admission PDP, and moves the application to `decided` only when the PDP allowed it or the
+ * sanctions screening found a positive match. Everything else leaves the application `collecting`
+ * for an operator: an automatic refusal needs positive evidence, and neither "not in the bank
+ * register" nor "a contact address at a free or throwaway provider" is evidence of anything wrong.
  */
 export type OrchestratorConfig = Readonly<{
   clock: Clock;
-  /** Mints the `sig_` id of every reading either collector records in a run. */
+  /** Mints the `sig_` id of every reading any collector records in a run. */
   idSource: IdSource;
-  /** Applied to both collectors; a lifetime per kind is separate work. */
+  /** Applied to every collector; a lifetime per kind is separate work. */
   signalTtlMs: number;
   /** An engine already awaited. Pure and synchronous: the orchestrator never waits on it. */
   policyEngine: PolicyEngine;
@@ -191,8 +241,8 @@ export type OrchestrateInput = Readonly<{
 }>;
 
 export type SignalSummary = Readonly<{
-  kind: "kz_bvu_registry" | "ofac_sdn";
-  outcome: "match" | "no_match" | "inconclusive" | "error" | "not_collected";
+  kind: "kz_bvu_registry" | "ofac_sdn" | "email_domain";
+  outcome: "match" | "no_match" | "inconclusive" | "error" | EmailDomainOutcome | "not_collected";
   /** `null` exactly when `outcome` is `not_collected`. */
   signalId: string | null;
 }>;

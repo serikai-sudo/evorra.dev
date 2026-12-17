@@ -33,7 +33,7 @@ export const DECISION_OUTCOMES = [
 ] as const;
 export type DecisionOutcome = (typeof DECISION_OUTCOMES)[number];
 
-export const SIGNAL_KINDS = ["kz_bvu_registry", "ofac_sdn"] as const;
+export const SIGNAL_KINDS = ["kz_bvu_registry", "ofac_sdn", "email_domain"] as const;
 export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
 /** The queue's four chips, in the order the screen draws them. */
@@ -208,7 +208,7 @@ export function parseSearch(value: unknown): string | undefined {
 
 /** "12m", "3h", "5d": an age in the largest unit that is at least one. */
 export function ageText(from: Date | null, now: number): string {
-  if (from === null) return "—";
+  if (from === null) return "n/a";
   const ms = Math.max(0, now - from.getTime());
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 60) return `${String(minutes)}m`;
@@ -220,6 +220,7 @@ export function ageText(from: Date | null, now: number): string {
 export const SIGNAL_KIND_LABEL: Readonly<Record<SignalKind, string>> = Object.freeze({
   kz_bvu_registry: "KZ second-tier bank register",
   ofac_sdn: "OFAC SDN list",
+  email_domain: "Contact email domain",
 });
 
 export function signalKindLabel(kind: string): string {
@@ -228,12 +229,24 @@ export function signalKindLabel(kind: string): string {
     : kind;
 }
 
+/**
+ * The tone of a reading's outcome. The contact-domain classifications read on their own scale: a
+ * corporate domain is the one that lets the policy approve, a free provider is worth a look, and a
+ * throwaway inbox is a warning. None of them is `err`, because none of them can refuse an
+ * application; only a sanctions match does, and even that reads `info` here.
+ */
 export function signalTone(outcome: string): StatusTone {
   switch (outcome) {
     case "match":
       return "info";
     case "no_match":
       return "neutral";
+    case "corporate":
+      return "ok";
+    case "free_webmail":
+      return "info";
+    case "disposable":
+      return "warn";
     case "inconclusive":
     case "error":
       return "warn";
@@ -252,6 +265,9 @@ const READING_OUTCOMES: readonly AdmissionOutcome[] = [
   "no_match",
   "inconclusive",
   "error",
+  "corporate",
+  "free_webmail",
+  "disposable",
 ];
 
 function readingOutcome(value: string): AdmissionOutcome {
@@ -265,13 +281,15 @@ export type EntityAttrs = {
   readonly country: string;
   readonly kzBvuOutcome: AdmissionOutcome;
   readonly ofacOutcome: AdmissionOutcome;
+  readonly emailDomainOutcome: AdmissionOutcome;
 };
 
 /**
  * The attributes the orchestrator hands the PDP, rebuilt from the register: the BIN and country of
- * the application, and the outcome of the fresh reading of each kind.
+ * the application, and the outcome of the fresh reading of each of the three kinds.
  *
- * `undefined` when either kind has no fresh reading. The orchestrator never asks the PDP with a
+ * `undefined` when any kind has no fresh reading — including an application decided before the
+ * contact-domain collector existed, which has two readings and not three. The orchestrator never asks the PDP with a
  * reading missing (it defers as `collector_unavailable`), so this screen must not either: a
  * decision over a gap would be one nobody could have made.
  */
@@ -286,12 +304,14 @@ export function entityAttrsOf(
       .sort((a, b) => (b.collectedAt?.getTime() ?? 0) - (a.collectedAt?.getTime() ?? 0))[0];
   const kz = fresh("kz_bvu_registry");
   const ofac = fresh("ofac_sdn");
-  if (kz === undefined || ofac === undefined) return undefined;
+  const emailDomain = fresh("email_domain");
+  if (kz === undefined || ofac === undefined || emailDomain === undefined) return undefined;
   return Object.freeze({
     bin: application.orgIdentifierValue,
     country: application.orgCountry,
     kzBvuOutcome: readingOutcome(kz.outcome),
     ofacOutcome: readingOutcome(ofac.outcome),
+    emailDomainOutcome: readingOutcome(emailDomain.outcome),
   });
 }
 
@@ -302,7 +322,7 @@ export type Routing =
 /**
  * Where the orchestrator sends a PDP answer. A copy of `mapPdpToOutcome` in
  * `@mcpshield/admission`, which that package does not export and this step may not edit; the
- * 25-pair table in `admissions-view.test.ts` pins the two together on the real Cedar engine.
+ * outcome table in `admissions-view.test.ts` pins the two together on the real Cedar engine.
  */
 export function routingOf(decision: AuthzDecision, ofacOutcome: AdmissionOutcome): Routing {
   if (decision.errors.length > 0) {
@@ -326,7 +346,8 @@ export const ROUTING_TEXT: Readonly<Record<string, string>> = Object.freeze({
     "Declined automatically: the sanctions screening found a match, which is positive evidence.",
   incomplete_signals:
     "Sent to a person: the policy did not allow it, and nothing on record is positive evidence " +
-    "against it. A BIN the bank register does not know is not a reason to refuse.",
+    "against it. A BIN the bank register does not know is not a reason to refuse, and neither is " +
+    "a contact address at a free or throwaway mail provider.",
   pdp_error:
     "Sent to a person: the policy engine did not give an answer this screen can trust " +
     "(an error, or an allow that names no rule).",

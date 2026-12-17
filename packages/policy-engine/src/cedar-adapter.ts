@@ -124,6 +124,7 @@ function toCedarAttrs(attrs: Entity["attrs"]): Record<string, CedarValueJson> {
       country: attrs.country,
       kzBvuOutcome: attrs.kzBvuOutcome,
       ofacOutcome: attrs.ofacOutcome,
+      emailDomainOutcome: attrs.emailDomainOutcome,
     };
   }
   if ("deploymentId" in attrs) {

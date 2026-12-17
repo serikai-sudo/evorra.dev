@@ -180,6 +180,7 @@ const entity = z.union([
       country: admissionText,
       kzBvuOutcome: admissionText,
       ofacOutcome: admissionText,
+      emailDomainOutcome: admissionText,
     }),
   }),
   z.strictObject({ uid: platformRef, attrs: z.strictObject({ deploymentId: admissionText }) }),

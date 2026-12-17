@@ -1,3 +1,12 @@
+export { createEmailDomainCollector, domainOf } from "./email-domain";
+export {
+  classifyEmailDomain,
+  DISPOSABLE_COUNT,
+  DISPOSABLE_DOMAINS,
+  EMAIL_DOMAIN_SNAPSHOT_DATE,
+  FREE_WEBMAIL_COUNT,
+  FREE_WEBMAIL_DOMAINS,
+} from "./email-domain-data";
 export { createKzBvuRegistryCollector } from "./kz-bvu-registry";
 export {
   KZ_BVU_REGISTRY,
@@ -17,6 +26,11 @@ export {
 export type {
   AdmissionOrchestrator,
   Clock,
+  CollectEmailDomainInput,
+  CollectEmailDomainOk,
+  CollectEmailDomainRefusalCode,
+  CollectEmailDomainRefused,
+  CollectEmailDomainResult,
   CollectKzBvuRegistryInput,
   CollectKzBvuRegistryOk,
   CollectKzBvuRegistryRefusalCode,
@@ -28,6 +42,8 @@ export type {
   CollectOfacSdnRefused,
   CollectOfacSdnResult,
   CollectorConfig,
+  EmailDomainCollector,
+  EmailDomainOutcome,
   IdSource,
   KzBvuRegistryCollector,
   OfacSdnCollector,

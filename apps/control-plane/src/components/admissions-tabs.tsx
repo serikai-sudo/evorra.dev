@@ -48,7 +48,7 @@ import {
  */
 
 function instant(value: Date | null): string {
-  return value === null ? "—" : utcInstant(value.toISOString());
+  return value === null ? "none" : utcInstant(value.toISOString());
 }
 
 export function AdmissionDetail({
@@ -168,9 +168,9 @@ function OverviewTab({ application }: { readonly application: AdmissionRow }): J
     ["org_identifier_value", application.orgIdentifierValue, true],
     ["requested_workspace_slug", application.requestedWorkspaceSlug, true],
     ["state", application.state, true],
-    ["decision_outcome", application.decisionOutcome ?? "—", true],
+    ["decision_outcome", application.decisionOutcome ?? "none", true],
     ["decided_at", instant(application.decidedAt), true],
-    ["provisioned_workspace_id", application.provisionedWorkspaceId ?? "—", true],
+    ["provisioned_workspace_id", application.provisionedWorkspaceId ?? "none", true],
     ["created_at", instant(application.createdAt), true],
     ["expires_at", instant(application.expiresAt), true],
   ];
@@ -429,7 +429,7 @@ function ActionsTab({
         <ActionCard
           testid="action-card-run"
           title="Re-run orchestrate"
-          body="Runs both collectors and the policy engine again. A reading that is still fresh is reused, not taken again. A decision is written only on an automatic approval or a sanctions match, and an automatic approval provisions the workspace in the same press — or finishes one that did not land."
+          body="Runs the three collectors and the policy engine again. A reading that is still fresh is reused, not taken again. A decision is written only on an automatic approval or a sanctions match, and an automatic approval provisions the workspace in the same press, or finishes one that did not land."
         >
           {mayRunPipeline(application) ? (
             <RunOrchestrate applicationId={application.id} size="sm" />

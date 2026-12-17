@@ -33,7 +33,8 @@ describe("buildAdmissionSchemaV1", () => {
     const schema = buildAdmissionSchemaV1();
     expect(schema).toContain(
       'entity Application = {\n  "bin": String,\n  "country": String,\n' +
-        '  "kzBvuOutcome": String,\n  "ofacOutcome": String\n};',
+        '  "kzBvuOutcome": String,\n  "ofacOutcome": String,\n' +
+        '  "emailDomainOutcome": String\n};',
     );
     expect(schema).toContain('entity Platform = {\n  "deploymentId": String\n};');
     expect(schema).toContain('type AdmissionContext = {\n  "snapshotDate": String\n};');
@@ -76,9 +77,10 @@ describe("ADMISSION_EXAMPLE_POLICY", () => {
     expect(ADMISSION_EXAMPLE_POLICY.match(/^(permit|forbid)\b/gm)).toEqual(["permit"]);
   });
 
-  it("requires both outcomes in one conjunction", () => {
+  it("requires all three outcomes in one conjunction", () => {
     expect(ADMISSION_EXAMPLE_POLICY).toContain(
-      'principal.kzBvuOutcome == "match" &&\n  principal.ofacOutcome == "no_match"',
+      'principal.kzBvuOutcome == "match" &&\n  principal.ofacOutcome == "no_match" &&\n' +
+        '  principal.emailDomainOutcome == "corporate"',
     );
     expect(ADMISSION_EXAMPLE_POLICY).not.toContain("||");
   });

@@ -15,6 +15,7 @@ import {
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { createEmailDomainCollector } from "./email-domain";
 import { createKzBvuRegistryCollector } from "./kz-bvu-registry";
 import { createOfacSdnCollector } from "./ofac-sdn";
 import type {
@@ -37,13 +38,15 @@ import type {
  * 2. The application is read `FOR UPDATE`. The lock is what makes the decision about the row that
  *    was screened: without it a second run, or an operator, could move the state between the
  *    screening and the `UPDATE`.
- * 3. Both collectors run on the same transaction. A reading they refuse because one is already
- *    active is read back and reused — but only while it is fresh, because a stale `no_match` from
- *    the sanctions list accepted as current is a false approval.
- * 4. The PDP judges the two outcomes. Allow is `auto_approve`. A deny becomes `auto_decline` only
+ * 3. The three collectors run on the same transaction, in a fixed order: the bank register, the
+ *    sanctions list, the contact domain. A reading they refuse because one is already active is
+ *    read back and reused — but only while it is fresh, and only when its outcome is one its kind
+ *    may record, because a stale `no_match` from the sanctions list accepted as current is a false
+ *    approval.
+ * 4. The PDP judges the three outcomes. Allow is `auto_approve`. A deny becomes `auto_decline` only
  *    when the sanctions screening positively matched; any other deny leaves the application
- *    `collecting` for a person. "Not in the bank register" is not evidence of anything wrong, and an
- *    automatic refusal needs evidence.
+ *    `collecting` for a person. Neither "not in the bank register" nor "a contact at a free or
+ *    throwaway provider" is evidence of anything wrong, and an automatic refusal needs evidence.
  * 5. Only a decision writes the application row, and a write that does not land rolls the whole run
  *    back, signals included. A deferral commits the signals and nothing else, so the next run finds
  *    them `already_active` and reuses them.
@@ -63,6 +66,7 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
   });
   const kzBvuCollector = createKzBvuRegistryCollector(collectorConfig);
   const ofacCollector = createOfacSdnCollector(collectorConfig);
+  const emailDomainCollector = createEmailDomainCollector(collectorConfig);
 
   return Object.freeze({
     async orchestrate(db: Database, input: OrchestrateInput): Promise<OrchestrateResult> {
@@ -97,6 +101,7 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
             const applications = await tx
               .select({
                 state: tenantApplications.state,
+                applicantSub: tenantApplications.applicantSub,
                 orgIdentifierType: tenantApplications.orgIdentifierType,
                 orgIdentifierValue: tenantApplications.orgIdentifierValue,
                 orgLegalName: tenantApplications.orgLegalName,
@@ -115,7 +120,13 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
             if (application.orgIdentifierType !== KZ_BIN) {
               // The MVP screens a Kazakh BIN and nothing else. A generic identifier has no
               // collector yet, so there is nothing to decide on and nothing is recorded.
-              return deferred(applicationId, "non_kz_identifier", NOT_COLLECTED, NOT_COLLECTED);
+              return deferred(
+                applicationId,
+                "non_kz_identifier",
+                NOT_COLLECTED,
+                NOT_COLLECTED,
+                NOT_COLLECTED,
+              );
             }
 
             const kzResult = await kzBvuCollector.collect(tx, {
@@ -126,7 +137,13 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
             if (kz === undefined) {
               // Stop here. A refusal caused by a failed statement has already aborted the
               // transaction, and the next collector's first statement would fail on it.
-              return deferred(applicationId, "collector_unavailable", NOT_COLLECTED, NOT_COLLECTED);
+              return deferred(
+                applicationId,
+                "collector_unavailable",
+                NOT_COLLECTED,
+                NOT_COLLECTED,
+                NOT_COLLECTED,
+              );
             }
 
             const ofacResult = await ofacCollector.collect(tx, {
@@ -135,7 +152,29 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
             });
             const ofac = await resolveSignal(tx, applicationId, OFAC_KIND, ofacResult, now);
             if (ofac === undefined) {
-              return deferred(applicationId, "collector_unavailable", kz, NOT_COLLECTED);
+              return deferred(
+                applicationId,
+                "collector_unavailable",
+                kz,
+                NOT_COLLECTED,
+                NOT_COLLECTED,
+              );
+            }
+
+            const emailResult = await emailDomainCollector.collect(tx, {
+              applicationId,
+              applicantSub: application.applicantSub,
+            });
+            const emailDomain = await resolveSignal(
+              tx,
+              applicationId,
+              EMAIL_DOMAIN_KIND,
+              emailResult,
+              now,
+            );
+            if (emailDomain === undefined) {
+              // The decision depends on this reading too: without it there is nothing to approve on.
+              return deferred(applicationId, "collector_unavailable", kz, ofac, NOT_COLLECTED);
             }
 
             const request: AdmissionAuthzRequest = {
@@ -151,6 +190,7 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
                 country: application.orgCountry,
                 kzBvuOutcome: kz.outcome,
                 ofacOutcome: ofac.outcome,
+                emailDomainOutcome: emailDomain.outcome,
               },
             };
             const platformEntity: PlatformEntity = {
@@ -166,12 +206,12 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
                 entities: [applicationEntity, platformEntity],
               });
             } catch {
-              return deferred(applicationId, "pdp_error", kz, ofac);
+              return deferred(applicationId, "pdp_error", kz, ofac, emailDomain);
             }
 
             const routed = mapPdpToOutcome(decision, ofac.outcome);
             if (routed.kind === "deferred") {
-              return deferred(applicationId, routed.reason, kz, ofac);
+              return deferred(applicationId, routed.reason, kz, ofac, emailDomain);
             }
 
             const decidedAt = new Date(now);
@@ -198,7 +238,11 @@ export function createAdmissionOrchestrator(config: OrchestratorConfig): Admissi
               outcome: routed.outcome,
               decidedAt,
               pdpReasons: Object.freeze([...decision.reasons].sort()),
-              signals: Object.freeze([summary(KZ_KIND, kz), summary(OFAC_KIND, ofac)]),
+              signals: Object.freeze([
+                summary(KZ_KIND, kz),
+                summary(OFAC_KIND, ofac),
+                summary(EMAIL_DOMAIN_KIND, emailDomain),
+              ]),
             });
           },
           { isolationLevel: "serializable" },
@@ -248,7 +292,7 @@ export function mapPdpToOutcome(decision: AuthzDecision, ofacOutcome: AdmissionO
 type SignalKind = SignalSummary["kind"];
 
 type Reading = {
-  readonly outcome: "match" | "no_match" | "inconclusive" | "error";
+  readonly outcome: Exclude<SignalSummary["outcome"], "not_collected">;
   readonly signalId: string;
 };
 
@@ -257,7 +301,8 @@ type Reading = {
  *
  * `already_active` is not a failure: an earlier run recorded this kind and the partial unique index
  * kept it. That row is read back and used — if it is still fresh and has the shape the table
- * promises. The freshness test is both in the query and on the row, because the row is what the
+ * promises, including an outcome its kind may record (`tenant_application_signals_outcome_matches_
+ * kind`). The freshness test is both in the query and on the row, because the row is what the
  * decision is made from.
  */
 async function resolveSignal(
@@ -265,7 +310,7 @@ async function resolveSignal(
   applicationId: string,
   kind: SignalKind,
   result:
-    | { readonly ok: true; readonly signalId: string; readonly outcome: "match" | "no_match" }
+    | { readonly ok: true; readonly signalId: string; readonly outcome: Reading["outcome"] }
     | { readonly ok: false; readonly code: string },
   now: number,
 ): Promise<Reading | undefined> {
@@ -301,23 +346,33 @@ async function resolveSignal(
   if (typeof row.id !== "string" || !SIGNAL_ID_PATTERN.test(row.id)) {
     return undefined;
   }
-  const outcome = readingOutcome(row.outcome);
+  const outcome = readingOutcome(kind, row.outcome);
   if (outcome === undefined) {
     return undefined;
   }
   return { outcome, signalId: row.id };
 }
 
-function readingOutcome(value: unknown): Reading["outcome"] | undefined {
-  switch (value) {
-    case "match":
-    case "no_match":
-    case "inconclusive":
-    case "error":
-      return value;
-    default:
-      return undefined;
-  }
+/**
+ * The outcomes each kind may record: the mirror of `tenant_application_signals_outcome_matches_kind`
+ * (migration 0017). A reused row whose outcome is not its kind's is not a reading of that kind.
+ */
+const OUTCOMES_OF_KIND: Readonly<Record<SignalKind, readonly Reading["outcome"][]>> = Object.freeze(
+  {
+    kz_bvu_registry: Object.freeze(["match", "no_match", "inconclusive", "error"] as const),
+    ofac_sdn: Object.freeze(["match", "no_match", "inconclusive", "error"] as const),
+    email_domain: Object.freeze([
+      "corporate",
+      "free_webmail",
+      "disposable",
+      "inconclusive",
+      "error",
+    ] as const),
+  },
+);
+
+function readingOutcome(kind: SignalKind, value: unknown): Reading["outcome"] | undefined {
+  return OUTCOMES_OF_KIND[kind].find((outcome) => outcome === value);
 }
 
 const NOT_COLLECTED = undefined;
@@ -333,12 +388,17 @@ function deferred(
   reason: OrchestrateDeferred["reason"],
   kz: Reading | undefined,
   ofac: Reading | undefined,
+  emailDomain: Reading | undefined,
 ): OrchestrateDeferred {
   return Object.freeze({
     kind: "deferred" as const,
     applicationId,
     reason,
-    signals: Object.freeze([summary(KZ_KIND, kz), summary(OFAC_KIND, ofac)]),
+    signals: Object.freeze([
+      summary(KZ_KIND, kz),
+      summary(OFAC_KIND, ofac),
+      summary(EMAIL_DOMAIN_KIND, emailDomain),
+    ]),
   });
 }
 
@@ -360,6 +420,7 @@ const DECIDED_STATE = "decided";
 const KZ_BIN = "kz_bin";
 const KZ_KIND = "kz_bvu_registry";
 const OFAC_KIND = "ofac_sdn";
+const EMAIL_DOMAIN_KIND = "email_domain";
 
 /** The same bound the control-plane writers give their own transactions. */
 const TRANSACTION_TIMEOUT_MS = 5000;
@@ -388,8 +449,8 @@ const REFUSED = Object.freeze({
 } satisfies Record<string, OrchestrateRefused>);
 
 /**
- * Copy of `apps/control-plane/src/lib/sql-errors.ts`, as in both collectors; extract to
- * `packages/db` in the step that is allowed to edit all three. Only the SQLSTATE is read: the
+ * Copy of `apps/control-plane/src/lib/sql-errors.ts`, as in the collectors; extract to
+ * `packages/db` in the step that is allowed to edit all of them. Only the SQLSTATE is read: the
  * statement and its bound parameters live in the message, and they carry the applicant's data.
  */
 function sqlStateOf(error: unknown): string | undefined {

@@ -52,6 +52,7 @@ const APP_ID = applicationId("ORCH");
 const KASPI_BIN = "971240001315";
 const LEGAL_NAME = "Acme Bank JSC";
 const SANCTIONED_NAME = "BANK VTB KAZAKHSTAN JOINT STOCK COMPANY";
+const CORPORATE_CONTACT = "treasury@acme-bank.kz";
 
 const SIGNALS = tableName(tenantApplicationSignals);
 const APPLICATIONS = tableName(tenantApplications);
@@ -118,6 +119,7 @@ function fakeDb(
 function applicationRow(overrides: Row = {}): Row {
   return {
     state: "collecting",
+    applicantSub: CORPORATE_CONTACT,
     orgIdentifierType: "kz_bin",
     orgIdentifierValue: KASPI_BIN,
     orgLegalName: LEGAL_NAME,
@@ -126,9 +128,11 @@ function applicationRow(overrides: Row = {}): Row {
   };
 }
 
-/** The six answers two fresh collectors need after the orchestrator's own read. */
+/** The six answers three fresh collectors need after the orchestrator's own read. */
 function collectorAnswers(): Answer[] {
   return [
+    answer(tenantApplications, [{ state: "collecting" }]),
+    answer(tenantApplicationSignals, []),
     answer(tenantApplications, [{ state: "collecting" }]),
     answer(tenantApplicationSignals, []),
     answer(tenantApplications, [{ state: "collecting" }]),
@@ -314,6 +318,7 @@ describe("the application row", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "not_collected", signalId: null },
         { kind: "ofac_sdn", outcome: "not_collected", signalId: null },
+        { kind: "email_domain", outcome: "not_collected", signalId: null },
       ],
     });
     expect(harness.fake.inserts).toEqual([]);
@@ -343,6 +348,7 @@ describe("decisions", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "match", signalId: signalId("KZONE") },
         { kind: "ofac_sdn", outcome: "no_match", signalId: signalId("OFACTWO") },
+        { kind: "email_domain", outcome: "corporate", signalId: signalId("THREE") },
       ],
     });
     expect(harness.fake.log).toEqual([
@@ -350,6 +356,9 @@ describe("decisions", () => {
       "execute",
       "execute",
       `select:${APPLICATIONS}`,
+      `select:${APPLICATIONS}`,
+      `select:${SIGNALS}`,
+      `insert:${SIGNALS}`,
       `select:${APPLICATIONS}`,
       `select:${SIGNALS}`,
       `insert:${SIGNALS}`,
@@ -364,7 +373,7 @@ describe("decisions", () => {
     ]);
   });
 
-  it("hands the PDP the admission request and the two entities, outcomes pre-aggregated", async () => {
+  it("hands the PDP the admission request and the two entities, three outcomes pre-aggregated", async () => {
     const pdp = fakePdp(ALLOW);
     await run(happyAnswers(), pdp);
 
@@ -381,10 +390,37 @@ describe("decisions", () => {
     expect(call?.bundle.entities).toEqual([
       {
         uid: { type: "Application", id: APP_ID },
-        attrs: { bin: KASPI_BIN, country: "KZ", kzBvuOutcome: "match", ofacOutcome: "no_match" },
+        attrs: {
+          bin: KASPI_BIN,
+          country: "KZ",
+          kzBvuOutcome: "match",
+          ofacOutcome: "no_match",
+          emailDomainOutcome: "corporate",
+        },
       },
       { uid: { type: "Platform", id: PLATFORM_ID }, attrs: { deploymentId: PLATFORM_ID } },
     ]);
+  });
+
+  it.each([
+    ["ops@gmail.com", "free_webmail"],
+    ["ops@Mail.RU", "free_webmail"],
+    ["treasury@mailinator.com", "disposable"],
+    ["treasury@acme-bank.kz", "corporate"],
+  ])("classifies the contact %s as %s and hands that to the PDP", async (applicantSub, outcome) => {
+    const pdp = fakePdp(DENY);
+    const { result, harness } = await run(happyAnswers(applicationRow({ applicantSub })), pdp);
+
+    const attrs = pdp.calls[0]?.bundle.entities[0]?.attrs;
+    expect(
+      attrs !== undefined && "emailDomainOutcome" in attrs ? attrs.emailDomainOutcome : "",
+    ).toBe(outcome);
+    expect(harness.fake.inserts.at(-1)?.values).toMatchObject({
+      signalKind: "email_domain",
+      outcome,
+      source: "email_domain:v1",
+    });
+    expect(result.kind === "deferred" ? result.reason : result.kind).toBe("incomplete_signals");
   });
 
   it("sorts the PDP's reasons", async () => {
@@ -412,6 +448,7 @@ describe("decisions", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "no_match", signalId: signalId("KZONE") },
         { kind: "ofac_sdn", outcome: "match", signalId: signalId("OFACTWO") },
+        { kind: "email_domain", outcome: "corporate", signalId: signalId("THREE") },
       ],
     });
     expect(harness.sets).toEqual([
@@ -435,11 +472,12 @@ describe("decisions", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "no_match", signalId: signalId("KZONE") },
         { kind: "ofac_sdn", outcome: "no_match", signalId: signalId("OFACTWO") },
+        { kind: "email_domain", outcome: "corporate", signalId: signalId("THREE") },
       ],
     });
     expect(harness.fake.log).not.toContain(`update:${APPLICATIONS}`);
     expect(harness.fake.log.at(-1)).toBe("commit");
-    expect(harness.fake.inserts).toHaveLength(2);
+    expect(harness.fake.inserts).toHaveLength(3);
   });
 
   it.each([
@@ -480,6 +518,7 @@ describe("collectors", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "not_collected", signalId: null },
         { kind: "ofac_sdn", outcome: "not_collected", signalId: null },
+        { kind: "email_domain", outcome: "not_collected", signalId: null },
       ],
     });
     expect(harness.fake.log.filter((entry) => entry === `insert:${SIGNALS}`)).toHaveLength(1);
@@ -497,8 +536,56 @@ describe("collectors", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "match", signalId: signalId("KZONE") },
         { kind: "ofac_sdn", outcome: "not_collected", signalId: null },
+        { kind: "email_domain", outcome: "not_collected", signalId: null },
       ],
     });
+    expect(pdp.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["no @", "treasury.acme-bank.kz"],
+    ["nothing after the @", "treasury@"],
+  ])(
+    "defers when the domain collector refuses the contact (%s), keeping both readings",
+    async (_label, applicantSub) => {
+      const pdp = fakePdp(ALLOW);
+      const { result, harness } = await run(happyAnswers(applicationRow({ applicantSub })), pdp);
+
+      expect(result).toEqual({
+        kind: "deferred",
+        applicationId: APP_ID,
+        reason: "collector_unavailable",
+        signals: [
+          { kind: "kz_bvu_registry", outcome: "match", signalId: signalId("KZONE") },
+          { kind: "ofac_sdn", outcome: "no_match", signalId: signalId("OFACTWO") },
+          { kind: "email_domain", outcome: "not_collected", signalId: null },
+        ],
+      });
+      expect(harness.fake.inserts).toHaveLength(2);
+      expect(harness.sets).toEqual([]);
+      expect(pdp.calls).toHaveLength(0);
+    },
+  );
+
+  it("does not reuse an active email_domain row whose outcome belongs to another kind", async () => {
+    const pdp = fakePdp(ALLOW);
+    const { result } = await run(
+      [
+        answer(tenantApplications, [applicationRow()]),
+        answer(tenantApplications, [{ state: "collecting" }]),
+        answer(tenantApplicationSignals, []),
+        answer(tenantApplications, [{ state: "collecting" }]),
+        answer(tenantApplicationSignals, []),
+        answer(tenantApplications, [{ state: "collecting" }]),
+        answer(tenantApplicationSignals, [{ id: signalId("EARLIER") }]),
+        answer(tenantApplicationSignals, [
+          { id: signalId("EARLIER"), outcome: "match", expiresAt: new Date(NOW + TTL_MS) },
+        ]),
+      ],
+      pdp,
+    );
+
+    expect(result.kind === "deferred" ? result.reason : result.kind).toBe("collector_unavailable");
     expect(pdp.calls).toHaveLength(0);
   });
 
@@ -522,6 +609,8 @@ describe("collectors", () => {
         ]),
         answer(tenantApplications, [{ state: "collecting" }]),
         answer(tenantApplicationSignals, []),
+        answer(tenantApplications, [{ state: "collecting" }]),
+        answer(tenantApplicationSignals, []),
       ],
       pdp,
     );
@@ -529,9 +618,10 @@ describe("collectors", () => {
     expect(result.kind === "decided" ? result.signals : undefined).toEqual([
       { kind: "kz_bvu_registry", outcome: "match", signalId: earlier },
       { kind: "ofac_sdn", outcome: "no_match", signalId: signalId("KZONE") },
+      { kind: "email_domain", outcome: "corporate", signalId: signalId("OFACTWO") },
     ]);
     expect(harness.fake.modifiers).toContain(`${SIGNALS}:limit:1`);
-    expect(harness.fake.inserts).toHaveLength(1);
+    expect(harness.fake.inserts).toHaveLength(2);
   });
 
   it.each([
@@ -562,6 +652,7 @@ describe("collectors", () => {
       signals: [
         { kind: "kz_bvu_registry", outcome: "not_collected", signalId: null },
         { kind: "ofac_sdn", outcome: "not_collected", signalId: null },
+        { kind: "email_domain", outcome: "not_collected", signalId: null },
       ],
     });
     expect(harness.sets).toEqual([]);
@@ -642,10 +733,11 @@ describe("result", () => {
 });
 
 /**
- * Every outcome pair a policy can be asked about, judged by the real Cedar engine over the example
+ * Every outcome triple a policy can be asked about, judged by the real Cedar engine over the example
  * policy and then routed. The table is the fail-safe rule written out: approve only on a register
- * match with a clean screening, decline only on a sanctions match, and send everything else to a
- * person — including `kz_bvu_registry = no_match`, which is not evidence of anything wrong.
+ * match with a clean screening and a corporate contact domain, decline only on a sanctions match,
+ * and send everything else to a person — including `kz_bvu_registry = no_match` and a free or
+ * throwaway contact, neither of which is evidence of anything wrong.
  */
 describe("routing over the real engine and the example policy", () => {
   const OUTCOMES: readonly AdmissionOutcome[] = [
@@ -655,15 +747,25 @@ describe("routing over the real engine and the example policy", () => {
     "error",
     "unknown",
   ];
-  const CASES = OUTCOMES.flatMap((kz) => OUTCOMES.map((ofac) => [kz, ofac] as const));
+  const DOMAINS: readonly AdmissionOutcome[] = [
+    "corporate",
+    "free_webmail",
+    "disposable",
+    "inconclusive",
+    "error",
+    "unknown",
+  ];
+  const CASES = OUTCOMES.flatMap((kz) =>
+    OUTCOMES.flatMap((ofac) => DOMAINS.map((email) => [kz, ofac, email] as const)),
+  );
   let engine: PolicyEngine;
 
   beforeAll(async () => {
     engine = await createPolicyEngine();
   }, 60_000);
 
-  function expected(kz: AdmissionOutcome, ofac: AdmissionOutcome): string {
-    if (kz === "match" && ofac === "no_match") {
+  function expected(kz: AdmissionOutcome, ofac: AdmissionOutcome, email: AdmissionOutcome): string {
+    if (kz === "match" && ofac === "no_match" && email === "corporate") {
       return "auto_approve";
     }
     if (ofac === "match") {
@@ -672,11 +774,11 @@ describe("routing over the real engine and the example policy", () => {
     return "incomplete_signals";
   }
 
-  it("covers all twenty-five pairs", () => {
-    expect(CASES).toHaveLength(25);
+  it("covers all hundred and fifty triples", () => {
+    expect(CASES).toHaveLength(150);
   });
 
-  it.each(CASES)("kz_bvu_registry=%s, ofac_sdn=%s", (kz, ofac) => {
+  it.each(CASES)("kz_bvu_registry=%s, ofac_sdn=%s, email_domain=%s", (kz, ofac, email) => {
     const decision = engine.authorize(
       {
         principal: { type: "Application", id: APP_ID },
@@ -690,7 +792,13 @@ describe("routing over the real engine and the example policy", () => {
         entities: [
           {
             uid: { type: "Application", id: APP_ID },
-            attrs: { bin: KASPI_BIN, country: "KZ", kzBvuOutcome: kz, ofacOutcome: ofac },
+            attrs: {
+              bin: KASPI_BIN,
+              country: "KZ",
+              kzBvuOutcome: kz,
+              ofacOutcome: ofac,
+              emailDomainOutcome: email,
+            },
           },
           { uid: { type: "Platform", id: PLATFORM_ID }, attrs: { deploymentId: PLATFORM_ID } },
         ],
@@ -700,6 +808,8 @@ describe("routing over the real engine and the example policy", () => {
 
     const routed = mapPdpToOutcome(decision, ofac);
 
-    expect(routed.kind === "decided" ? routed.outcome : routed.reason).toBe(expected(kz, ofac));
+    expect(routed.kind === "decided" ? routed.outcome : routed.reason).toBe(
+      expected(kz, ofac, email),
+    );
   });
 });
