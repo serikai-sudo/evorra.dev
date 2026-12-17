@@ -33,6 +33,7 @@ function application(attrs: Partial<ApplicationEntity["attrs"]> = {}): Applicati
       country: "KZ",
       kzBvuOutcome: "match",
       ofacOutcome: "no_match",
+      emailDomainOutcome: "corporate",
       ...attrs,
     },
   };
@@ -92,8 +93,48 @@ describe("admission: validate", () => {
 });
 
 describe("admission: decisions", () => {
-  it("allows when the registry matched and the sanctions list did not", () => {
+  it("allows when the registry matched, the sanctions list did not and the domain is corporate", () => {
     expect(engine.authorize(REQUEST, bundle([application(), PLATFORM]))).toEqual(ALLOW);
+  });
+
+  it.each<AdmissionOutcome | "maybe">([
+    "free_webmail",
+    "disposable",
+    "inconclusive",
+    "error",
+    "unknown",
+    "maybe",
+  ])("denies by policy when emailDomainOutcome is %j, with clean kz and ofac", (outcome) => {
+    expect(
+      engine.authorize(REQUEST, bundle([application({ emailDomainOutcome: outcome }), PLATFORM])),
+    ).toEqual(POLICY_DENY);
+  });
+
+  /**
+   * The whole matrix the three collectors can produce, plus the failure outcomes: exactly one
+   * combination of the 4 × 4 × 5 = 80 is an allow.
+   */
+  it("allows exactly one combination of kz x ofac x email outcomes", () => {
+    const lookups = ["match", "no_match", "inconclusive", "error"] as const;
+    const domains = ["corporate", "free_webmail", "disposable", "inconclusive", "error"] as const;
+    const allowed: string[] = [];
+    for (const kzBvuOutcome of lookups) {
+      for (const ofacOutcome of lookups) {
+        for (const emailDomainOutcome of domains) {
+          const decision = engine.authorize(
+            REQUEST,
+            bundle([application({ kzBvuOutcome, ofacOutcome, emailDomainOutcome }), PLATFORM]),
+          );
+          expect(decision.errors).toEqual([]);
+          if (decision.decision === "allow") {
+            allowed.push(`${kzBvuOutcome}/${ofacOutcome}/${emailDomainOutcome}`);
+          } else {
+            expect(decision).toEqual(POLICY_DENY);
+          }
+        }
+      }
+    }
+    expect(allowed).toEqual(["match/no_match/corporate"]);
   });
 
   it.each<AdmissionOutcome | "maybe">(["no_match", "inconclusive", "error", "unknown", "maybe"])(
@@ -128,6 +169,11 @@ describe("admission: decisions", () => {
       expect(engine.authorize(REQUEST, bundle([application({ kzBvuOutcome }), PLATFORM]))).toEqual(
         POLICY_DENY,
       );
+    }
+    for (const emailDomainOutcome of ["Corporate", "CORPORATE", " corporate", "corporate "]) {
+      expect(
+        engine.authorize(REQUEST, bundle([application({ emailDomainOutcome }), PLATFORM])),
+      ).toEqual(POLICY_DENY);
     }
   });
 
@@ -217,6 +263,16 @@ describe("admission: fail-closed", () => {
     expect(codes(decision)).toEqual([["invalid_bundle", "entities.0"]]);
   });
 
+  it("rejects an Application missing only the email domain outcome", () => {
+    const missing = {
+      uid: application().uid,
+      attrs: { bin: "123456789012", country: "KZ", kzBvuOutcome: "match", ofacOutcome: "no_match" },
+    };
+    const decision = engine.authorize(REQUEST, bundle([untrustedEntity(missing), PLATFORM]));
+    expect(decision.decision).toBe("deny");
+    expect(codes(decision)).toEqual([["invalid_bundle", "entities.0"]]);
+  });
+
   // Without the boundary check Cedar accepts all of these and the example policy allows: measured.
   it.each([
     ["bin", "1234\u0000"],
@@ -224,6 +280,9 @@ describe("admission: fail-closed", () => {
     ["country", "K‮Z"],
     ["kzBvuOutcome", "match​"],
     ["ofacOutcome", "no_match\u0085"],
+    ["emailDomainOutcome", "corporate\u0000"],
+    ["emailDomainOutcome", "corporate\u202e"],
+    ["emailDomainOutcome", "corp\u200borate"],
   ] as const)("rejects %s carrying a control, bidi or invisible character", (field, value) => {
     const decision = engine.authorize(REQUEST, bundle([application({ [field]: value }), PLATFORM]));
     expect(decision.decision).toBe("deny");

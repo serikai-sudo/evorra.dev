@@ -23,10 +23,37 @@ const SIGNAL_KINDS = [
   "domain_whois",
   "email_mx",
   "corporate_website",
+  "email_domain",
 ] as const;
 
-/** What a reading says. `error` is a reading too — a screening that failed is not a clean one. */
-const OUTCOMES = ["match", "no_match", "inconclusive", "error"] as const;
+/**
+ * What a register lookup says. `error` is a reading too — a screening that failed is not a clean
+ * one.
+ */
+const LOOKUP_OUTCOMES = ["match", "no_match", "inconclusive", "error"] as const;
+
+/**
+ * What a classification of the applicant's contact domain says (migration 0017). `corporate` is
+ * "on neither list", not a finding; see `packages/admission/src/email-domain-data.ts`.
+ */
+const EMAIL_DOMAIN_OUTCOMES = [
+  "corporate",
+  "free_webmail",
+  "disposable",
+  "inconclusive",
+  "error",
+] as const;
+
+/** Every outcome any kind may record: the union of the two vocabularies above. */
+const OUTCOMES = [
+  "match",
+  "no_match",
+  "inconclusive",
+  "error",
+  "corporate",
+  "free_webmail",
+  "disposable",
+] as const;
 
 /**
  * The external readings collected about a `tenant_applications` row.
@@ -40,8 +67,8 @@ const OUTCOMES = ["match", "no_match", "inconclusive", "error"] as const;
  * attributes and reaches a decision from them. Without signals the decision is not made at all,
  * which is what makes this table the floor the rest of the admission path stands on.
  *
- * **Five kinds, extended by migration rather than by code.** `signal_kind` is a CHECK over a closed
- * list, as every closed set in this schema is (`oneOf`, never a PostgreSQL enum type). A sixth
+ * **Six kinds, extended by migration rather than by code.** `signal_kind` is a CHECK over a closed
+ * list, as every closed set in this schema is (`oneOf`, never a PostgreSQL enum type). A new
  * source of truth therefore arrives as a migration that a reviewer reads, not as a string a
  * collector invents: a kind the database does not know is a reading no policy can be written
  * against, and one that silently widens what "we checked everything" means.
@@ -172,6 +199,13 @@ export const tenantApplicationSignals = pgTable(
     ),
     check("tenant_application_signals_signal_kind_known", oneOf(table.signalKind, SIGNAL_KINDS)),
     check("tenant_application_signals_outcome_known", oneOf(table.outcome, OUTCOMES)),
+    // Each kind speaks its own vocabulary. Without this, `outcome_known` alone would accept a
+    // register lookup that says `corporate` or a domain classification that says `match`: values
+    // the database knows, in a pairing no policy can read.
+    check(
+      "tenant_application_signals_outcome_matches_kind",
+      sql`(${table.signalKind} = 'email_domain' and ${oneOf(table.outcome, EMAIL_DOMAIN_OUTCOMES)}) or (${table.signalKind} <> 'email_domain' and ${oneOf(table.outcome, LOOKUP_OUTCOMES)})`,
+    ),
     // A mapping, not a scalar and not an array: `payload.<field>` is how a policy reads this, and
     // against anything else that lookup never resolves rather than failing loudly.
     check(

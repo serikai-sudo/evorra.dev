@@ -18,7 +18,8 @@ import type { AdmissionOrchestrator, OrchestrateResult } from "./types";
 
 /**
  * The whole admission path on a real PostgreSQL with the real migrations and the real Cedar engine:
- * an application row in, two signal rows and a decision out — or two signal rows and no decision.
+ * an application row in, three signal rows and a decision out — or three signal rows and no
+ * decision.
  *
  * Skipped without `DATABASE_URL`, and therefore skipped in the gate (turbo's `test` task passes no
  * env). Run it deliberately:
@@ -26,8 +27,9 @@ import type { AdmissionOrchestrator, OrchestrateResult } from "./types";
  *   DATABASE_URL=postgres://user@127.0.0.1:5432/postgres pnpm --filter @mcpshield/admission test
  *
  * The three outcomes this proves end to end are the three the MVP has: a licensed Kazakh bank that
- * is not sanctioned is approved, a sanctioned name is declined whatever the register says, and an
- * applicant the register does not know is left for a person.
+ * is not sanctioned and applied from a corporate domain is approved, a sanctioned name is declined
+ * whatever the register says, and an applicant the register does not know — or one that applied
+ * from a free or throwaway mailbox — is left for a person.
  */
 
 const NOW = Date.UTC(2027, 2, 14, 10, 30, 0, 456);
@@ -137,10 +139,42 @@ describe.skipIf(process.env["DATABASE_URL"] === undefined)(
       expect(
         (await signalsOf(id)).map(({ kind, outcome, active }) => ({ kind, outcome, active })),
       ).toEqual([
+        { kind: "email_domain", outcome: "corporate", active: true },
         { kind: "kz_bvu_registry", outcome: "match", active: true },
         { kind: "ofac_sdn", outcome: "no_match", active: true },
       ]);
     });
+
+    it.each([
+      ["FREEMAIL", "treasury@gmail.com", "free_webmail"],
+      ["THROWAWAY", "treasury@mailinator.com", "disposable"],
+    ])(
+      "leaves a licensed, unsanctioned bank with a %s contact for a person",
+      async (tag, applicant, outcome) => {
+        const id = await seed(tag, {
+          legalName: "Acme Bank JSC",
+          identifierValue: KASPI_BIN,
+          applicant,
+        });
+
+        const result = await orchestrate(id);
+
+        expect(result).toMatchObject({ kind: "deferred", reason: "incomplete_signals" });
+        expect(
+          result.kind === "deferred" ? result.signals.map((signal) => signal.outcome) : [],
+        ).toEqual(["match", "no_match", outcome]);
+        const row = await applicationRow(id);
+        expect(row?.state).toBe("collecting");
+        expect(row?.decisionOutcome).toBeNull();
+        expect((await signalsOf(id)).map(({ kind, outcome: o }) => ({ kind, outcome: o }))).toEqual(
+          [
+            { kind: "email_domain", outcome },
+            { kind: "kz_bvu_registry", outcome: "match" },
+            { kind: "ofac_sdn", outcome: "no_match" },
+          ],
+        );
+      },
+    );
 
     it("declines a sanctioned name the register does not know", async () => {
       const id = await seed("VTBKZ", {
@@ -155,6 +189,7 @@ describe.skipIf(process.env["DATABASE_URL"] === undefined)(
       expect(row?.state).toBe("decided");
       expect(row?.decisionOutcome).toBe("auto_decline");
       expect((await signalsOf(id)).map(({ kind, outcome }) => ({ kind, outcome }))).toEqual([
+        { kind: "email_domain", outcome: "corporate" },
         { kind: "kz_bvu_registry", outcome: "no_match" },
         { kind: "ofac_sdn", outcome: "match" },
       ]);
@@ -175,7 +210,7 @@ describe.skipIf(process.env["DATABASE_URL"] === undefined)(
       expect(result.kind === "decided" ? result.signals[1]?.outcome : undefined).toBe("no_match");
     });
 
-    it("leaves an applicant the register does not know for a person, keeping both readings", async () => {
+    it("leaves an applicant the register does not know for a person, keeping all three readings", async () => {
       const id = await seed("DEFER", { legalName: "Unknown Ltd", identifierValue: UNKNOWN_BIN });
 
       const first = await orchestrate(id);
@@ -187,11 +222,12 @@ describe.skipIf(process.env["DATABASE_URL"] === undefined)(
       expect(row?.decidedAt).toBeNull();
       const signals = await signalsOf(id);
       expect(signals.map(({ kind, outcome }) => ({ kind, outcome }))).toEqual([
+        { kind: "email_domain", outcome: "corporate" },
         { kind: "kz_bvu_registry", outcome: "no_match" },
         { kind: "ofac_sdn", outcome: "no_match" },
       ]);
 
-      // A second run finds both readings active and reuses them rather than recording new ones.
+      // A second run finds all three readings active and reuses them rather than recording new ones.
       const second = await orchestrate(id);
       expect(second).toEqual(first);
       expect(await signalsOf(id)).toEqual(signals);

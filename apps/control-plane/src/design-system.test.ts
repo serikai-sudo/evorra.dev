@@ -80,6 +80,48 @@ function find(pattern: RegExp): readonly Hit[] {
   return hits;
 }
 
+/**
+ * Every non-test TypeScript source of the control-plane and the ui package, `.ts` as well as `.tsx`:
+ * the phrases a screen prints live as much in view models (`lib/*-view.ts`) as in components.
+ */
+function allSources(): readonly { readonly file: string; readonly text: string }[] {
+  const out: { file: string; text: string }[] = [];
+  const walk = (dir: string, root: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(path, root);
+      } else if (
+        /\.tsx?$/u.test(entry.name) &&
+        !/\.test\.tsx?$/u.test(entry.name) &&
+        !entry.name.endsWith(".d.ts")
+      ) {
+        out.push({ file: relative(root, path), text: readFileSync(path, "utf8") });
+      }
+    }
+  };
+  for (const root of ROOTS) {
+    walk(root, root);
+  }
+  return out;
+}
+
+/**
+ * The code, with comments blanked out character for character so line numbers survive: JSX
+ * comments, block comments, and `//` comments that start a line or follow whitespace or a
+ * delimiter (so the `//` inside `https://` is left alone).
+ */
+function withoutComments(text: string): string {
+  const blank = (match: string): string => match.replace(/[^\n]/gu, " ");
+  return text
+    .replace(/\{\/\*[\s\S]*?\*\/\}/gu, blank)
+    .replace(/\/\*[\s\S]*?\*\//gu, blank)
+    .replace(/(^|[\s;,{}()])\/\/.*$/gmu, "$1");
+}
+
+/** U+2014. Spelled as an escape so this file does not contain the character it forbids. */
+const EM_DASH = "\u2014";
+
 function describeHits(hits: readonly Hit[]): string {
   return hits.map((hit) => `${hit.file}:${String(hit.line)}  ${hit.text}`).join("\n");
 }
@@ -114,6 +156,39 @@ describe("design rules", () => {
       .filter((source) => source.text.includes("<table") && !source.text.includes("<TableScroll"))
       .map((source) => source.file);
     expect(naked).toEqual([]);
+  });
+
+  it("prints no em dash anywhere a user reads", () => {
+    // Comments, commit messages and CLAUDE.md are not interface and may use one. Everything that
+    // reaches a screen uses a colon, a comma, a full stop, brackets or a rephrasing instead; an
+    // empty value reads "none" or "n/a".
+    const hits: Hit[] = [];
+    for (const source of allSources()) {
+      withoutComments(source.text)
+        .split("\n")
+        .forEach((text, index) => {
+          if (text.includes(EM_DASH)) {
+            hits.push({ file: source.file, line: index + 1, text: text.trim() });
+          }
+        });
+    }
+    expect(hits, `em dashes in interface text:\n${describeHits(hits)}`).toEqual([]);
+  });
+
+  it("strips comments without stripping what a user reads", () => {
+    const sample = [
+      `// a line comment ${EM_DASH} allowed`,
+      `/* a block ${EM_DASH} allowed */`,
+      `{/* a JSX comment ${EM_DASH} allowed */}`,
+      `const url = "https://example.test"; // trailing ${EM_DASH} allowed`,
+      `const label = "kept ${EM_DASH} caught";`,
+    ].join("\n");
+    const lines = withoutComments(sample).split("\n");
+    expect(lines).toHaveLength(5);
+    expect(lines.slice(0, 4).some((line) => line.includes(EM_DASH))).toBe(false);
+    expect(lines[3]).toContain("https://example.test");
+    expect(lines[4]).toContain(EM_DASH);
+    expect(allSources().map((source) => source.file)).toContain("lib/apply-view.ts");
   });
 
   it("gives every pill the one geometry", () => {

@@ -10,7 +10,8 @@ entity Application = {
   "bin": String,
   "country": String,
   "kzBvuOutcome": String,
-  "ofacOutcome": String
+  "ofacOutcome": String,
+  "emailDomainOutcome": String
 };
 
 entity Platform = {
