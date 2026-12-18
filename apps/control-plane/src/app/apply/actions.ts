@@ -4,8 +4,11 @@ import { headers } from "next/headers";
 
 import { DEFAULT_APPLICATION_TTL_MS, readApplicationTtlMs, readDatabaseConfig } from "@/env";
 import { parseApplication, submitApplication } from "@/lib/application-intake";
+import { mintApplicationStatusToken } from "@/lib/application-status-token";
+import { statusLinkFor } from "@/lib/apply-status-view";
 import { type ApplyState, type ApplyValues, OTHER_COUNTRY } from "@/lib/apply-view";
 import { intakeDatabase } from "@/lib/backend";
+import { getOperatorAuth } from "@/lib/operator-auth";
 import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-limit";
 
 /**
@@ -19,7 +22,10 @@ import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-
  * 3. the form is parsed, and a malformed one is answered field by field with nothing written;
  * 4. the canonical address is counted, so asking "does this address have an application" costs
  *    the asker a slot;
- * 5. the writer inserts through `evorra_intake`, the role that can do nothing else.
+ * 5. the writer inserts through `evorra_intake`, the role that can do nothing else;
+ * 6. on success the application id is signed into a status link (`application-status-token.ts`)
+ *    with the operator session key. No key means no link, never an invented one: the submission
+ *    still succeeded, and the screen says the link is unavailable.
  *
  * Nothing here is logged: the address and the registration number are in every request.
  */
@@ -27,14 +33,34 @@ import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-
 const networkLimiter = createRateLimiter(APPLY_LIMIT);
 const addressLimiter = createRateLimiter(APPLY_ADDRESS_LIMIT);
 
-/** The caller's forwarded address, for the counter only; `undefined` when it cannot be read. */
-async function callerKey(): Promise<string | undefined> {
+type Caller = Readonly<{ key: string; origin: string }>;
+
+/**
+ * The caller's forwarded address, for the counter, and the origin the status link is built on;
+ * `undefined` when the request context cannot be read. The origin comes from a header, so
+ * `statusLinkFor` keeps it only when it is a trusted one.
+ */
+async function callerOf(): Promise<Caller | undefined> {
   try {
     const header = await headers();
-    return header.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+    const proto = header.get("x-forwarded-proto") === "https" ? "https" : "http";
+    return {
+      key: header.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local",
+      origin: `${proto}://${header.get("host") ?? ""}`,
+    };
   } catch {
     return undefined;
   }
+}
+
+/** The link for a fresh application, or `undefined` when this deployment cannot sign one. */
+function statusLinkOf(applicationId: string, origin: string): string | undefined {
+  const auth = getOperatorAuth();
+  if (!auth.ok) {
+    return undefined;
+  }
+  const minted = mintApplicationStatusToken({ applicationId, signer: auth.signer });
+  return minted.ok ? statusLinkFor(origin, minted.token) : undefined;
 }
 
 function text(form: FormData, name: string): string {
@@ -74,12 +100,12 @@ export async function submitApplicationAction(
 ): Promise<ApplyState> {
   const values = valuesOf(form);
 
-  const caller = await callerKey();
+  const caller = await callerOf();
   if (caller === undefined) {
     // A request this server cannot see is not one more unbounded caller.
     return Object.freeze({ status: "unavailable", values });
   }
-  const byNetwork = networkLimiter.take(caller);
+  const byNetwork = networkLimiter.take(caller.key);
   if (!byNetwork.allowed) {
     return Object.freeze({ status: "rate_limited", values, retryAfterMs: byNetwork.retryAfterMs });
   }
@@ -109,7 +135,12 @@ export async function submitApplicationAction(
     application,
   );
   if (outcome.ok) {
-    return Object.freeze({ status: "submitted", values, applicationId: outcome.applicationId });
+    const statusLink = statusLinkOf(outcome.applicationId, caller.origin);
+    return Object.freeze(
+      statusLink === undefined
+        ? { status: "submitted", values, applicationId: outcome.applicationId }
+        : { status: "submitted", values, applicationId: outcome.applicationId, statusLink },
+    );
   }
   switch (outcome.code) {
     case "invalid_input":

@@ -804,6 +804,19 @@ export function intakeDatabase(databaseUrl: string): Database {
   return handle.intake;
 }
 
+/**
+ * The public status handle (0018): every transaction runs as `evorra_status`, which reads the eight
+ * columns a status page shows and can write nothing. Same pool as `sharedDatabase`.
+ */
+export function statusDatabase(databaseUrl: string): Database {
+  let handle = pools.get(databaseUrl);
+  if (!handle) {
+    handle = createDatabase(databaseUrl);
+    pools.set(databaseUrl, handle);
+  }
+  return handle.status;
+}
+
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
   const db = sharedDatabase(databaseUrl, currentWorkspace());

@@ -91,12 +91,13 @@ describe("submitApplicationAction, by its source", () => {
 
   it("counts, then reads the configuration, then parses, then counts the address, then writes", () => {
     const order = [
-      "callerKey()",
+      "callerOf()",
       "networkLimiter.take(",
       "readDatabaseConfig(",
       "parseApplication(",
       "addressLimiter.take(",
       "submitApplication(",
+      "statusLinkOf(",
     ].map((step) => body.indexOf(step));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -105,6 +106,12 @@ describe("submitApplicationAction, by its source", () => {
   it("writes through the intake handle and no other", () => {
     expect(body).toContain("db: intakeDatabase(database.value)");
     expect(source).not.toMatch(/admissionDatabase|sharedDatabase/);
+  });
+
+  it("signs the status link with the operator session key, after the write and only on success", () => {
+    expect(source).toContain("mintApplicationStatusToken({ applicationId, signer: auth.signer })");
+    expect(source).not.toMatch(/EVIDENCE|evidence-keys/);
+    expect(body.indexOf("statusLinkOf(")).toBeGreaterThan(body.indexOf("if (outcome.ok)"));
   });
 
   it("logs nothing", () => {

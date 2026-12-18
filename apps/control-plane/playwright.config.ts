@@ -43,7 +43,7 @@ export default defineConfig({
     {
       name: "anonymous",
       // Anchored to the top of `e2e/`: the hosted-db suite has an `apply.spec.ts` of its own.
-      testMatch: /[\\/]e2e[\\/](public|apply)\.spec\.ts$/,
+      testMatch: /[\\/]e2e[\\/](public|apply|apply-status)\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"] },
     },
     {

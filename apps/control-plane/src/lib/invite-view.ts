@@ -112,8 +112,15 @@ export function inviteLinkFor(origin: unknown, token: unknown): string {
     return "";
   }
   const path = `/claim/${token}`;
-  if (typeof origin !== "string" || !ORIGIN.test(origin.toLowerCase())) {
-    return path;
-  }
-  return `${origin}${path}`;
+  const trusted = trustedOrigin(origin);
+  return trusted === undefined ? path : `${trusted}${path}`;
+}
+
+/**
+ * The origin to put in front of a link this console hands to somebody, or `undefined` when the
+ * header it came from does not pass `ORIGIN`. Shared by every link a person copies off a screen
+ * (an invitation, an applicant's status link), so they cannot disagree on what is trusted.
+ */
+export function trustedOrigin(origin: unknown): string | undefined {
+  return typeof origin === "string" && ORIGIN.test(origin.toLowerCase()) ? origin : undefined;
 }

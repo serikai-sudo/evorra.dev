@@ -549,9 +549,21 @@ export async function applicationCount(): Promise<number> {
  * if it went through, otherwise the SQLSTATE it was refused with.
  */
 export async function asIntake(statement: string): Promise<string> {
+  return asRole("intake", statement);
+}
+
+/**
+ * One statement run as `evorra_status` (0018), the role the public status page reads through:
+ * `"ok"` if it went through, otherwise the SQLSTATE it was refused with.
+ */
+export async function asStatus(statement: string): Promise<string> {
+  return asRole("status", statement);
+}
+
+async function asRole(role: "intake" | "status", statement: string): Promise<string> {
   const handle = createDatabase(required("E2E_DATABASE_URL"));
   try {
-    await handle.intake.transaction(async (tx) => {
+    await handle[role].transaction(async (tx) => {
       await tx.execute(sql.raw(statement));
     });
     return "ok";
