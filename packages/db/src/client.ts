@@ -30,6 +30,11 @@ export type DatabaseHandle = {
    * columns of an undecided application and nothing else — no read, no decision, no rewrite.
    */
   readonly intake: Database;
+  /**
+   * Public status (0018): every transaction runs as `evorra_status`, which may SELECT the eight
+   * columns a status page shows and nothing else, in this table or any other.
+   */
+  readonly status: Database;
   readonly close: () => Promise<void>;
   readonly forWorkspace: (workspaceId: string) => Database;
 };
@@ -51,6 +56,7 @@ export function createDatabase(databaseUrl: string, workspaceId?: string): Datab
     identity: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_identity"),
     admission: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_admission"),
     intake: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_intake"),
+    status: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_status"),
     forWorkspace,
     close: () => pool.end(),
   };

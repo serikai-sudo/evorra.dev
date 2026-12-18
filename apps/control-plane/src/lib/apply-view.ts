@@ -54,6 +54,8 @@ export type ApplyState =
       readonly status: "submitted";
       readonly values: ApplyValues;
       readonly applicationId: string;
+      /** The signed status link, shown once; absent when this deployment has no session key. */
+      readonly statusLink?: string;
     }
   | { readonly status: "already_applied"; readonly values: ApplyValues }
   | { readonly status: "rate_limited"; readonly values: ApplyValues; readonly retryAfterMs: number }
@@ -132,7 +134,7 @@ export const OUTCOME_COPY = Object.freeze({
   submitted: Object.freeze({
     label: "200 · created",
     title: "Application received",
-    footnote: "Keep this reference. It is the only receipt this deployment gives.",
+    footnote: "Keep this reference with your status link.",
   }),
   already_applied: Object.freeze({
     label: "409 · already applied",

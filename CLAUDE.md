@@ -1473,7 +1473,7 @@ writer вставляет одну строку `collecting`, и дальше е
   - лимитеры в памяти процесса, `x-forwarded-for` подделываем — не защита от распределённой
     подачи;
   - 409 раскрывает, что у адреса есть живая заявка (ограничено лимитером адреса);
-  - почты нет: заявитель не узнает решение, кроме как от людей;
+  - почты нет: решение заявитель узнаёт только по подписанной статус-ссылке (см. «admissions: статус по подписанной ссылке»);
   - HTTP-статус server action всегда 200, mono-метки «200 · created» и т. д. — имена классов
     исхода из макета;
   - подача в audit-цепочку не пишется;
@@ -1505,6 +1505,27 @@ writer вставляет одну строку `collecting`, и дальше е
   - IDN хранится как введён, punycode не конвертируется;
   - заявки, проверенные до шага (два сигнала), на PDP-вкладке показывают «no signals», а Re-run добирает третий сигнал;
   - TTL один на все коллекторы (`signalTtlMs` оркестратора), отдельный по виду — отдельная работа.
+
+### admissions: статус по подписанной ссылке (миграция `0018`)
+
+Почты в контуре нет, поэтому до шага компания, подавшая `/apply`, решения не узнавала вовсе. Теперь экран подачи один раз показывает подписанную ссылку `/apply/status/<token>`, и публичная страница по ней показывает состояние ровно одной заявки.
+
+- **Роль `evorra_status` (0018, `--custom`, снапшот равен 0017 с точностью до порядка ключей).** NOLOGIN NOINHERIT, ассерты unprivileged по образцу 0016. Один грант: `SELECT (id, state, decision_outcome, provisioned_workspace_id, requested_workspace_slug, org_legal_name, created_at, decided_at)`. Не выдано: `applicant_sub`, `org_identifier_type/value`, `org_country`, `expires_at`, любые INSERT/UPDATE/DELETE, сигналы и workspaces. `id` в гранте нужен для `WHERE`. RLS на таблице нет. DELETE не отказывает, а молча съедается rule `tenant_applications_no_delete` (0012) до проверки прав; строка остаётся (закреплено hosted-db пробой через подсчёт). `createDatabase().status`, `statusDatabase(url)`.
+- **Токен (`lib/application-status-token.ts`).** Конверт `signed-envelope.ts` под доменом `evorra-control-plane/application-status-v1\n`, ключ операторский session (не evidence), payload — strict `{applicationId}` формы `app_` + 22. **Без срока осознанно**: ссылка нужна до решения, в момент решения и после него, а показывает статус, не credential; защита — подпись и привязка к одному id. Ed25519 детерминирован, поэтому одна заявка — одна ссылка. id внутри читаем (base64url канонического JSON), но это тот же reference, что показан заявителю. Mint и open никогда не бросают.
+- **Страница `app/apply/status/[token]/page.tsx`.** Публичная, `force-dynamic`, без `loading.tsx`/Suspense. `loadApplicationStatus` (`lib/application-status.ts`): нет verifier (session-ключа) → `invalid`; токен не открылся → `invalid` и ноль запросов; нет БД → `invalid`; один SELECT 8 колонок `WHERE id LIMIT 1` через `statusDatabase`; сбой → `unavailable`. Не бросает, ничего не логирует. Рамка `AuthFrame` с cosmos-панелью прогресса (Received → Screened → Approved → Workspace live, состояние шага ещё и словами для скринридера); единственный `h1` — в правой колонке (по артборду он в панели, но все страницы `AuthFrame` держат `h1` в колонке).
+- **Виды (`lib/apply-status-view.ts`, чистый).** `submitted`/`collecting` → `under_review`; `decided` + approve без workspace → `approved_provisioning`; `decided` + decline → `not_approved`; `provisioned` + approve + workspace → `approved_ready`; `archived` → `closed`; иначе (нет строки, неизвестное состояние, исход через прототип, решённая строка без `decided_at`, approve с workspace в `decided`) → `invalid`. `closed` и `invalid` рисуются одной карточкой: страница не различает закрытую заявку и подделку. Сверх ТЗ — `unavailable`: «ссылка не открывает заявку» на сбой БД было бы неправдой. Кто решил — из исхода (`auto_*` политика, `manual_*` reviewer).
+- **Три фразы отличаются от артборда** (решение пользователя): «Under review» не говорит, что сигнал не прошёл и reviewer смотрит (collecting часто ещё не проверялась, а роль сигналов не видит); «Approved» и шаг панели называют reviewer-а при `manual_approve`; «Not approved» говорит про санкции только при `auto_decline`.
+- **Выдача ссылки (`app/apply/actions.ts`).** После успешной записи `getOperatorAuth()` → `mintApplicationStatusToken` → `statusLinkFor(origin, token)`; origin из `x-forwarded-proto` + `host` проверяет общий `trustedOrigin` (вынесен из `inviteLinkFor`, поведение приглашений прежнее), недоверенный origin даёт относительный путь. Нет ключа → заявка всё равно `submitted`, без `statusLink`, и экран говорит «Status link unavailable on this deployment. Keep the reference.» — ссылка не выдумывается. Футер карточки «It is the only receipt» больше не правда и заменён.
+- **Тесты.** db +7 (`application-status-role.test.ts`), пин 0017 переведён на индекс 17. control-plane unit 1117 → 1162 (+45): токен 12, view 19, загрузчик 10 (фейк drizzle с журналом: порядок verify → select, 8 колонок, `limit 1`, пины исходника), action 3 (`actions-status.test.ts`) и +1 пин в `actions.test.ts`. Гейтовый e2e +3 (`apply-status.spec.ts`, проект `anonymous`). hosted-db +5 (`apply-status.spec.ts`): Kaspi через `/apply` → ссылка → `under_review`; Re-run → `approved_ready` с `evorra.dev/kaspi-status`; имя из OFAC-снапшота → `not_approved` (policy); подделанный байт → `invalid` без reference и slug; пробы `asStatus`: 8 колонок ok, `applicant_sub`/`org_identifier_value`/`expires_at`/`*`/UPDATE/INSERT/сигналы/workspaces → `42501`, DELETE не удаляет строку.
+- **Мутационные пробы** (все красные, откачены): `applicant_sub` в гранте 0018; mint под доменом claim; страница через `admissionDatabase`; длинное тире в тексте статуса.
+- **Ограничения:**
+  - ссылка бессрочна: кто её держит, тот видит статус этой заявки (организацию, reference, slug, дату решения), отозвать её нельзя;
+  - ротация операторского session-ключа обесценивает все выданные ссылки; reference у заявителя остаётся;
+  - ссылка показывается один раз: перезагрузка экрана подачи её не вернёт, а повторной выдачи нет;
+  - у страницы нет rate-limit (перебор бессмыслен без ключа, но запросы к БД не ограничены);
+  - уведомлений нет: заявитель сам возвращается по ссылке;
+  - адрес `evorra.dev/<slug>` — та же условность, что на форме `/apply`, а не реальный маршрут развёртывания;
+  - squatting адреса заявителя по-прежнему не закрыт (адрес не подтверждается).
 
 ### agent-tables: восемь workspace-scoped таблиц (шаг A1a, миграция `0005`)
 

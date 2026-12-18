@@ -8,6 +8,7 @@ import { Field, Input, Select } from "@mcpshield/ui/components/field";
 import { useActionState, useState, type JSX, type ReactNode } from "react";
 
 import { submitApplicationAction } from "@/app/apply/actions";
+import { HANDOFF_COPY } from "@/lib/apply-status-view";
 import type { IntakeField } from "@/lib/application-intake";
 import {
   APPLY_FIELDS,
@@ -103,39 +104,86 @@ function canonicalShown(value: string): string {
   return value.trim().toLowerCase();
 }
 
+/**
+ * The status link, handed over once. Shown on this screen and nowhere else: the register keeps the
+ * application, not the link, so a reload of this page cannot show it again.
+ */
+function StatusHandoff({ statusLink }: Readonly<{ statusLink: string | undefined }>): JSX.Element {
+  if (statusLink === undefined) {
+    return (
+      <Alert tone="warn" data-testid="apply-status-link-missing">
+        {HANDOFF_COPY.missing}
+      </Alert>
+    );
+  }
+  return (
+    <section
+      aria-label={HANDOFF_COPY.title}
+      className="flex flex-col gap-4 rounded-xl bg-cosmos-bg px-5 py-5 text-cosmos-text sm:px-6"
+      data-testid="apply-status-handoff"
+    >
+      <div className="flex flex-col gap-1.5">
+        <span className="font-mono text-label uppercase text-cosmos-text-muted">
+          {HANDOFF_COPY.label}
+        </span>
+        <h3 className="text-body font-semibold text-cosmos-text">{HANDOFF_COPY.title}</h3>
+        <p className="text-sm text-cosmos-text-muted">{HANDOFF_COPY.body}</p>
+      </div>
+      <div className="flex min-w-0 items-center gap-3 rounded-lg border border-cosmos-line px-3.5 py-2.5">
+        <a
+          href={statusLink}
+          className="min-w-0 flex-1 truncate font-mono text-sm text-cosmos-text-muted underline-offset-2 hover:underline"
+          data-testid="apply-status-link"
+        >
+          {statusLink}
+        </a>
+        <CopyButton value={statusLink} label="Copy" />
+      </div>
+    </section>
+  );
+}
+
 function SubmittedCard({
   values,
   applicationId,
-}: Readonly<{ values: ApplyValues; applicationId: string }>): JSX.Element {
+  statusLink,
+}: Readonly<{
+  values: ApplyValues;
+  applicationId: string;
+  statusLink: string | undefined;
+}>): JSX.Element {
   const copy = OUTCOME_COPY.submitted;
   return (
-    <OutcomeCard
-      tone="success"
-      label={copy.label}
-      title={copy.title}
-      status="submitted"
-      footer={
-        <dl className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <dt>Reference</dt>
-            <dd className="flex items-center gap-2">
-              <code className="font-mono text-sm text-ink-strong" data-testid="apply-reference">
-                {applicationId}
-              </code>
-              <CopyButton value={applicationId} label="Copy" />
-            </dd>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <dt>State</dt>
-            <dd className="font-mono text-sm text-accent-strong">collecting</dd>
-          </div>
-          <p className="pt-1">{copy.footnote}</p>
-        </dl>
-      }
-    >
-      We&apos;re screening <strong className="font-semibold">{values.orgLegalName.trim()}</strong>{" "}
-      now. The decision, approval or refusal, is recorded against this reference.
-    </OutcomeCard>
+    <div className="flex flex-col gap-5">
+      <OutcomeCard
+        tone="success"
+        label={copy.label}
+        title={copy.title}
+        status="submitted"
+        footer={
+          <dl className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <dt>Reference</dt>
+              <dd className="flex items-center gap-2">
+                <code className="font-mono text-sm text-ink-strong" data-testid="apply-reference">
+                  {applicationId}
+                </code>
+                <CopyButton value={applicationId} label="Copy" />
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt>State</dt>
+              <dd className="font-mono text-sm text-accent-strong">collecting</dd>
+            </div>
+            <p className="pt-1">{copy.footnote}</p>
+          </dl>
+        }
+      >
+        We&apos;re screening <strong className="font-semibold">{values.orgLegalName.trim()}</strong>{" "}
+        now. The decision, approval or refusal, is recorded against this reference.
+      </OutcomeCard>
+      <StatusHandoff statusLink={statusLink} />
+    </div>
   );
 }
 
@@ -243,7 +291,13 @@ export function ApplyForm(): JSX.Element {
   const [countryChoice, setCountryChoice] = useState(values.orgCountryChoice);
 
   if (state.status === "submitted") {
-    return <SubmittedCard values={values} applicationId={state.applicationId} />;
+    return (
+      <SubmittedCard
+        values={values}
+        applicationId={state.applicationId}
+        statusLink={state.statusLink}
+      />
+    );
   }
   if (state.status === "already_applied") {
     return <AlreadyAppliedCard values={values} />;

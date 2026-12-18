@@ -82,12 +82,12 @@ describe("0017_email_domain_signal", () => {
     expect(STATEMENTS).not.toMatch(/\bGRANT\b|\bREVOKE\b|\bPOLICY\b|\bCREATE\b/);
   });
 
-  it("is the newest migration, the next in the journal", () => {
+  it("is the eighteenth migration, the next in the journal", () => {
     const files = readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql"));
-    expect(files.sort().at(-1)).toBe("0017_email_domain_signal.sql");
+    expect(files.sort()[17]).toBe("0017_email_domain_signal.sql");
     const journal = JSON.parse(readFileSync(`${MIGRATIONS}meta/_journal.json`, "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 17, tag: "0017_email_domain_signal" });
+    expect(journal.entries[17]).toMatchObject({ idx: 17, tag: "0017_email_domain_signal" });
   });
 });
