@@ -1,23 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  ADMIN_PASSWORD,
-  ADMIN_SEED,
-  ADMIN_SUB,
   applicationCount,
+  applicationRow,
   asStatus,
   createRegister,
   dropRegister,
   provisionedRow,
-  totpCodeFor,
 } from "./fixture";
 
 /**
  * The status link, end to end against a real register and the real `evorra_status` role of
- * migration 0018: a company applies at `/apply`, gets a signed link once, and that link shows the
- * application under review, then approved and live once the policy has decided and provisioned it.
- * A sanctioned name is shown as not approved. An edited link opens nothing. And the role behind
- * the page reads the eight columns it shows and nothing else.
+ * migration 0018: a company applies at `/apply`, the pipeline decides it before the answer comes
+ * back, and the signed link handed over once shows that decision with nobody having pressed
+ * anything: a licensed bank on a corporate address is approved and live, the same bank on a free
+ * mailbox waits under review for a person, and a sanctioned name is not approved. An edited link
+ * opens nothing. And the role behind the page reads the eight columns it shows and nothing else.
  *
  * Serial: one register for the file, and each case reads what the one before submitted.
  */
@@ -40,6 +38,14 @@ const KASPI = {
   slug: "kaspi-status",
 };
 
+/** The same licensed bank from a free mailbox: the policy leaves it to a reviewer. */
+const KASPI_FREE_MAIL = {
+  address: "kaspi.treasury@gmail.com",
+  name: "Kaspi Bank JSC",
+  bin: "971240001315",
+  slug: "kaspi-review",
+};
+
 /** A name the sanctions snapshot holds: the policy declines it automatically. */
 const SANCTIONED = {
   address: "treasury@vtb-status.example",
@@ -55,19 +61,6 @@ let clients = 0;
 async function freshClient(page: Page): Promise<void> {
   clients += 1;
   await page.setExtraHTTPHeaders({ "x-forwarded-for": `203.0.119.${String(clients)}` });
-}
-
-async function signInAsAdmin(page: Page): Promise<void> {
-  await freshClient(page);
-  await page.goto("/signin");
-  await page.getByRole("button", { name: "Sign in with email" }).click();
-  await page.getByLabel("Work email").fill(ADMIN_SUB);
-  await page.getByLabel(/^Password/u).fill(ADMIN_PASSWORD);
-  await page.getByRole("button", { name: "Continue to two-factor" }).click();
-  await expect(page).toHaveURL(/\/signin\/totp$/u);
-  await page.getByLabel("Six digit code").fill(totpCodeFor(ADMIN_SEED, Date.now()));
-  await page.getByRole("button", { name: "Verify and sign in" }).click();
-  await expect(page).toHaveURL(/\/policies$/u);
 }
 
 async function apply(page: Page, applicant: typeof KASPI): Promise<void> {
@@ -90,69 +83,57 @@ async function apply(page: Page, applicant: typeof KASPI): Promise<void> {
   links.set(applicant.address, { link, reference });
 }
 
-async function runPipeline(page: Page, reference: string): Promise<void> {
-  await signInAsAdmin(page);
-  await page.goto(`/admissions?id=${reference}`);
-  await page.getByTestId("admission-detail").getByTestId("run-orchestrate").first().click();
-}
-
 function pathOf(link: string): string {
   return link.slice(link.indexOf("/apply/status/"));
 }
 
-test("a submitted application hands over a signed link that shows it under review", async ({
+test("a policy-approved application's link shows the workspace live, with nobody pressing", async ({
   page,
 }) => {
   await apply(page, KASPI);
   const { link, reference } = links.get(KASPI.address) ?? { link: "", reference: "" };
-
-  const response = await page.goto(pathOf(link));
-  expect(response?.status()).toBe(200);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Under review");
-  await expect(page.getByTestId("status-view")).toHaveAttribute("data-kind", "under_review");
-  await expect(page.getByTestId("status-reference")).toHaveText(reference);
-  await expect(page.getByTestId("status-organization")).toHaveText(KASPI.name);
-  await expect(page.locator("body")).not.toContainText(KASPI.address);
-  await expect(page.locator("body")).not.toContainText(KASPI.bin);
-});
-
-test("after the policy approves and provisions it, the same link shows the workspace live", async ({
-  page,
-}) => {
-  const { link, reference } = links.get(KASPI.address) ?? { link: "", reference: "" };
-  await runPipeline(page, reference);
-  await expect(page.getByTestId("admission-detail")).toHaveAttribute("data-state", "provisioned");
   expect(await provisionedRow(reference)).toEqual({
     state: "provisioned",
     provisionedWorkspaceId: KASPI.slug,
   });
 
-  const visitor = await page
-    .context()
-    .browser()
-    ?.newPage({
-      baseURL: new URL(page.url()).origin,
-    });
-  if (visitor === undefined) throw new Error("no browser");
-  try {
-    await visitor.goto(pathOf(link));
-    await expect(visitor.getByRole("heading", { level: 1 })).toHaveText("Your workspace is ready");
-    await expect(visitor.getByTestId("status-view")).toHaveAttribute("data-kind", "approved_ready");
-    await expect(visitor.getByTestId("status-workspace")).toHaveText(`evorra.dev/${KASPI.slug}`);
-    await expect(visitor.getByTestId("status-reference")).toHaveText(reference);
-    await expect(visitor.getByTestId("status-view")).toContainText("The policy approved");
-    await expect(visitor.getByTestId("status-steps").getByRole("listitem")).toHaveCount(4);
-  } finally {
-    await visitor.close();
-  }
+  const response = await page.goto(pathOf(link));
+  expect(response?.status()).toBe(200);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your workspace is ready");
+  await expect(page.getByTestId("status-view")).toHaveAttribute("data-kind", "approved_ready");
+  await expect(page.getByTestId("status-workspace")).toHaveText(`evorra.dev/${KASPI.slug}`);
+  await expect(page.getByTestId("status-reference")).toHaveText(reference);
+  await expect(page.getByTestId("status-organization")).toHaveText(KASPI.name);
+  await expect(page.getByTestId("status-view")).toContainText("The policy approved");
+  await expect(page.getByTestId("status-steps").getByRole("listitem")).toHaveCount(4);
+  await expect(page.locator("body")).not.toContainText(KASPI.address);
+  await expect(page.locator("body")).not.toContainText(KASPI.bin);
 });
 
-test("a sanctioned name is shown as not approved, by the policy", async ({ page }) => {
+test("the same bank from a free mailbox is left for a reviewer, and its link says under review", async ({
+  page,
+}) => {
+  await apply(page, KASPI_FREE_MAIL);
+  const { link, reference } = links.get(KASPI_FREE_MAIL.address) ?? { link: "", reference: "" };
+  expect(await provisionedRow(reference)).toEqual({
+    state: "collecting",
+    provisionedWorkspaceId: null,
+  });
+
+  await page.goto(pathOf(link));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Under review");
+  await expect(page.getByTestId("status-view")).toHaveAttribute("data-kind", "under_review");
+  await expect(page.getByTestId("status-reference")).toHaveText(reference);
+  await expect(page.locator("body")).not.toContainText(KASPI_FREE_MAIL.address);
+});
+
+test("a sanctioned name is shown as not approved, by the policy, with nobody pressing", async ({
+  page,
+}) => {
   await apply(page, SANCTIONED);
   const { link, reference } = links.get(SANCTIONED.address) ?? { link: "", reference: "" };
-  await runPipeline(page, reference);
-  await expect(page.getByTestId("admission-detail")).toHaveAttribute("data-state", "decided");
+  expect((await applicationRow(reference))?.state).toBe("decided");
 
   await page.goto(pathOf(link));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not approved");

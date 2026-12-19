@@ -16,9 +16,10 @@ import {
 /**
  * The contact-domain signal changing a decision, end to end: three applications from the same
  * licensed, unsanctioned bank (Bank CenterCredit, in the BVU register and on no sanctions list)
- * submitted through `/apply`, differing only in the contact address. The corporate one is approved
- * and provisioned by the policy on its own; the throwaway one and the free-webmail one are left
- * `collecting` for a person, with the classification on record and no workspace.
+ * submitted through `/apply`, differing only in the contact address. Each is screened as it is
+ * submitted, with nobody pressing anything: the corporate one is approved and provisioned by the
+ * policy on its own; the throwaway one and the free-webmail one are left `collecting` for a person,
+ * with the classification on record and no workspace, and a reviewer's re-run defers them again.
  *
  * Serial: one register for the file, and each case reads what the one before submitted.
  */
@@ -75,7 +76,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/policies$/u);
 }
 
-test("three applications from one licensed bank are received, one per contact address", async ({
+test("three applications from one licensed bank are received and screened as they arrive", async ({
   page,
 }) => {
   for (const applicant of APPLICANTS) {
@@ -92,6 +93,12 @@ test("three applications from one licensed bank are received, one per contact ad
     expect(reference).toMatch(/^app_[A-Za-z0-9_-]{22}$/u);
     references.set(applicant.address, reference);
     expect(await applicationsOf(applicant.address)).toHaveLength(1);
+    // Screened before the answer came back: all three readings are on record.
+    expect(await applicationSignals(reference)).toEqual([
+      { kind: "email_domain", outcome: applicant.outcome },
+      { kind: "kz_bvu_registry", outcome: "match" },
+      { kind: "ofac_sdn", outcome: "no_match" },
+    ]);
   }
 });
 
@@ -100,6 +107,8 @@ for (const applicant of APPLICANTS.filter((entry) => entry.outcome !== "corporat
     page,
   }) => {
     const id = references.get(applicant.address) ?? "";
+    // Left for a person by the screening at submission, before anybody signed in.
+    expect(await provisionedRow(id)).toEqual({ state: "collecting", provisionedWorkspaceId: null });
     await signInAsAdmin(page);
     await page.goto(`/admissions?id=${id}`);
     await page.getByTestId("admission-detail").getByTestId("run-orchestrate").first().click();
@@ -130,15 +139,20 @@ for (const applicant of APPLICANTS.filter((entry) => entry.outcome !== "corporat
   });
 }
 
-test("the same bank from a corporate contact is approved and provisioned by the policy", async ({
+test("the same bank from a corporate contact is approved and provisioned by the policy, unpressed", async ({
   page,
 }) => {
   const corporate = APPLICANTS[2];
   const id = references.get(corporate.address) ?? "";
+  // Provisioned at submission: nobody has signed in yet.
+  expect(await provisionedRow(id)).toEqual({
+    state: "provisioned",
+    provisionedWorkspaceId: corporate.slug,
+  });
   await signInAsAdmin(page);
   await page.goto(`/admissions?id=${id}`);
-  await page.getByTestId("admission-detail").getByTestId("run-orchestrate").first().click();
   await expect(page.getByTestId("admission-detail")).toHaveAttribute("data-state", "provisioned");
+  await expect(page.getByTestId("run-orchestrate")).toHaveCount(0);
 
   expect(await applicationSignals(id)).toEqual([
     { kind: "email_domain", outcome: "corporate" },

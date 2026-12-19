@@ -171,16 +171,13 @@ function SubmittedCard({
                 <CopyButton value={applicationId} label="Copy" />
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt>State</dt>
-              <dd className="font-mono text-sm text-accent-strong">collecting</dd>
-            </div>
             <p className="pt-1">{copy.footnote}</p>
           </dl>
         }
       >
-        We&apos;re screening <strong className="font-semibold">{values.orgLegalName.trim()}</strong>{" "}
-        now. The decision, approval or refusal, is recorded against this reference.
+        <strong className="font-semibold">{values.orgLegalName.trim()}</strong> was screened as soon
+        as it arrived. The status link below shows the decision: approved by the policy, refused, or
+        with a reviewer.
       </OutcomeCard>
       <StatusHandoff statusLink={statusLink} />
     </div>
