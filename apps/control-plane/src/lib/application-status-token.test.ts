@@ -100,7 +100,11 @@ describe("the status token", () => {
     const [, signature] = token.split(".");
     const forged = `${b64url(Buffer.from(JSON.stringify({ applicationId: OTHER_APP })))}.${signature ?? ""}`;
     expect(openApplicationStatusToken({ token: forged, verifier: KEYS.verifier }).ok).toBe(false);
-    const flipped = `${token.slice(0, -2)}${token.endsWith("A") ? "B" : "A"}${token.slice(-1)}`;
+    // The replacement is chosen from the character it replaces, so the token always changes
+    // whatever key the run generated.
+    const at = token.length - 2;
+    const flipped = `${token.slice(0, at)}${token[at] === "A" ? "B" : "A"}${token.slice(at + 1)}`;
+    expect(flipped).not.toBe(token);
     expect(openApplicationStatusToken({ token: flipped, verifier: KEYS.verifier }).ok).toBe(false);
   });
 
