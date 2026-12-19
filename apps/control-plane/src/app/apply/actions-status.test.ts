@@ -21,10 +21,18 @@ if (!keys.ok) {
 const KEYS = keys;
 
 const request = vi.hoisted(
-  (): { headers: Record<string, string>; auth: boolean; client: number } => ({
+  (): {
+    headers: Record<string, string>;
+    auth: boolean;
+    client: number;
+    screened: string[];
+    pipeline: "provisioned" | "throws";
+  } => ({
     headers: {},
     auth: true,
     client: 0,
+    screened: [],
+    pipeline: "provisioned",
   }),
 );
 
@@ -32,7 +40,16 @@ vi.mock("next/headers", () => ({
   headers: () => Promise.resolve(new Headers(request.headers)),
 }));
 
-vi.mock("@/lib/backend", () => ({ intakeDatabase: () => ({}) }));
+vi.mock("@/lib/backend", () => ({ intakeDatabase: () => ({}), admissionDatabase: () => ({}) }));
+
+vi.mock("@/lib/admission-pipeline", () => ({
+  runAdmissionPipeline: (_deps: unknown, applicationId: string) => {
+    request.screened.push(applicationId);
+    return request.pipeline === "throws"
+      ? Promise.reject(new Error("pipeline"))
+      : Promise.resolve({ status: "provisioned", workspaceId: "acme-bank" });
+  },
+}));
 
 vi.mock("@/lib/application-intake", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/application-intake")>();
@@ -65,6 +82,8 @@ function form(): FormData {
 beforeEach(() => {
   request.client += 1;
   request.auth = true;
+  request.screened = [];
+  request.pipeline = "provisioned";
   vi.stubEnv("DATABASE_URL", "postgres://user:placeholder@127.0.0.1:5432/db");
 });
 
@@ -107,5 +126,43 @@ describe("submitApplicationAction, the status link", () => {
     const state = await submitApplicationAction(INITIAL_APPLY_STATE, form());
     expect(state.status).toBe("submitted");
     expect("statusLink" in state).toBe(false);
+  });
+});
+
+/** The address limiter allows three a window per address: each screening case is its own. */
+function screeningForm(): FormData {
+  const data = form();
+  data.set("applicantSub", `screen-${String(request.client)}@acme-bank.kz`);
+  return data;
+}
+
+describe("submitApplicationAction, the screening", () => {
+  it("screens the application the writer minted, once, before answering", async () => {
+    request.headers = headersFor({ host: "evorra.bank.kz", "x-forwarded-proto": "https" });
+    const data = screeningForm();
+    // A field naming another application changes nothing: the id comes from the writer.
+    data.set("applicationId", "app_0000000000000000000000");
+    const state = await submitApplicationAction(INITIAL_APPLY_STATE, data);
+    expect(state.status).toBe("submitted");
+    expect(request.screened).toEqual([APP]);
+  });
+
+  it("still reports the submission, with its link, when the pipeline fails", async () => {
+    request.headers = headersFor({ host: "evorra.bank.kz", "x-forwarded-proto": "https" });
+    request.pipeline = "throws";
+    const state = await submitApplicationAction(INITIAL_APPLY_STATE, screeningForm());
+    expect(state.status).toBe("submitted");
+    expect(state.status === "submitted" ? state.statusLink : undefined).toMatch(
+      /^https:\/\/evorra\.bank\.kz\/apply\/status\//u,
+    );
+    expect(request.screened).toEqual([APP]);
+  });
+
+  it("does not screen when the platform id is malformed, and the submission stands", async () => {
+    request.headers = headersFor({ host: "evorra.bank.kz", "x-forwarded-proto": "https" });
+    vi.stubEnv("MCPSHIELD_ADMISSION_PLATFORM_ID", "Not A Slug!");
+    const state = await submitApplicationAction(INITIAL_APPLY_STATE, screeningForm());
+    expect(state.status).toBe("submitted");
+    expect(request.screened).toEqual([]);
   });
 });

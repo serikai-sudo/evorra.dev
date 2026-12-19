@@ -85,15 +85,14 @@ describe("0018_application_status", () => {
     expect([...tables].sort()).toEqual(["public", "tenant_applications"]);
   });
 
-  it("is the newest migration, and the ones before it are not named", () => {
+  it("is the nineteenth migration, and the ones before it are not named", () => {
     const files = readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql"));
-    expect(files.sort().at(-1)).toBe("0018_application_status.sql");
     expect(files.sort()[18]).toBe("0018_application_status.sql");
     expect(STATEMENTS).not.toMatch(/\b00(0\d|1[0-7])_/);
     const journal = JSON.parse(readFileSync(`${MIGRATIONS}meta/_journal.json`, "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 18, tag: "0018_application_status" });
+    expect(journal.entries[18]).toMatchObject({ idx: 18, tag: "0018_application_status" });
   });
 });
 

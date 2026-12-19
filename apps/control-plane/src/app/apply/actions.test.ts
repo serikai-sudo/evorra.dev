@@ -97,6 +97,7 @@ describe("submitApplicationAction, by its source", () => {
       "parseApplication(",
       "addressLimiter.take(",
       "submitApplication(",
+      "await screen(",
       "statusLinkOf(",
     ].map((step) => body.indexOf(step));
     expect(order.every((index) => index >= 0)).toBe(true);
@@ -105,7 +106,20 @@ describe("submitApplicationAction, by its source", () => {
 
   it("writes through the intake handle and no other", () => {
     expect(body).toContain("db: intakeDatabase(database.value)");
-    expect(source).not.toMatch(/admissionDatabase|sharedDatabase/);
+    expect(source).not.toMatch(/sharedDatabase/);
+  });
+
+  it("screens only the application the writer just minted, on the admission handle", () => {
+    expect(body).toContain("await screen(database.value, outcome.applicationId);");
+    expect(body.indexOf("await screen(")).toBeGreaterThan(body.indexOf("if (outcome.ok)"));
+    const screen = source.slice(source.indexOf("async function screen("));
+    expect(screen).toMatch(
+      /runAdmissionPipeline\(\s*\{ db: admissionDatabase\(databaseUrl\), platformId: platform\.value \},\s*applicationId,\s*\)/u,
+    );
+    // The admission handle is reached from the pipeline call and nowhere else; no form field
+    // ever names the application to screen.
+    expect(source.match(/admissionDatabase\(/gu)).toHaveLength(1);
+    expect(source).not.toMatch(/form\.get\("applicationId"\)|formData\.get\("applicationId"\)/u);
   });
 
   it("signs the status link with the operator session key, after the write and only on success", () => {

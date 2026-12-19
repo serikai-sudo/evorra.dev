@@ -3,8 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { readAdmissionPlatformId, readDatabaseConfig } from "@/env";
-import { admissionOrchestrator } from "@/lib/admission-engine";
-import { autoProvisionWorkspace } from "@/lib/admission-provisioning";
+import { runAdmissionPipeline } from "@/lib/admission-pipeline";
 import {
   admissionAdmin,
   admissionReviewer,
@@ -19,10 +18,11 @@ import { readSession } from "@/lib/session";
  * The three Server Actions of the admissions screen: run the pipeline again, approve by hand,
  * decline by hand.
  *
- * The pipeline run ends in a tenant when the policy approves: the workspace is provisioned right
- * after the decision, on the same handle, through the pipeline's own door — the entry is signed by
- * the platform principal, not by whoever pressed. A provisioning that does not land is said, not
- * swallowed: the decision stands and the result names the workspace as missing.
+ * The pipeline run is `runAdmissionPipeline` (`lib/admission-pipeline.ts`), the same pass `/apply`
+ * makes right after a submission: it ends in a tenant when the policy approves, signed by the
+ * platform principal, not by whoever pressed. A provisioning that does not land is said, not
+ * swallowed: the decision stands and the result names the workspace as missing. The button stays
+ * for what the submission could not finish: a deferred application, or a straggler.
  *
  * Each is a POST endpoint with no middleware in front of it, so each asks the gate itself — the
  * page hiding a button is not a check — and the actor comes from the same verified read that
@@ -54,69 +54,12 @@ export async function runOrchestrateAction(
   }
   const submitted = formData.get("applicationId");
   const applicationId = typeof submitted === "string" ? submitted : "";
-  const db = admissionDatabase(database.value);
-  let result;
-  try {
-    const orchestrator = await admissionOrchestrator(platform.value);
-    result = await orchestrator.orchestrate(db, { applicationId });
-  } catch {
-    // Cedar did not load. The orchestrator itself never throws.
-    return refusedRun("unavailable");
-  }
-
-  let state: RunState;
-  switch (result.kind) {
-    case "decided":
-      state =
-        result.outcome === "auto_approve"
-          ? await provisionApproved(db, applicationId)
-          : Object.freeze({ status: "decided", outcome: result.outcome });
-      break;
-    case "deferred":
-      state = Object.freeze({ status: "deferred", reason: result.reason });
-      break;
-    case "refused":
-      state =
-        result.code === "application_not_collecting"
-          ? await finishStraggler(db, applicationId)
-          : refusedRun(result.code);
-      break;
-  }
+  const state = await runAdmissionPipeline(
+    { db: admissionDatabase(database.value), platformId: platform.value },
+    applicationId,
+  );
   revalidatePath("/admissions");
   return state;
-}
-
-/** The policy has just approved: create the workspace, or say that it is missing. */
-async function provisionApproved(
-  db: ReturnType<typeof admissionDatabase>,
-  applicationId: string,
-): Promise<RunState> {
-  const provisioned = await autoProvisionWorkspace({ db, clock: Date.now }, { applicationId });
-  return provisioned.ok
-    ? Object.freeze({ status: "provisioned", workspaceId: provisioned.workspaceId })
-    : Object.freeze({ status: "unprovisioned", code: provisioned.code });
-}
-
-/**
- * The orchestrator refuses an application that is no longer collecting, and does not say how it
- * was decided. If the policy approved it and the workspace never came — a crash between the two
- * transactions, or a slug that was taken — the pipeline's door finishes it now: it reads the
- * decision itself, under the row lock, and provisions only `auto_approve`. Anything it declines to
- * do leaves the orchestrator's own answer standing.
- */
-async function finishStraggler(
-  db: ReturnType<typeof admissionDatabase>,
-  applicationId: string,
-): Promise<RunState> {
-  const provisioned = await autoProvisionWorkspace({ db, clock: Date.now }, { applicationId });
-  if (provisioned.ok) {
-    return provisioned.already
-      ? refusedRun("application_not_collecting")
-      : Object.freeze({ status: "provisioned", workspaceId: provisioned.workspaceId });
-  }
-  return provisioned.code === "slug_taken" || provisioned.code === "unavailable"
-    ? Object.freeze({ status: "unprovisioned", code: provisioned.code })
-    : refusedRun("application_not_collecting");
 }
 
 async function decide(

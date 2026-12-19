@@ -11,7 +11,13 @@ import { workspaces } from "./workspaces";
 const STATES = ["submitted", "collecting", "decided", "provisioned", "archived"] as const;
 
 /** Still in play: exactly the states the partial unique index covers. */
-const ACTIVE_STATES = ["submitted", "collecting"] as const;
+/**
+ * Every state in which an application still speaks for its address: open, decided or provisioned.
+ * Only `archived` lets the address apply again. Widened from `submitted` and `collecting` by 0019,
+ * when submission began to decide an application at once: a decided row that released its address
+ * would let an approved company apply for a second workspace and a declined one apply again.
+ */
+const HELD_STATES = ["submitted", "collecting", "decided", "provisioned"] as const;
 
 /** Carries an outcome. Named once because both halves of one CHECK compare against it. */
 const DECIDED_STATES = ["decided", "provisioned"] as const;
@@ -67,10 +73,10 @@ const APPROVALS = ["auto_approve", "manual_approve"] as const;
  * column an UPDATE could rewrite — the legal name, the registration number, the slug asked for —
  * would be an application claiming something other than what was submitted.
  *
- * **One live application per address, and the index is partial for that reason.** A decided,
- * provisioned or archived row must stay in the table and must not block a later attempt, so this
- * cannot be a plain unique constraint: `tenant_applications_active_applicant_key` covers
- * `submitted` and `collecting` alone.
+ * **One application per address until it is archived, and the index is partial for that reason.**
+ * An archived row must stay in the table and must not block a later attempt, so this cannot be a
+ * plain unique constraint: `tenant_applications_active_applicant_key` covers every state but
+ * `archived` (0019; 0012 covered `submitted` and `collecting` alone).
  *
  * **The registration number is checked by type, not globally.** `kz_bin` is twelve digits and the
  * database says so, because a Kazakh BIN of the wrong length is a typo rather than a foreign
@@ -112,13 +118,14 @@ export const tenantApplications = pgTable(
   },
   (table) => [
     /**
-     * One live application per address. Partial, because a decided, provisioned or archived row
-     * must stay in the table and must not block a later attempt — so this cannot be a plain unique
-     * constraint.
+     * One application per address until it is archived. Partial, because an archived row must
+     * stay in the table and must not block a later attempt, so this cannot be a plain unique
+     * constraint. A decided or provisioned row holds the address: submission decides at once, and
+     * releasing the address on a decision would let it apply again within the second (0019).
      */
     uniqueIndex("tenant_applications_active_applicant_key")
       .on(table.applicantSub)
-      .where(oneOf(table.state, ACTIVE_STATES)),
+      .where(oneOf(table.state, HELD_STATES)),
     check("tenant_applications_id_shape", sql`${table.id} ~ '^app_[A-Za-z0-9_-]{22}$'`),
     // One identity, one spelling: the rule `operator_accounts`, `operator_invites` and
     // `memberships` all hold. The partial index above decides whether an address already has a

@@ -1,0 +1,2 @@
+DROP INDEX "tenant_applications_active_applicant_key";--> statement-breakpoint
+CREATE UNIQUE INDEX "tenant_applications_active_applicant_key" ON "tenant_applications" USING btree ("applicant_sub") WHERE "tenant_applications"."state" in ('submitted', 'collecting', 'decided', 'provisioned');

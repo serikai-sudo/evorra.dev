@@ -2,12 +2,18 @@
 
 import { headers } from "next/headers";
 
-import { DEFAULT_APPLICATION_TTL_MS, readApplicationTtlMs, readDatabaseConfig } from "@/env";
+import {
+  DEFAULT_APPLICATION_TTL_MS,
+  readAdmissionPlatformId,
+  readApplicationTtlMs,
+  readDatabaseConfig,
+} from "@/env";
+import { runAdmissionPipeline } from "@/lib/admission-pipeline";
 import { parseApplication, submitApplication } from "@/lib/application-intake";
 import { mintApplicationStatusToken } from "@/lib/application-status-token";
 import { statusLinkFor } from "@/lib/apply-status-view";
 import { type ApplyState, type ApplyValues, OTHER_COUNTRY } from "@/lib/apply-view";
-import { intakeDatabase } from "@/lib/backend";
+import { admissionDatabase, intakeDatabase } from "@/lib/backend";
 import { getOperatorAuth } from "@/lib/operator-auth";
 import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-limit";
 
@@ -23,9 +29,16 @@ import { APPLY_ADDRESS_LIMIT, APPLY_LIMIT, createRateLimiter } from "@/lib/rate-
  * 4. the canonical address is counted, so asking "does this address have an application" costs
  *    the asker a slot;
  * 5. the writer inserts through `evorra_intake`, the role that can do nothing else;
- * 6. on success the application id is signed into a status link (`application-status-token.ts`)
- *    with the operator session key. No key means no link, never an invented one: the submission
- *    still succeeded, and the screen says the link is unavailable.
+ * 6. on success the admissions pipeline runs on the new application at once
+ *    (`admission-pipeline.ts`, the same pass a reviewer's "Re-run orchestrate" makes): the three
+ *    collectors and the policy decide it, and an approval by the policy provisions the workspace
+ *    with nobody pressing anything. It is handed only the id the writer minted, never a field of
+ *    the form. A pipeline that cannot run, or that defers, leaves the application collecting for a
+ *    reviewer; the submission stands either way and the answer to the applicant does not change;
+ * 7. the application id is signed into a status link (`application-status-token.ts`) with the
+ *    operator session key, and the link shows whatever the pipeline decided. No key means no link,
+ *    never an invented one: the submission still succeeded, and the screen says the link is
+ *    unavailable.
  *
  * Nothing here is logged: the address and the registration number are in every request.
  */
@@ -61,6 +74,27 @@ function statusLinkOf(applicationId: string, origin: string): string | undefined
   }
   const minted = mintApplicationStatusToken({ applicationId, signer: auth.signer });
   return minted.ok ? statusLinkFor(origin, minted.token) : undefined;
+}
+
+/**
+ * Runs the pipeline on an application this request has just written. Whatever happens here, the
+ * submission already succeeded: a missing or malformed platform id, a policy engine that did not
+ * load, a deferral or a refusal all leave the application collecting for a reviewer, and none of
+ * them changes what the applicant is told. Nothing is logged.
+ */
+async function screen(databaseUrl: string, applicationId: string): Promise<void> {
+  const platform = readAdmissionPlatformId(process.env);
+  if (platform.kind !== "present") {
+    return;
+  }
+  try {
+    await runAdmissionPipeline(
+      { db: admissionDatabase(databaseUrl), platformId: platform.value },
+      applicationId,
+    );
+  } catch {
+    // The pipeline does not throw; a handle that fails to open is the reviewer's to retry.
+  }
 }
 
 function text(form: FormData, name: string): string {
@@ -135,6 +169,7 @@ export async function submitApplicationAction(
     application,
   );
   if (outcome.ok) {
+    await screen(database.value, outcome.applicationId);
     const statusLink = statusLinkOf(outcome.applicationId, caller.origin);
     return Object.freeze(
       statusLink === undefined

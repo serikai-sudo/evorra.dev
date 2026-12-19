@@ -16,6 +16,9 @@ export const metadata: Metadata = { title: "Apply for a workspace" };
  * stream a 200 before anything was decided, the trap `/claim` documents.
  */
 export const dynamic = "force-dynamic";
+// A submission runs the admissions pipeline before it answers, and the first one in a cold
+// process loads the Cedar engine.
+export const maxDuration = 60;
 
 export default function ApplyPage(): JSX.Element {
   return (

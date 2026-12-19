@@ -1,3 +1,4 @@
+import { PLATFORM_ADMISSION_PRINCIPAL } from "@mcpshield/audit";
 import { expect, test, type Page } from "@playwright/test";
 
 import {
@@ -9,6 +10,8 @@ import {
   asIntake,
   createRegister,
   dropRegister,
+  platformActors,
+  platformTrail,
   provisionedRow,
   totpCodeFor,
   workspaceRow,
@@ -16,8 +19,9 @@ import {
 
 /**
  * The public door, against a real register and the real `evorra_intake` role of migration 0016:
- * a company applies at `/apply`, the address gets one live application and no second, and the
- * application the form created is the one the pipeline decides and provisions.
+ * a company applies at `/apply`, the pipeline decides the application before the answer comes
+ * back and, when the policy approves, the workspace exists with nobody having pressed anything;
+ * the address gets one live application and no second.
  *
  * Serial: one register for the file, and each case builds on the one before.
  */
@@ -54,7 +58,7 @@ async function fillForte(page: Page, applicant = APPLICANT): Promise<void> {
 
 let applicationId = "";
 
-test("a company applies and gets one collecting application with every field it sent", async ({
+test("a company applies and is approved and provisioned by the policy, with nobody pressing", async ({
   page,
 }) => {
   await freshClient(page);
@@ -78,9 +82,17 @@ test("a company applies and gets one collecting application with every field it 
     orgIdentifierType: "kz_bin",
     orgIdentifierValue: "990740000683",
     requestedWorkspaceSlug: SLUG,
-    state: "collecting",
-    decisionOutcome: null,
+    state: "provisioned",
+    decisionOutcome: "auto_approve",
   });
+  expect(await provisionedRow(applicationId)).toEqual({
+    state: "provisioned",
+    provisionedWorkspaceId: SLUG,
+  });
+  expect(await workspaceRow(SLUG)).toEqual({ name: "ForteBank JSC", status: "active" });
+  // Signed by the platform principal: no person approved it.
+  expect(await platformActors()).toEqual([PLATFORM_ADMISSION_PRINCIPAL]);
+  expect(await platformTrail()).toEqual({ types: ["tenant_provisioned"], valid: true });
   // Thirty days, the default lifetime, from the writer's own clock.
   expect((row?.expiresAt.getTime() ?? 0) - (row?.createdAt?.getTime() ?? 0)).toBe(2_592_000_000);
 });
@@ -116,9 +128,7 @@ test("a malformed application is answered field by field and nothing is written"
   expect(await applicationCount()).toBe(before);
 });
 
-test("the application the form created is the one the pipeline decides and provisions", async ({
-  page,
-}) => {
+test("the console shows it already provisioned, with nothing left to press", async ({ page }) => {
   await freshClient(page);
   await page.goto("/signin");
   await page.getByRole("button", { name: "Sign in with email" }).click();
@@ -131,16 +141,11 @@ test("the application the form created is the one the pipeline decides and provi
   await expect(page).toHaveURL(/\/policies$/u);
 
   await page.goto(`/admissions?id=${applicationId}`);
-  await page.getByTestId("admission-detail").getByTestId("run-orchestrate").first().click();
   await expect(page.getByTestId("admission-detail")).toHaveAttribute("data-state", "provisioned");
-
-  expect(await provisionedRow(applicationId)).toEqual({
-    state: "provisioned",
-    provisionedWorkspaceId: SLUG,
-  });
-  expect(await workspaceRow(SLUG)).toEqual({ name: "ForteBank JSC", status: "active" });
+  await expect(page.getByTestId("run-orchestrate")).toHaveCount(0);
+  // Seeing it changed nothing: still one provisioning on the platform chain.
+  expect(await platformTrail()).toEqual({ types: ["tenant_provisioned"], valid: true });
 });
-
 test("evorra_intake can insert a collecting application and nothing else", async () => {
   const columns =
     "id, applicant_sub, org_legal_name, org_country, org_identifier_type, org_identifier_value, requested_workspace_slug, state, created_at, expires_at";
