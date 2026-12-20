@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   HANDOFF_COPY,
   INVALID_BODY,
-  INVITATION_NOTE,
   NOT_APPROVED_BODY,
   PANEL_COPY,
   PROVISIONING_LEAD,
@@ -262,7 +261,6 @@ describe("the copy", () => {
     UNDER_REVIEW_BODY,
     PROVISIONING_TAIL,
     READY_TAIL,
-    INVITATION_NOTE,
     INVALID_BODY,
     UNAVAILABLE_BODY,
     SIGNED_LINK_NOTE,

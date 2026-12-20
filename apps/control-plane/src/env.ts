@@ -227,6 +227,38 @@ export function readApplicationTtlMs(source: EnvSource): OptionalConfig<number> 
   return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
 }
 
+/** One hour to ninety days, measured from the decision that approved the application. */
+const FOUNDER_WINDOW_MIN_MS = 3_600_000;
+const FOUNDER_WINDOW_MAX_MS = 7_776_000_000;
+
+/** Seven days: the same exposure an unused invitation link has by default. */
+export const DEFAULT_FOUNDER_WINDOW_MS = 604_800_000;
+
+const founderWindowField = z
+  .string()
+  .regex(/^\d{1,10}$/)
+  .transform((raw) => Number.parseInt(raw, 10))
+  .refine(
+    (value) =>
+      Number.isSafeInteger(value) &&
+      value >= FOUNDER_WINDOW_MIN_MS &&
+      value <= FOUNDER_WINDOW_MAX_MS,
+  );
+
+/**
+ * `MCPSHIELD_FOUNDER_WINDOW_MS`: how long after an approval the status link may seat the first
+ * operator of the new workspace. The window is the whole exposure of a link that has become a key,
+ * so a value that is set but unreadable is `invalid` and the seat stays shut, never the default.
+ */
+export function readFounderWindowMs(source: EnvSource): OptionalConfig<number> {
+  const raw = nonEmpty(source["MCPSHIELD_FOUNDER_WINDOW_MS"]);
+  if (raw === undefined) {
+    return { kind: "absent" };
+  }
+  const parsed = founderWindowField.safeParse(raw);
+  return parsed.success ? { kind: "present", value: parsed.data } : { kind: "invalid" };
+}
+
 /** The shape `workspaces.id` and every slug of this deployment take. */
 const PLATFORM_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

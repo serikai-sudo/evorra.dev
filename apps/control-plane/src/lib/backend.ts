@@ -817,6 +817,19 @@ export function statusDatabase(databaseUrl: string): Database {
   return handle.status;
 }
 
+/**
+ * The `evorra_founder` handle on the same pool: no table at all, only the two functions that answer
+ * whether a provisioned workspace still has an open seat and fill it once (0020).
+ */
+export function founderDatabase(databaseUrl: string): Database {
+  let handle = pools.get(databaseUrl);
+  if (!handle) {
+    handle = createDatabase(databaseUrl);
+    pools.set(databaseUrl, handle);
+  }
+  return handle.founder;
+}
+
 /** Audit reads over a pooled connection to `DATABASE_URL`; the pool lives for the process. */
 export function postgresAuditStore(databaseUrl: string): AuditStore {
   const db = sharedDatabase(databaseUrl, currentWorkspace());

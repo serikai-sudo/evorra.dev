@@ -560,7 +560,67 @@ export async function asStatus(statement: string): Promise<string> {
   return asRole("status", statement);
 }
 
-async function asRole(role: "intake" | "status", statement: string): Promise<string> {
+/**
+ * One statement run as `evorra_founder` (0020), the role the founder seat runs through: `"ok"` if
+ * it went through, otherwise the SQLSTATE it was refused with.
+ */
+export async function asFounder(statement: string): Promise<string> {
+  return asRole("founder", statement);
+}
+
+/** The rows a statement returns as `evorra_founder`, counted; the seat function's answer. */
+export async function founderRowCount(statement: string): Promise<number> {
+  const handle = createDatabase(required("E2E_DATABASE_URL"));
+  try {
+    return await handle.founder.transaction(async (tx) => {
+      const result = await tx.execute(sql.raw(statement));
+      return result.rows.length;
+    });
+  } finally {
+    await handle.close();
+  }
+}
+
+/** One operator membership of one workspace, as the owner sees it. */
+export async function workspaceMember(workspaceId: string, sub: string) {
+  return withRegister(async (db) => {
+    const [member] = await db
+      .select({ roles: operatorMemberships.roles, active: operatorMemberships.active })
+      .from(operatorMemberships)
+      .where(
+        and(eq(operatorMemberships.workspaceId, workspaceId), eq(operatorMemberships.sub, sub)),
+      );
+    return member;
+  });
+}
+
+/** How many members of either kind a workspace has, and how many policy versions. */
+export async function workspaceCounts(workspaceId: string): Promise<{
+  readonly operators: number;
+  readonly members: number;
+  readonly policies: number;
+}> {
+  return withRegister(async (db) => {
+    const result = await db.execute(sql`
+      select
+        (select count(*)::int from operator_memberships where workspace_id = ${workspaceId}) as operators,
+        (select count(*)::int from memberships where workspace_id = ${workspaceId}) as members,
+        (select count(*)::int from policy_versions where workspace_id = ${workspaceId}) as policies
+    `);
+    const row = result.rows[0] ?? {};
+    const count = (key: string): number => {
+      const value: unknown = row[key];
+      return typeof value === "number" ? value : -1;
+    };
+    return {
+      operators: count("operators"),
+      members: count("members"),
+      policies: count("policies"),
+    };
+  });
+}
+
+async function asRole(role: "intake" | "status" | "founder", statement: string): Promise<string> {
   const handle = createDatabase(required("E2E_DATABASE_URL"));
   try {
     await handle[role].transaction(async (tx) => {

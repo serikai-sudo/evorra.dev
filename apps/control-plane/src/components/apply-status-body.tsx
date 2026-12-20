@@ -1,12 +1,12 @@
 import { Alert } from "@mcpshield/ui/components/alert";
 import { Fact, Facts } from "@mcpshield/ui/components/facts";
 import { StatusPill } from "@mcpshield/ui/components/status-pill";
+import Link from "next/link";
 import type { JSX, ReactNode } from "react";
 
 import {
   APPROVER,
   INVALID_BODY,
-  INVITATION_NOTE,
   NOT_APPROVED_BODY,
   PROVISIONING_LEAD,
   PROVISIONING_TAIL,
@@ -19,6 +19,17 @@ import {
   workspaceAddress,
   type StatusView,
 } from "@/lib/apply-status-view";
+import { FounderForm } from "@/components/founder-form";
+import type { EnrolmentSeed } from "@/components/claim-form";
+import {
+  FOUNDER_HEADING,
+  FOUNDER_LEAD,
+  FOUNDER_TAIL,
+  SEAT_DISABLED_NOTE,
+  SEAT_TAKEN_NOTE,
+  SEAT_UNAVAILABLE_NOTE,
+  SEAT_WINDOW_CLOSED_NOTE,
+} from "@/lib/founder-seat-view";
 import { utcInstant } from "@/lib/instant";
 
 /**
@@ -65,7 +76,64 @@ function Address({ slug }: Readonly<{ slug: string }>): JSX.Element {
   );
 }
 
-export function ApplyStatusBody({ view }: Readonly<{ view: StatusView }>): JSX.Element {
+/** What the page knows about the founder seat of an approved, ready workspace. */
+export type SeatDisplay =
+  | { readonly kind: "disabled" | "taken" | "window_closed" | "unavailable" }
+  | {
+      readonly kind: "open";
+      readonly token: string;
+      readonly seed: EnrolmentSeed;
+    };
+
+const SEAT_NOTE = {
+  disabled: SEAT_DISABLED_NOTE,
+  taken: SEAT_TAKEN_NOTE,
+  window_closed: SEAT_WINDOW_CLOSED_NOTE,
+  unavailable: SEAT_UNAVAILABLE_NOTE,
+} as const;
+
+function FounderSeat({ seat }: Readonly<{ seat: SeatDisplay }>): JSX.Element {
+  if (seat.kind !== "open") {
+    return (
+      <Alert
+        tone={seat.kind === "taken" ? "info" : "warn"}
+        className="max-w-[560px]"
+        data-testid="founder-seat"
+        data-kind={seat.kind}
+      >
+        {SEAT_NOTE[seat.kind]}
+        {seat.kind === "taken" ? (
+          <>
+            {" "}
+            <Link href="/signin" className="font-semibold text-accent-strong underline">
+              Sign in
+            </Link>
+          </>
+        ) : null}
+      </Alert>
+    );
+  }
+  return (
+    <section
+      data-testid="founder-seat"
+      data-kind="open"
+      className="flex max-w-[640px] flex-col gap-5 rounded-xl border border-line p-5"
+    >
+      <div className="flex flex-col gap-2">
+        <h2 className="text-h3 font-semibold text-ink-strong">{FOUNDER_HEADING}</h2>
+        <p className="text-sm text-ink-muted">
+          {FOUNDER_LEAD} {FOUNDER_TAIL}
+        </p>
+      </div>
+      <FounderForm token={seat.token} seed={seat.seed} />
+    </section>
+  );
+}
+
+export function ApplyStatusBody({
+  view,
+  seat,
+}: Readonly<{ view: StatusView; seat?: SeatDisplay | undefined }>): JSX.Element {
   if (view.kind === "invalid" || view.kind === "closed" || view.kind === "unavailable") {
     return (
       <section data-testid="status-view" data-kind={view.kind} className="flex flex-col gap-5">
@@ -124,11 +192,7 @@ export function ApplyStatusBody({ view }: Readonly<{ view: StatusView }>): JSX.E
         )}
       </Facts>
 
-      {view.kind === "approved_ready" ? (
-        <Alert tone="info" className="max-w-[560px]">
-          {INVITATION_NOTE}
-        </Alert>
-      ) : null}
+      {view.kind === "approved_ready" && seat !== undefined ? <FounderSeat seat={seat} /> : null}
 
       <SignedNote />
     </section>

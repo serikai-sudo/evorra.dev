@@ -45,13 +45,12 @@ describe("0019_held_applicant_address", () => {
     );
   });
 
-  it("is the newest migration, the next in the journal", () => {
+  it("is the twentieth migration, in its place in the journal", () => {
     const files = readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql"));
-    expect(files.sort().at(-1)).toBe("0019_held_applicant_address.sql");
     expect(files.sort()[19]).toBe("0019_held_applicant_address.sql");
     const journal = JSON.parse(readFileSync(`${MIGRATIONS}meta/_journal.json`, "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 19, tag: "0019_held_applicant_address" });
+    expect(journal.entries[19]).toMatchObject({ idx: 19, tag: "0019_held_applicant_address" });
   });
 });
