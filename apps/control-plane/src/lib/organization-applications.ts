@@ -4,20 +4,14 @@ import {
   operatorAccounts,
   operatorMemberships,
   organizationApplications,
-  policyVersions,
   workspaces,
   type Database,
   type DatabaseTransaction,
 } from "@mcpshield/db";
-import {
-  canonicalDigest,
-  cedarLowering,
-  contentId,
-  type SecurityPolicyIR,
-} from "@mcpshield/security-ir";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { writeInitialPolicy } from "./initial-policy";
 import { sqlStateOf } from "./sql-errors";
 
 const text = z
@@ -39,14 +33,6 @@ const jurisdiction = z
   .regex(/^[A-Z]{2}$/);
 const application = z.object({ legalName: text, jurisdiction, registrationNumber: registration });
 const appendEvent = createTransactionalAuditAppender("operator");
-const initialPolicy: SecurityPolicyIR = {
-  version: "ir-v1",
-  subjects: [],
-  resources: [],
-  dataClasses: [],
-  branches: [],
-  rules: [],
-};
 
 export type ApplicationInput = z.input<typeof application>;
 export type ReviewResult = "approved" | "rejected" | "forbidden" | "invalid" | "conflict";
@@ -180,17 +166,7 @@ export async function reviewOrganizationApplication(
       await tx
         .insert(operatorMemberships)
         .values({ workspaceId, sub: row.applicant, roles: ["admin"] });
-      const lowered = cedarLowering.lower(initialPolicy);
-      if (!lowered.ok) throw new Error("initial_policy_invalid");
-      const irHash = contentId("ir", initialPolicy).slice(3);
-      await tx.insert(policyVersions).values({
-        versionNumber: 1n,
-        requirementText: "Deny all access until a policy is approved.",
-        authorSub: row.applicant,
-        irHash,
-        policyIr: initialPolicy,
-        bundleDigest: canonicalDigest(lowered.output),
-      });
+      await writeInitialPolicy(tx, row.applicant);
       await appendEvent(
         tx,
         buildOperatorEvent({

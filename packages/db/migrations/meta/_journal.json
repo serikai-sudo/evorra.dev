@@ -141,6 +141,13 @@
       "when": 1797707997182,
       "tag": "0019_held_applicant_address",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797764735754,
+      "tag": "0020_founder_seat",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,11 @@ export type DatabaseHandle = {
    * columns a status page shows and nothing else, in this table or any other.
    */
   readonly status: Database;
+  /**
+   * First administrator (0020): every transaction starts as `evorra_founder`, which reaches no
+   * table and may only call the two functions that answer and fill the founder seat.
+   */
+  readonly founder: Database;
   readonly close: () => Promise<void>;
   readonly forWorkspace: (workspaceId: string) => Database;
 };
@@ -57,6 +62,7 @@ export function createDatabase(databaseUrl: string, workspaceId?: string): Datab
     admission: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_admission"),
     intake: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_intake"),
     status: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_status"),
+    founder: scopedDatabase(pool, platform, "SET LOCAL ROLE evorra_founder"),
     forWorkspace,
     close: () => pool.end(),
   };

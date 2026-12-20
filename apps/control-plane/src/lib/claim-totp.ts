@@ -1,11 +1,6 @@
-import {
-  generateTotpSecret,
-  type IdentitySigner,
-  type IdentityVerifier,
-} from "@mcpshield/identity";
-import { z } from "zod";
+import type { IdentitySigner, IdentityVerifier } from "@mcpshield/identity";
 
-import { openEnvelope, sealEnvelope } from "./signed-envelope";
+import { TOTP_ENROLMENT_WINDOW_MS, totpEnrolment } from "./totp-enrolment";
 
 /**
  * The authenticator enrolment of an invitation claim, carried between two requests.
@@ -23,6 +18,9 @@ import { openEnvelope, sealEnvelope } from "./signed-envelope";
  * an envelope would transfer between two invitations for the same address; without the address it
  * would not say whose account it enrols. Fifteen minutes, because this is one form filled once.
  *
+ * The envelope itself (seed, window, refusals) is `./totp-enrolment`, shared with the founder
+ * seat; this module is the claim's instance of it, bound by the field `tokenHash`.
+ *
  * Signed with the operator session key under a domain prefix of its own, so an OAuth transient
  * cannot be presented here and this cannot be presented there. The session key rather than the
  * evidence key: nothing here is evidence for a regulator, and the login path must not hold the
@@ -32,11 +30,15 @@ import { openEnvelope, sealEnvelope } from "./signed-envelope";
 export const CLAIM_TOTP_DOMAIN = "evorra-control-plane/claim-totp-v1\n";
 
 /** One form, filled once. Long enough to read a seed into an authenticator, not longer. */
-export const CLAIM_TOTP_WINDOW_MS = 900_000;
+export const CLAIM_TOTP_WINDOW_MS = TOTP_ENROLMENT_WINDOW_MS;
 
-/** Base32, the alphabet and the length `generateTotpSecret` produces for a 160-bit seed. */
-const SECRET_BASE32 = /^[A-Z2-7]{32}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
+
+const enrolment = totpEnrolment({
+  domain: CLAIM_TOTP_DOMAIN,
+  bindingKey: "tokenHash",
+  bindingPattern: HEX_64,
+});
 
 export type ClaimTotpPayload = {
   /** The invited address, canonical, as the invitation holds it. */
@@ -48,13 +50,6 @@ export type ClaimTotpPayload = {
   /** Unix milliseconds. */
   readonly exp: number;
 };
-
-const claimTotpSchema: z.ZodType<ClaimTotpPayload> = z.strictObject({
-  sub: z.string().min(1).max(256),
-  tokenHash: z.string().regex(HEX_64),
-  secret: z.string().regex(SECRET_BASE32),
-  exp: z.int().min(1).max(8_640_000_000_000_000),
-});
 
 export type MintClaimTotpInput = {
   readonly sub: string;
@@ -69,40 +64,15 @@ export type MintedClaimTotp =
   | { readonly ok: true; readonly secret: string; readonly envelope: string }
   | { readonly ok: false };
 
-const NOT_MINTED: MintedClaimTotp = Object.freeze({ ok: false });
-
-/**
- * A fresh seed and the envelope that will prove it was ours. Refuses rather than throws: a seed
- * of the wrong shape, an address or token hash that could not have come from an invitation, or an
- * instant that is not one, means no enrolment — not an enrolment nobody can verify.
- */
+/** A fresh seed and the envelope that will prove it was ours, or no enrolment at all. */
 export function mintClaimTotpEnvelope(input: MintClaimTotpInput): MintedClaimTotp {
-  // The clock too, not only the expiry it produces: an envelope minted at the epoch expires
-  // fifteen minutes after the epoch, so it is one that can never verify, and minting it would
-  // hand the claim page an enrolment that is certain to fail later rather than now.
-  if (!Number.isSafeInteger(input.now) || input.now <= 0) {
-    return NOT_MINTED;
-  }
-  const secret =
-    input.random === undefined ? generateTotpSecret() : generateTotpSecret(input.random);
-  const payload: ClaimTotpPayload = {
+  return enrolment.mint({
     sub: input.sub,
-    tokenHash: input.tokenHash,
-    secret,
-    exp: input.now + CLAIM_TOTP_WINDOW_MS,
-  };
-  if (!claimTotpSchema.safeParse(payload).success) {
-    return NOT_MINTED;
-  }
-  try {
-    return Object.freeze({
-      ok: true,
-      secret,
-      envelope: sealEnvelope(CLAIM_TOTP_DOMAIN, payload, input.signer),
-    });
-  } catch {
-    return NOT_MINTED;
-  }
+    binding: input.tokenHash,
+    now: input.now,
+    signer: input.signer,
+    ...(input.random === undefined ? {} : { random: input.random }),
+  });
 }
 
 export type VerifyClaimTotpInput = {
@@ -115,26 +85,15 @@ export type VerifyClaimTotpInput = {
 export type VerifiedClaimTotp =
   { readonly ok: true; readonly secret: string } | { readonly ok: false };
 
-const NOT_VERIFIED: VerifiedClaimTotp = Object.freeze({ ok: false });
-
-/**
- * The seed this deployment issued for this invitation, or nothing.
- *
- * One refusal for every reason: not ours, out of its window, or minted for a different
- * invitation. The claimant learns only that they must start again, which is all they can act on.
- */
+/** The seed this deployment issued for this invitation, or nothing, one refusal for every reason. */
 export function verifyClaimTotpEnvelope(
   envelope: unknown,
   input: VerifyClaimTotpInput,
 ): VerifiedClaimTotp {
-  const opened = openEnvelope(CLAIM_TOTP_DOMAIN, envelope, input.verifier, claimTotpSchema);
-  if (
-    !opened.ok ||
-    opened.payload.exp <= input.now ||
-    opened.payload.sub !== input.expectedSub ||
-    opened.payload.tokenHash !== input.expectedTokenHash
-  ) {
-    return NOT_VERIFIED;
-  }
-  return Object.freeze({ ok: true, secret: opened.payload.secret });
+  return enrolment.verify(envelope, {
+    expectedSub: input.expectedSub,
+    expectedBinding: input.expectedTokenHash,
+    now: input.now,
+    verifier: input.verifier,
+  });
 }

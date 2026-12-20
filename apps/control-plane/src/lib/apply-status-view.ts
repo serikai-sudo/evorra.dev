@@ -181,10 +181,7 @@ export const PROVISIONING_TAIL = "is being provisioned now.";
 
 /** "<approver> approved <organization> and provisioned …" */
 export const READY_TAIL =
-  "and provisioned an isolated tenant workspace at the address you asked for. The next step seats your first operator.";
-
-export const INVITATION_NOTE =
-  "You will receive a separate one-time invitation to set the first operator's password and authenticator. evorra issues no password on this page.";
+  "and provisioned an isolated tenant workspace at the address you asked for. Its first operator is set up from this page.";
 
 export const NOT_APPROVED_BODY: Readonly<Record<DecidedBy, string>> = Object.freeze({
   policy:

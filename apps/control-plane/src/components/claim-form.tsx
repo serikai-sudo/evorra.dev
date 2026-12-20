@@ -19,6 +19,7 @@ import {
   QR_LABEL,
   SEED_LEAD,
   SEED_LEAD_TEXT_ONLY,
+  type ClaimState,
 } from "@/lib/claim-view";
 import type { QrMatrix } from "@/lib/qr-view";
 import { TotpQr } from "@/components/totp-qr";
@@ -37,31 +38,28 @@ import { TotpQr } from "@/components/totp-qr";
 function Step({
   index,
   title,
+  level,
   children,
 }: {
   readonly index: number;
   readonly title: string;
+  /** One below whatever heads the form on its page, so the outline stays a tree. */
+  readonly level: 2 | 3;
   readonly children: ReactNode;
 }): JSX.Element {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <section className="flex flex-col gap-2.5">
-      <h2 className="text-sm font-semibold text-ink-strong">
+      <Heading className="text-sm font-semibold text-ink-strong">
         <span className="text-accent-strong">{index}</span> · {title}
-      </h2>
+      </Heading>
       {children}
     </section>
   );
 }
 
-export function ClaimForm({
-  token,
-  envelope,
-  grouped,
-  secret,
-  uri,
-  qr,
-}: {
-  readonly token: string;
+/** The seed half of an enrolment form, as the page computed it on the server. */
+export type EnrolmentSeed = {
   readonly envelope: string;
   /** The key in groups of four, which is how it is typed in. */
   readonly grouped: string;
@@ -73,20 +71,52 @@ export function ClaimForm({
    * modules cross the boundary, never the encoder.
    */
   readonly qr: QrMatrix | undefined;
+};
+
+/**
+ * The three steps, for any flow that creates an account with a password and an authenticator:
+ * an invitation claim and the founder seat. What differs is the action, the hidden field naming
+ * the thing being claimed, the sentences for each refusal, and the button and footer words.
+ */
+export function EnrolmentForm<TState>({
+  action: submit,
+  idle,
+  problemOf,
+  hidden,
+  seed,
+  submitLabel,
+  pendingLabel,
+  footer,
+  stepLevel = 2,
+}: {
+  readonly action: (previous: Awaited<TState>, form: FormData) => Promise<TState>;
+  readonly idle: Awaited<TState>;
+  readonly problemOf: (
+    state: Awaited<TState>,
+  ) => { readonly tone: "warn" | "err"; readonly text: string } | undefined;
+  readonly hidden: Readonly<Record<string, string>>;
+  readonly seed: EnrolmentSeed;
+  readonly submitLabel: string;
+  readonly pendingLabel: string;
+  readonly footer: string;
+  readonly stepLevel?: 2 | 3;
 }): JSX.Element {
-  const [state, action, pending] = useActionState(claimAccount, CLAIM_IDLE);
+  const [state, action, pending] = useActionState(submit, idle);
+  const problem = problemOf(state);
   return (
     <form action={action} className="flex flex-col gap-6">
-      {state.status === "refused" ? (
-        <Alert tone={CLAIM_TONE[state.code]} data-testid="claim-problem">
-          {CLAIM_TEXT[state.code]}
+      {problem === undefined ? null : (
+        <Alert tone={problem.tone} data-testid="claim-problem">
+          {problem.text}
         </Alert>
-      ) : null}
+      )}
 
-      <input type="hidden" name="token" value={token} />
-      <input type="hidden" name="envelope" value={envelope} />
+      {Object.entries(hidden).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <input type="hidden" name="envelope" value={seed.envelope} />
 
-      <Step index={1} title="Choose a password">
+      <Step level={stepLevel} index={1} title="Choose a password">
         <Field label="Password" hint={PASSWORD_HINT} required>
           {(control) => (
             <PasswordInput
@@ -111,11 +141,11 @@ export function ClaimForm({
         </Field>
       </Step>
 
-      <Step index={2} title="Add a second factor">
+      <Step level={stepLevel} index={2} title="Add a second factor">
         <p className="max-w-[56ch] text-sm text-ink-muted">
-          {qr === undefined ? SEED_LEAD_TEXT_ONLY : SEED_LEAD}
+          {seed.qr === undefined ? SEED_LEAD_TEXT_ONLY : SEED_LEAD}
         </p>
-        {qr === undefined ? null : <TotpQr matrix={qr} label={QR_LABEL} />}
+        {seed.qr === undefined ? null : <TotpQr matrix={seed.qr} label={QR_LABEL} />}
         <div className="flex flex-col gap-1">
           <MonoLabel>authenticator key · base32</MonoLabel>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -123,21 +153,21 @@ export function ClaimForm({
               data-testid="claim-seed"
               className="rounded-lg border border-line bg-surface-2 px-2.5 py-2 font-mono text-body tracking-[0.08em] text-accent-strong"
             >
-              {grouped}
+              {seed.grouped}
             </code>
-            <CopyButton value={secret} label="Copy key" />
+            <CopyButton value={seed.secret} label="Copy key" />
           </div>
         </div>
         <div className="flex flex-col gap-1">
           <MonoLabel>or paste this setup link</MonoLabel>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <code className="min-w-0 font-mono text-sm break-all text-ink-muted">{uri}</code>
-            <CopyButton value={uri} label="Copy link" />
+            <code className="min-w-0 font-mono text-sm break-all text-ink-muted">{seed.uri}</code>
+            <CopyButton value={seed.uri} label="Copy link" />
           </div>
         </div>
       </Step>
 
-      <Step index={3} title="Confirm with the 6-digit code">
+      <Step level={stepLevel} index={3} title="Confirm with the 6-digit code">
         <Field label="Six digit code" hint={CODE_HINT} required>
           {(control) => (
             <Input
@@ -155,13 +185,43 @@ export function ClaimForm({
 
       <div className="flex flex-col gap-4">
         <Button type="submit" loading={pending} data-testid="claim-button" className="self-start">
-          {pending ? "Activating…" : "Activate account"}
+          {pending ? pendingLabel : submitLabel}
         </Button>
-        <p className="max-w-[62ch] border-t border-line-soft pt-4 text-sm text-ink-dim">
-          {CLAIM_FOOTER}
-        </p>
+        <p className="max-w-[62ch] border-t border-line-soft pt-4 text-sm text-ink-dim">{footer}</p>
       </div>
     </form>
+  );
+}
+
+function claimProblem(
+  state: ClaimState,
+): { readonly tone: "warn" | "err"; readonly text: string } | undefined {
+  return state.status === "refused"
+    ? { tone: CLAIM_TONE[state.code], text: CLAIM_TEXT[state.code] }
+    : undefined;
+}
+
+export function ClaimForm({
+  token,
+  envelope,
+  grouped,
+  secret,
+  uri,
+  qr,
+}: {
+  readonly token: string;
+} & EnrolmentSeed): JSX.Element {
+  return (
+    <EnrolmentForm
+      action={claimAccount}
+      idle={CLAIM_IDLE}
+      problemOf={claimProblem}
+      hidden={{ token }}
+      seed={{ envelope, grouped, secret, uri, qr }}
+      submitLabel="Activate account"
+      pendingLabel="Activating…"
+      footer={CLAIM_FOOTER}
+    />
   );
 }
 
